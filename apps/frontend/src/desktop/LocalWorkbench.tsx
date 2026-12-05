@@ -33,6 +33,8 @@ import type {StudioRow} from "../studio-contract";
 import {LayerLabels,type LayerView} from "../LayerProperties";
 import {COLOR_PROPERTY,styleFields,styleViewport} from "./local-symbology";
 import LocalAttributeTools from "./LocalAttributeTools";
+import {measureLength,measureArea,formatDistance,formatArea} from "../measure";
+const lineVertices=(g:unknown)=>{const x=g as {type?:unknown;coordinates?:unknown}|null;return x?.type==="LineString"&&Array.isArray(x.coordinates)?x.coordinates.length:0};
 import type {AttributeUpdate} from "./local-attribute-tools";
 // shortcut: the style document colors the GeoJSON viewport only; MVT tiles and overlays carry no attributes and stay single-symbol, upgrade when tiles encode style fields.
 type Kind="point"|"line"|"polygon";
@@ -175,7 +177,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     finally{working.current=false;if(alive.current)setBusy(false)}
   },[]);
   const clearDraft=()=>{if(fence.getSnapshot().phase!=="idle")return;if(mode.current)setAttrs("{}");newFeatureId.current=undefined;setCreateFields(undefined);setCreateError("");drawingEdit.reset([],null);draftSource()?.setData(empty())};
-  const begin=(k:Kind)=>{if(!allowDiscard())return;setSelected(undefined);setAttrs("{}");resetGeometryText("");setVertexMode(false);clearDraft();newFeatureId.current=crypto.randomUUID();drawingEdit.reset([],k)};
+  const begin=(k:Kind)=>{if(!allowDiscard())return;setMeasuring(null);measurePoints.current=[];setSelected(undefined);setAttrs("{}");resetGeometryText("");setVertexMode(false);clearDraft();newFeatureId.current=crypto.randomUUID();drawingEdit.reset([],k)};
   const setVectorTiles=async(on:boolean)=>{
     const m=map.current;if(!m||!styleReady.current)return;
     for(const suffix of ["fill","line","point"])if(m.getLayer("mvt-"+suffix))m.removeLayer("mvt-"+suffix);
@@ -194,6 +196,11 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     displayedGenerations.current.set(handle,rev);
     applyLayerOrder(m);setNotice("MVT · Tile theo revision "+rev);
   };
+  const [measuring,setMeasuring]=useState<"distance"|"area"|null>(null);const measureRef=useRef(measuring);measureRef.current=measuring;const measurePoints=useRef<[number,number][]>([]);
+  const toggleMeasure=(next:"distance"|"area")=>{const on=measureRef.current===next?null:next;measurePoints.current=[];draftSource()?.setData(empty());setMeasuring(on);setNotice(on?"Nhấp bản đồ để đo; nhấp lại nút đo để kết thúc.":"")};
+  const [splitIndex,setSplitIndex]=useState("1"),[mergePin,setMergePin]=useState<{id:string;revision:string}>();
+  const splitSelected=()=>run(async()=>{if(!selected||!allowDiscard())return;await desktop.splitFeature(handle,selected.id,selected.revision,Number(splitIndex));await afterMutation();setNotice("Đã tách đường; có thể hoàn tác.")});
+  const mergeSelected=()=>run(async()=>{if(!selected||!mergePin||!allowDiscard()||!window.confirm("Gộp hai đường tại đầu mút chung? Đường đã ghim giữ ID, đường đang chọn bị xóa; có thể hoàn tác."))return;await desktop.mergeFeatures(handle,mergePin.id,mergePin.revision,selected.id,selected.revision);setMergePin(undefined);await afterMutation();setNotice("Đã gộp đường; có thể hoàn tác.")});
   const writeAttributes=async(updates:AttributeUpdate[])=>{let ok=false;await run(async()=>{const n=await desktop.updateAttributesBatch(handle,updates);await afterMutation();setNotice(`Đã ghi thuộc tính ${n} đối tượng; mỗi nhóm 32 đối tượng là một bước Hoàn tác.`);ok=true});return ok};
   const afterMutation=async()=>{setAttrEditor(undefined);snapFeatures.current=[];setSnapAvailable(false);clearDraft();setVertexMode(false);setSelected(undefined);setAttrs("{}");resetGeometryText("");tablePage.refresh();if(tileMode.current)await setVectorTiles(true);else invalidate()};
   useEffect(()=>{
@@ -219,6 +226,13 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
       let statusStamp=0;const statusMap=m;if(statusMap)statusMap.on("mousemove",e=>{const now=performance.now();if(now-statusStamp<80)return;statusStamp=now;const zoom=statusMap.getZoom(),lat=e.lngLat.lat,scale=156543.03392*Math.cos(lat*Math.PI/180)/2**zoom*3779.527559;emitStatus({lon:((e.lngLat.lng+180)%360+360)%360-180,lat,zoom,scale})});
       m.on("click",e=>{
         if(!m||!styleReady.current||working.current||fence.getSnapshot().phase!=="idle"||document.body.dataset.ovgSpacePan)return;
+        if(measureRef.current){
+          const pts=[...measurePoints.current,[e.lngLat.lng,e.lngLat.lat] as [number,number]].slice(-1000),area=measureRef.current==="area";measurePoints.current=pts;
+          const shape:GeoJSON.Geometry|null=area&&pts.length>=3?{type:"Polygon",coordinates:[[...pts,pts[0]!]]}:pts.length>=2?{type:"LineString",coordinates:pts}:null;
+          draftSource()?.setData({type:"FeatureCollection",features:[...pts.map(p=>({type:"Feature" as const,properties:{},geometry:{type:"Point" as const,coordinates:p}})),...(shape?[{type:"Feature" as const,properties:{},geometry:shape}]:[])]});
+          setNotice(area?"Diện tích: "+formatArea(measureArea(pts)):"Khoảng cách: "+formatDistance(measureLength(pts)));
+          return;
+        }
         const k=mode.current;
         if(k){
           if(draft.current.length>=8190||(k==="point"&&draft.current.length))return;
@@ -575,7 +589,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
         {Array.from(formIssues??[]).filter(([name])=>!selected.fields?.some(f=>f.name===name)).map(([name,error])=><p key={name} role="alert">{name} · {error}</p>)}
         {attrError&&<p role="alert">{attrError}</p>}
       </AttributeEditorDialog>}
-      {selected&&<details className="ovg-feature-inspector" hidden={editingAttributes}><summary>Thuộc tính và hình học</summary><LocalAttributeForm key={selected.id} record={selected} draft={attributeDraft} parsed={parsedAttributes} disabled={busy} change={setAttributeDraft}/><label>Tọa độ hình học GeoJSON<Textarea disabled={busy} rows={4} value={geometryText} onChange={e=>setGeometryText(e.target.value)}/></label><Button disabled={busy||!!kind} aria-pressed={vertexMode} onClick={()=>setVertexMode(!vertexMode)}>Kéo đỉnh trên bản đồ</Button><Button disabled={busy||!dirtyFields||!!parsedAttributes.problem} onClick={()=>void run(saveSelected)}>Ghi thay đổi đối tượng</Button><Button disabled={busy} onClick={()=>{setVertexMode(false);setAttrs(JSON.stringify(selected.attributes,null,2));resetGeometryText(JSON.stringify(selected.geometry,null,2))}}>Hủy bản nháp</Button><Button disabled={busy} onClick={()=>void remove()}>Xóa đối tượng</Button></details>}
+      {selected&&<details className="ovg-feature-inspector" hidden={editingAttributes}><summary>Thuộc tính và hình học</summary><LocalAttributeForm key={selected.id} record={selected} draft={attributeDraft} parsed={parsedAttributes} disabled={busy} change={setAttributeDraft}/><label>Tọa độ hình học GeoJSON<Textarea disabled={busy} rows={4} value={geometryText} onChange={e=>setGeometryText(e.target.value)}/></label><Button disabled={busy||!!kind||!!measuring} aria-pressed={vertexMode} onClick={()=>setVertexMode(!vertexMode)}>Kéo đỉnh trên bản đồ</Button>{lineVertices(selected.geometry)>=3&&<span className="ovg-line-tools"><label>Tách tại đỉnh<input type="number" aria-label="Đỉnh tách" min={1} max={lineVertices(selected.geometry)-2} value={splitIndex} onChange={e=>setSplitIndex(e.target.value)}/></label><Button disabled={busy||!!kind||vertexMode} onClick={()=>void splitSelected()}>Tách đường</Button></span>}{lineVertices(selected.geometry)>=2&&<span className="ovg-line-tools"><Button disabled={busy} aria-pressed={mergePin?.id===selected.id} onClick={()=>setMergePin(mergePin?.id===selected.id?undefined:{id:selected.id,revision:selected.revision})}>Ghim đường để gộp</Button>{mergePin&&mergePin.id!==selected.id&&<Button disabled={busy||!!kind||vertexMode} onClick={()=>void mergeSelected()}>Gộp đường đã ghim với đường này</Button>}</span>}<Button disabled={busy||!dirtyFields||!!parsedAttributes.problem} onClick={()=>void run(saveSelected)}>Ghi thay đổi đối tượng</Button><Button disabled={busy} onClick={()=>{setVertexMode(false);setAttrs(JSON.stringify(selected.attributes,null,2));resetGeometryText(JSON.stringify(selected.geometry,null,2))}}>Hủy bản nháp</Button><Button disabled={busy} onClick={()=>void remove()}>Xóa đối tượng</Button></details>}
     </section>;
   const printMap=()=>run(async()=>{
     const m=map.current;
@@ -610,7 +624,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     if(await desktop.exportLayoutPdf(handle,pins,jpeg))setNotice("Đã xuất PDF A4");
   });
   const nativeGroups={file:<div className="studio-ribbon-group"><span>Tệp</span><Button disabled={busy} onClick={()=>void run(async()=>{await desktop.checkpoint(handle);setNotice("Đã lưu dữ liệu")})} title="Lưu dữ liệu" aria-label="Lưu dữ liệu"><StudioToolIcon name="save"/></Button><Button disabled={busy} onClick={()=>{if(allowDiscard())void run(async()=>{const n=await desktop.importGeoJSON(handle);if(n!==null)await afterMutation()})}} title="Nhập GeoJSON" aria-label="Nhập GeoJSON"><StudioToolIcon name="import"/></Button></div>,
-navigation:<div className="studio-ribbon-group"><span>Điều hướng</span><Button aria-label="Phóng to bản đồ" disabled={!ready} onClick={()=>map.current?.zoomIn()} title="Phóng to"><StudioToolIcon name="zoomIn"/></Button><Button aria-label="Thu nhỏ bản đồ" disabled={!ready} onClick={()=>map.current?.zoomOut()} title="Thu nhỏ"><StudioToolIcon name="zoomOut"/></Button><Button disabled={!ready} onClick={()=>map.current?.resetNorth()} title="Hướng Bắc" aria-label="Hướng Bắc"><StudioToolIcon name="north"/></Button></div>,
+navigation:<div className="studio-ribbon-group"><span>Điều hướng</span><Button aria-label="Phóng to bản đồ" disabled={!ready} onClick={()=>map.current?.zoomIn()} title="Phóng to"><StudioToolIcon name="zoomIn"/></Button><Button aria-label="Thu nhỏ bản đồ" disabled={!ready} onClick={()=>map.current?.zoomOut()} title="Thu nhỏ"><StudioToolIcon name="zoomOut"/></Button><Button disabled={!ready} onClick={()=>map.current?.resetNorth()} title="Hướng Bắc" aria-label="Hướng Bắc"><StudioToolIcon name="north"/></Button><Button aria-pressed={measuring==="distance"} disabled={!ready||!!kind||vertexMode} onClick={()=>toggleMeasure("distance")} title="Đo khoảng cách" aria-label="Đo khoảng cách"><StudioToolIcon name="ruler"/></Button><Button aria-pressed={measuring==="area"} disabled={!ready||!!kind||vertexMode} onClick={()=>toggleMeasure("area")} title="Đo diện tích" aria-label="Đo diện tích"><StudioToolIcon name="area"/></Button></div>,
 editing:<div className="studio-ribbon-group"><span>Biên tập</span>{(["point","line","polygon"] as const).map(k=><Button key={k} aria-pressed={kind===k} disabled={!ready||busy} onClick={()=>begin(k)} title={{point:"Vẽ điểm",line:"Vẽ đường",polygon:"Vẽ vùng"}[k]} aria-label={{point:"Vẽ điểm",line:"Vẽ đường",polygon:"Vẽ vùng"}[k]}><StudioToolIcon name={k}/></Button>)}<Button disabled={busy||!kind||count<(kind==="polygon"?3:kind==="line"?2:1)} onClick={()=>void reviewDrawing()} title="Ghi đối tượng" aria-label="Ghi đối tượng"><StudioToolIcon name="check"/></Button><Button disabled={busy||!kind} onClick={clearDraft} title="Hủy bản nháp" aria-label="Hủy bản nháp"><StudioToolIcon name="cancel"/></Button></div>,
 snapping:<div className="studio-ribbon-group"><span>Bắt điểm</span><Button disabled={!ready||tiles} aria-pressed={snap.enabled&&!tiles} className="studio-snap-toggle" title="Bắt điểm lớp đang sửa (hình học gốc)" onClick={()=>setSnap(s=>({...s,enabled:!s.enabled}))}>Snap</Button>{snap.enabled&&!tiles&&<><Select aria-label="Chế độ snapping" value={snap.mode} onChange={e=>setSnap(s=>({...s,mode:e.target.value as SnapSettings["mode"]}))}><option value="smart">Thông minh</option><option value="both">Đỉnh và cạnh</option><option value="vertex">Đỉnh</option><option value="edge">Cạnh</option><option value="midpoint">Trung điểm</option><option value="intersection">Giao điểm</option></Select><Select aria-label="Dung sai snapping" value={snap.tolerance} onChange={e=>setSnap(s=>({...s,tolerance:Number(e.target.value)}))}>{[4,6,10,15,20,25].map(n=><option key={n} value={n}>{n}px</option>)}</Select></>}</div>,
 history:<div className="studio-ribbon-group"><span>Lịch sử</span><Button disabled={busy} onClick={()=>runHistory(false)} title="Hoàn tác" aria-label="Hoàn tác"><StudioToolIcon name="undo"/></Button><Button disabled={busy} onClick={()=>runHistory(true)} title="Làm lại" aria-label="Làm lại"><StudioToolIcon name="redo"/></Button></div>};
@@ -674,6 +688,6 @@ history:<div className="studio-ribbon-group"><span>Lịch sử</span><Button dis
   </section>;
 }
 function StudioToolIcon({name}:{name:string}){
- const icons:Record<string,IconName>={save:"save",import:"import",zoomIn:"plus",zoomOut:"minus",north:"north",point:"point",line:"line",polygon:"polygon",check:"check",cancel:"close",undo:"undo",redo:"redo"};
+ const icons:Record<string,IconName>={ruler:"ruler",area:"area",save:"save",import:"import",zoomIn:"plus",zoomOut:"minus",north:"north",point:"point",line:"line",polygon:"polygon",check:"check",cancel:"close",undo:"undo",redo:"redo"};
  return <GisIcon name={icons[name]??"info"} size={19}/>;
 }

@@ -514,6 +514,16 @@ impl Host {
         }
         Ok(rows.len() as u32)
     }
+    /// Splits a line at an inner vertex; the source keeps its ID. One undo step.
+    pub fn split_feature(&self,handle:Uuid,id:Uuid,revision:&str,index:u32)->Result<Uuid>{
+        let rev=revision.parse::<u64>().map_err(|_|"INVALID_REVISION")?;
+        self.mutate(handle,|s|s.split_feature(id,rev,index as usize).map_err(store_err))
+    }
+    /// Joins line `b` onto the end of line `a`; `a` survives, attributes must be equal. One undo step.
+    pub fn merge_features(&self,handle:Uuid,a:Uuid,a_revision:&str,b:Uuid,b_revision:&str)->Result<()>{
+        let ar=a_revision.parse::<u64>().map_err(|_|"INVALID_REVISION")?;let br=b_revision.parse::<u64>().map_err(|_|"INVALID_REVISION")?;
+        self.mutate(handle,|s|s.merge_features(a,ar,b,br).map_err(store_err))
+    }
     pub fn history(&self,handle:Uuid,redo:bool)->Result<bool>{
         self.mutate(handle,|s|s.history_step(redo).map_err(store_err))
     }
@@ -801,6 +811,21 @@ mod tests{
         let r=h.open_layer(w.handle,id).unwrap();
         assert_eq!(h.attributes(r.handle,"0".into(),10,"".into()).unwrap()["rows"].as_array().unwrap().len(),1);
         assert_eq!(h.process(o.handle,req(),false,&cancel).unwrap_err(),"ROOT_WORKSPACE_REQUIRED");
+        h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn split_and_merge_lines_are_single_undo_steps(){
+        let root=std::env::temp_dir().join(format!("ovg-s-{}",Uuid::new_v4()));
+        let h=Host::new(root.clone()).unwrap();let p=h.create().unwrap();let w=h.open(p.id).unwrap();
+        let id=Uuid::new_v4();
+        h.edit(w.handle,Uuid::new_v4(),id,"0".into(),Some("line".into()),vec![106.,10.,106.01,10.,106.02,10.],json!({"road":"A"})).unwrap();
+        let coords=|f:&Uuid|h.feature(w.handle,*f).unwrap()["geometry"]["coordinates"].as_array().unwrap().len();
+        assert_eq!(h.split_feature(w.handle,id,"2",1).err(),Some("REVISION_CONFLICT"));
+        let child=h.split_feature(w.handle,id,"1",1).unwrap();
+        assert_eq!((coords(&id),coords(&child)),(2,2));
+        h.merge_features(w.handle,id,"2",child,"1").unwrap();
+        assert_eq!(coords(&id),3);assert!(h.feature(w.handle,child).is_err());
+        assert!(h.history(w.handle,false).unwrap());
+        assert_eq!((coords(&id),coords(&child)),(2,2));
         h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
     }
     #[test] fn attribute_batch_checks_revisions_first_and_undoes_per_chunk(){

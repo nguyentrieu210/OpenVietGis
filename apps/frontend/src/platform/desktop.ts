@@ -162,6 +162,10 @@ export const desktop={
   updateAttributes:(handle:string,id:string,revision:string,attributes:Attributes)=>host().core.invoke<void>("desktop_update_attributes",{handle,id,revision,attributes}),
   /** Field calculator and join writes: ≤2000 rows, checked against their revisions first; each 32-row chunk is one undo step. */
   updateAttributesBatch:(handle:string,rows:{id:string;revision:string;attributes:Attributes}[])=>host().core.invoke<number>("desktop_update_attributes_batch",{handle,rows}),
+  /** Splits a line at inner vertex `index`; returns the new feature ID. */
+  splitFeature:(handle:string,id:string,revision:string,index:number)=>host().core.invoke<string>("desktop_split_feature",{handle,id,revision,index}),
+  /** Joins line `b` onto line `a` at a shared endpoint; `a` survives and attributes must be equal. */
+  mergeFeatures:(handle:string,a:string,aRevision:string,b:string,bRevision:string)=>host().core.invoke<void>("desktop_merge_features",{handle,a,aRevision,b,bRevision}),
   history:(handle:string,redo:boolean)=>host().core.invoke<boolean>("desktop_history",{handle,redo}),
   checkpoint:(handle:string)=>host().core.invoke<void>("desktop_checkpoint",{handle}),
   generation:(handle:string)=>host().core.invoke<string>("desktop_generation",{handle}),
