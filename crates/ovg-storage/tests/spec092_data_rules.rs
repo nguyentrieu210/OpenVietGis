@@ -7,6 +7,7 @@
 //! OVG085_TEST_ISOLATED=1 OVG085_TEST_RUNTIME_URL=postgres://openvietgis_runtime@...
 //! cargo test -p ovg-storage --test spec092_data_rules -- --ignored
 use ovg_storage::catalog::{ManualFieldInput, ProjectRead};
+use ovg_storage::editing::field_calc::FieldCalculation;
 use ovg_storage::editing::rules::RulesUpdate;
 use ovg_storage::editing::{CommitRequest, EditError, EditScope, Guard, Permission};
 use ovg_storage::identity::{complete_oidc_login, ExternalIdentityClaims};
@@ -426,4 +427,115 @@ async fn rules_document_is_versioned_validated_and_audited() {
     assert_eq!(items[0]["field"], "so_to");
     let (attrs, _) = f.stored("p1").await.unwrap();
     assert_eq!(attrs["so_to"], 12);
+}
+
+impl Fixture {
+    /// Server-side field calculation against the current revisions; rolls back on error or
+    /// dry run, like the API route.
+    async fn calculate(&self, body: Value) -> Result<Value, EditError> {
+        let mut scope = self.scope(Guard::ScopedDenied).await;
+        let (content, schema): (String, String) = sqlx::query_as(
+            "SELECT content_revision, schema_revision FROM spatial.data_sources
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+        )
+        .bind(self.org)
+        .bind(self.project)
+        .bind(self.source)
+        .fetch_one(&mut **scope.tx_mut())
+        .await
+        .unwrap();
+        let mut request = json!({"operation_id": Uuid::new_v4().to_string(),
+            "base_content_revision": content, "base_schema_revision": schema});
+        for (key, value) in body.as_object().unwrap() {
+            request[key] = value.clone();
+        }
+        let dry_run = request["dry_run"] == true;
+        let request: FieldCalculation = serde_json::from_value(request).unwrap();
+        match scope.calculate_field(self.source, request).await {
+            Ok(value) if !dry_run => {
+                scope.commit().await.unwrap();
+                Ok(value)
+            }
+            other => {
+                scope.rollback().await.unwrap();
+                other
+            }
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated migrated PostgreSQL database"]
+async fn field_calculation_runs_on_the_server_in_chunked_changesets() {
+    let f = fixture().await;
+    // 2 050 parcels: more than one changeset's worth, so the calculation needs two.
+    for (from, to) in [(0, 2000), (2000, 2050)] {
+        let operations = (from..to)
+            .map(|i| {
+                let size = 0.0001 + f64::from(i % 7) * 0.00001;
+                json!({"op_type": "create", "feature_id": format!("t{i:05}"),
+                       "geometry": square(105.0 + f64::from(i) * 0.001, 20.0, size),
+                       "properties": {"so_to": i % 40 + 1, "loai_dat": "lua"}})
+            })
+            .collect();
+        f.commit(operations).await.unwrap();
+    }
+
+    // Dry run: preview only, nothing written.
+    let preview = f
+        .calculate(json!({"field": "dien_tich", "expression": "round($area, 2)", "dry_run": true}))
+        .await
+        .unwrap();
+    assert_eq!(preview["scanned"], 2050);
+    assert_eq!(preview["changed"], 2050);
+    assert_eq!(preview["failed"], 0);
+    assert_eq!(preview["preview"].as_array().unwrap().len(), 50);
+    assert!(f.stored("t00000").await.unwrap().0["dien_tich"].is_null());
+
+    let done = f
+        .calculate(json!({"field": "dien_tich", "expression": "round($area, 2)"}))
+        .await
+        .unwrap();
+    assert_eq!(done["changed"], 2050);
+    assert_eq!(done["changesets"].as_array().unwrap().len(), 2, "{done}");
+    for feature in ["t00000", "t01999", "t02049"] {
+        let (attrs, area) = f.stored(feature).await.unwrap();
+        assert!(
+            (decimal(&attrs["dien_tich"]) - area).abs() < 0.006,
+            "{feature}"
+        );
+    }
+
+    // String functions on a subset; unchanged rows are not rewritten.
+    let subset = f
+        .calculate(
+            json!({"field": "ghi_chu", "feature_ids": ["t00001", "t00002"],
+            "expression": "concat('Tờ ', to_string(\"so_to\"), ' · ', upper(\"loai_dat\"))"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(subset["changed"], 2);
+    assert_eq!(f.stored("t00002").await.unwrap().0["ghi_chu"], "Tờ 3 · LUA");
+    assert!(f.stored("t00003").await.unwrap().0["ghi_chu"].is_null());
+
+    // A value that does not fit the field fails the whole run before anything is written.
+    let error = f
+        .calculate(
+            json!({"field": "so_to", "expression": "CASE WHEN \"so_to\" = 1 THEN 'x' ELSE 2 END"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), "FIELD_CALCULATION_FAILED");
+    assert_eq!(f.stored("t00002").await.unwrap().0["so_to"], 3);
+
+    // Data rules still apply to calculated values: an out-of-range sheet number is refused.
+    f.put_rules(0, parcel_rules(f.source, 500)).await.unwrap();
+    let error = f
+        .calculate(
+            json!({"field": "so_to", "feature_ids": ["t00005"], "expression": "\"so_to\" + 1000"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), "DATA_RULE_VIOLATION");
+    assert_eq!(f.stored("t00005").await.unwrap().0["so_to"], 6);
 }

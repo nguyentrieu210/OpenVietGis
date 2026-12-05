@@ -8,6 +8,7 @@
 
 pub mod branches;
 pub mod domain;
+pub mod field_calc;
 pub mod managed;
 mod rebase;
 pub mod rules;

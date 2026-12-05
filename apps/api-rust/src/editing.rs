@@ -66,6 +66,10 @@ pub(crate) fn router() -> Router<AppState> {
             &format!("{PROJECT}/sources/{{source_id}}/rule-violations"),
             get(rule_violations),
         )
+        .route(
+            &format!("{PROJECT}/sources/{{source_id}}/field-calculation"),
+            post(calculate_field),
+        )
         .route(&format!("{PROJECT}/editing/snap"), post(compute_snap))
         .route(
             &format!("{PROJECT}/editing/capabilities"),
@@ -410,6 +414,34 @@ async fn rule_violations(
     let source = Uuid::parse_str(&source).map_err(|_| EditError::InvalidRequest)?;
     let result = scope.rule_violations(source).await?;
     scope.commit().await?;
+    Ok(Json(result))
+}
+
+/// SPEC 092 server-side field calculation; `dry_run` previews without writing.
+async fn calculate_field(
+    State(state): State<AppState>,
+    Path((organization, project, source)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let (actor, headers, body) = authenticate_json(&state, request, &organization).await?;
+    let Some(mut scope) =
+        open(&state, &actor, &organization, &project, Guard::ScopedDenied).await?
+    else {
+        return Err(EditError::InvalidRequest.into());
+    };
+    require_csrf(&state, &actor, &headers)?;
+    let body: ovg_storage::editing::field_calc::FieldCalculation = decode(body)?;
+    let source = Uuid::parse_str(&source).map_err(|_| EditError::InvalidRequest)?;
+    if reserved(&body.operation_id) {
+        return Err(EditError::InvalidRequest.into());
+    }
+    let dry_run = body.dry_run;
+    let result = scope.calculate_field(source, body).await?;
+    if dry_run {
+        scope.rollback().await?;
+    } else {
+        scope.commit().await?;
+    }
     Ok(Json(result))
 }
 

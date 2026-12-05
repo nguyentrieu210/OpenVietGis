@@ -514,7 +514,10 @@ fn compile_source(
 }
 
 /// Rules read decimal fields as numbers; other values keep their JSON form.
-fn evaluation_attributes(attrs: &Map<String, Value>, fields: &[FieldDef]) -> Map<String, Value> {
+pub(super) fn evaluation_attributes(
+    attrs: &Map<String, Value>,
+    fields: &[FieldDef],
+) -> Map<String, Value> {
     let mut out = attrs.clone();
     for field in fields.iter().filter(|f| f.field_type == "decimal") {
         if let Some(Value::String(s)) = attrs.get(&field.field_id) {
@@ -529,7 +532,7 @@ fn evaluation_attributes(attrs: &Map<String, Value>, fields: &[FieldDef]) -> Map
 }
 
 /// Expression result stored into a typed field.
-fn stored(value: expr::Value, field: &FieldDef) -> Result<Value, String> {
+pub(super) fn stored(value: expr::Value, field: &FieldDef) -> Result<Value, String> {
     let json = match (&value, field.field_type.as_str()) {
         (expr::Value::Null, _) => Value::Null,
         (expr::Value::Num(n), "integer") if n.fract() == 0.0 => json!(*n as i64),
@@ -695,7 +698,7 @@ fn violation_error(violations: Vec<Violation>) -> EditError {
 
 /// PostGIS metrics for the shared `$` variables; `{g}` is the geometry expression.
 /// Planar values are in the layer CRS; EPSG:4326 layers use the ellipsoid for them too.
-const METRICS_SQL: &str = "ST_SRID({g}) AS srid,
+pub(super) const METRICS_SQL: &str = "ST_SRID({g}) AS srid,
     CASE WHEN ST_SRID({g})=4326 THEN ST_Area(e.geog) ELSE ST_Area({g}) END AS area,
     CASE WHEN ST_SRID({g})=4326 THEN ST_Length(e.geog) ELSE ST_Length({g}) END AS length,
     CASE WHEN ST_SRID({g})=4326 THEN ST_Perimeter(e.geog) ELSE ST_Perimeter({g}) END AS perimeter,
@@ -706,14 +709,14 @@ const METRICS_SQL: &str = "ST_SRID({g}) AS srid,
     ST_Perimeter(e.geog) AS perimeter_ellipsoid";
 
 /// `geog` is NULL when PostGIS cannot place the CRS on the WGS84 ellipsoid.
-const GEOGRAPHY_SQL: &str = "CROSS JOIN LATERAL (SELECT CASE
+pub(super) const GEOGRAPHY_SQL: &str = "CROSS JOIN LATERAL (SELECT CASE
         WHEN {g} IS NULL OR ST_IsEmpty({g}) THEN NULL
         WHEN ST_SRID({g})=4326 THEN {g}::geography
         WHEN EXISTS (SELECT 1 FROM public.spatial_ref_sys s WHERE s.srid=ST_SRID({g})
                      AND s.proj4text IS NOT NULL AND s.proj4text<>'')
           THEN ST_Transform({g},4326)::geography END AS geog) e";
 
-fn metrics_of(row: &sqlx::postgres::PgRow) -> Result<BTreeMap<String, f64>, EditError> {
+pub(super) fn metrics_of(row: &sqlx::postgres::PgRow) -> Result<BTreeMap<String, f64>, EditError> {
     let mut out = BTreeMap::new();
     for name in expr::GEOMETRY_VARIABLES {
         if let Some(value) = get::<Option<f64>>(row, name)?.filter(|v| v.is_finite()) {
