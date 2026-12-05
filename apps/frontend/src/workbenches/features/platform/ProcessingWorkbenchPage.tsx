@@ -15,7 +15,7 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { apiClient } from "../../../platform/web";
 import { ProjectToolbar } from "./ProjectToolbar";
 import {NativeVn2000Editor} from "../../../NativeVn2000Editor";
-import {extendedNativeCrs,reprojectTargets,processingLayer,processingRequest,readPendingProcessing,supportedAlgorithm,verifyProcessingReceipt,overlayAlgorithm,type Algorithm,type ProcessingRequest} from "./processing-request";
+import {extendedNativeCrs,reprojectTargets,processingLayer,processingRequest,readPendingProcessing,supportedAlgorithm,verifyProcessingReceipt,overlayAlgorithm,analysisTool,analysisFamiliesOk,type Algorithm,type ProcessingRequest} from "./processing-request";
 
 import {appendBatch,readBatch,receivedBatch,nextBatchRow,MAX_BATCH,type BatchRow} from "./processing-batch";
 
@@ -48,7 +48,7 @@ function algorithmLabel(id: string): string {
     difference: "Hiệu hình học",
     intersection: "Giao hình học", union: "Hợp lớp", reproject: "Chuyển CRS", spatial_join: "Nối không gian"
   };
-  return labels[id] ?? id;
+  return labels[id] ?? analysisTool(id)?.label ?? id;
 }
 
 export function ProcessingWorkbenchPage() {
@@ -68,7 +68,9 @@ export function ProcessingWorkbenchPanel({organizationId, projectId, algorithm: 
   const [predicate,setPredicate]=useState("intersects");
   const [joinType,setJoinType]=useState("left");
   const [matchMode,setMatchMode]=useState("all");
-  const options={targetSrid,predicate,joinType,matchMode};
+  const [values,setValues]=useState<Record<string,string>>({});
+  const options={targetSrid,predicate,joinType,matchMode,values};
+  const tool=analysisTool(algo);
   const [filter,setFilter]=useState("");
   const [busy,setBusy]=useState(false);
   const inFlight=useRef(false);
@@ -190,9 +192,9 @@ export function ProcessingWorkbenchPanel({organizationId, projectId, algorithm: 
         {error && <div className="ovg-error" role="alert">{error}</div>}
         <section className="ovg-card">
           <h2>Tham số phân tích không gian ({algorithms.length} thuật toán)</h2>
-          <div className="ovg-algorithm-picker" aria-label="Chọn thuật toán">{algorithms.map(a=><button type="button" key={a.id} className="ovg-algorithm-choice" aria-pressed={algo===a.id} disabled={busy||!!pending} onClick={()=>{setAlgo(a.id);setOverlayLayerId("");setGroupField("")}}><b>{algorithmLabel(a.id)}</b><small>{a.name}</small></button>)}</div>
+          <div className="ovg-algorithm-picker" aria-label="Chọn thuật toán">{algorithms.map(a=><button type="button" key={a.id} className="ovg-algorithm-choice" aria-pressed={algo===a.id} disabled={busy||!!pending} onClick={()=>{setAlgo(a.id);setOverlayLayerId("");setGroupField("");setValues({})}}><b>{algorithmLabel(a.id)}</b><small>{a.name}</small></button>)}</div>
           {algosQuery.isError&&<p role="alert">Không tải được danh mục. <button type="button" onClick={()=>void algosQuery.refetch()}>Thử lại</button></p>}
-          {descriptor&&<p className="ovg-processing-description">{algo==="buffer"?"Tạo vùng đệm theo khoảng cách. Đầu vào địa lý được xử lý trong Web Mercator; không phải phép đo trắc địa chính xác.":algo==="clip"?"Cắt theo hợp các vùng phủ polygon.":algo==="difference"?"Trừ hợp các vùng phủ polygon; giữ ID nguồn.":algo==="intersection"?"Giao từng cặp đối tượng với vùng phủ polygon; giữ hai ID, không nối toàn bộ thuộc tính.":algo==="union"?"Hợp hai lớp polygon, giữ thuộc tính hai phía.":algo==="reproject"?"Đổi phép chiếu VN-2000 trong vùng EPSG; giữ ID và thuộc tính. CRS mở rộng hỗ trợ đọc và Reproject; hiển thị WGS84 chỉ khi chuỗi nguồn gốc được kiểm chứng. Vector tiles, biên tập và xuất CRS mở rộng chưa hỗ trợ.":algo==="spatial_join"?"Nối thuộc tính theo quan hệ không gian, giữ hình học đầu vào.":"Gộp hình học toàn lớp hoặc theo trường thuộc tính."}</p>}
+          {descriptor&&<p className="ovg-processing-description">{tool?tool.about:algo==="buffer"?"Tạo vùng đệm theo khoảng cách. Đầu vào địa lý được xử lý trong Web Mercator; không phải phép đo trắc địa chính xác.":algo==="clip"?"Cắt theo hợp các vùng phủ polygon.":algo==="difference"?"Trừ hợp các vùng phủ polygon; giữ ID nguồn.":algo==="intersection"?"Giao từng cặp đối tượng với vùng phủ polygon; giữ hai ID, không nối toàn bộ thuộc tính.":algo==="union"?"Hợp hai lớp polygon, giữ thuộc tính hai phía.":algo==="reproject"?"Đổi phép chiếu VN-2000 trong vùng EPSG; giữ ID và thuộc tính. CRS mở rộng hỗ trợ đọc và Reproject; hiển thị WGS84 chỉ khi chuỗi nguồn gốc được kiểm chứng. Vector tiles, biên tập và xuất CRS mở rộng chưa hỗ trợ.":algo==="spatial_join"?"Nối thuộc tính theo quan hệ không gian, giữ hình học đầu vào.":"Gộp hình học toàn lớp hoặc theo trường thuộc tính."}</p>}
           {canWrite&&input&&extendedNativeCrs(input.source.stored_crs?.code)&&<NativeVn2000Editor key={input.source_id+":"+input.source.content_revision} client={apiClient} org={organizationId} pid={projectId} layer={input} onSaved={()=>void layersQuery.refetch()}/> }
           {pending&&<p role="status">Chưa xác minh phản hồi: {pending.algorithm_id} · {pending.output_name} · mã {pending.operation_id}. Gửi lại cùng yêu cầu, không tạo tác vụ mới.</p>}
           <fieldset disabled={busy||!!pending} className="ovg-form-row">
@@ -200,7 +202,7 @@ export function ProcessingWorkbenchPanel({organizationId, projectId, algorithm: 
               Thuật toán
               <select
                 value={algo}
-                onChange={(e) => {if(supportedAlgorithm(e.target.value)){setAlgo(e.target.value);setOverlayLayerId("");setGroupField("")}}}
+                onChange={(e) => {if(supportedAlgorithm(e.target.value)){setAlgo(e.target.value);setOverlayLayerId("");setGroupField("");setValues({})}}}
               >
                 {algorithms.map(a=><option key={a.id} value={a.id}>{algorithmLabel(a.id)} ({a.name})</option>)}
               </select>
@@ -218,10 +220,10 @@ export function ProcessingWorkbenchPanel({organizationId, projectId, algorithm: 
             </label>
             {overlayAlgorithm(algo) && (
               <label>
-                Lớp phủ cắt (Overlay)
+                {tool?"Lớp thứ hai":"Lớp phủ cắt (Overlay)"}
                 <select aria-label="Lớp phủ cắt" value={overlayLayerId} onChange={(e) => setOverlayLayerId(e.target.value)}>
                   <option value="">Chọn lớp chồng phủ</option>
-                  {layers.filter(l=>(algo==="spatial_join"||l.source.schema.geometry_family==="Polygon")&&l.id!==activeInput&&l.source_id!==input?.source_id).map((l) => (
+                  {layers.filter(l=>(tool?analysisFamiliesOk(algo,input?.source.schema.geometry_family,l.source.schema.geometry_family):algo==="spatial_join"||l.source.schema.geometry_family==="Polygon")&&l.id!==activeInput&&l.source_id!==input?.source_id).map((l) => (
                     <option key={l.id} value={l.id}>
                       {l.name}
                     </option>
@@ -238,6 +240,7 @@ export function ProcessingWorkbenchPanel({organizationId, projectId, algorithm: 
             {algo === "buffer" && (
               <><label>Khoảng cách (mét)<input type="number" min="0.1" max="500000" step="any" value={distance} onChange={e=>setDistance(e.target.value)}/></label><label>Số đoạn cung tròn<input type="number" min="2" max="16" step="1" value={segments} onChange={e=>setSegments(e.target.value)}/></label></>
             )}
+            {tool?.params.map(p=><label key={p.key}>{p.label}<input type="number" min={p.min} max={p.max} step={p.integer?1:"any"} value={values[p.key]??(p.default===undefined?"":String(p.default))} onChange={e=>setValues(v=>({...v,[p.key]:e.target.value}))}/></label>)}
             {algo === "dissolve" && (
               <label>
                 Trường gom nhóm (tùy chọn)

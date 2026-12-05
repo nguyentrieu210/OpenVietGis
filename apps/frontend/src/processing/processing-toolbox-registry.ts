@@ -1,5 +1,6 @@
 import type { ProcessingAlgorithm } from "@openvietgis/client-sdk";
 import type { CoreCommand } from "../CoreCommandBar";
+import { analysisToolList, type AnalysisAlgorithm } from "../workbenches/features/platform/processing-request";
 import { searchCommands } from "@openvietgis/ui-react/commands/discovery";
 
 export interface ProcessingToolboxEntry {
@@ -15,7 +16,8 @@ const commandByAlgorithm: Readonly<Record<ProcessingAlgorithm["id"], string>> = 
   intersection: "INTERSECTION",
   union: "UNION",
   reproject: "REPROJECT",
-  spatial_join: "SPATIALJOIN"
+  spatial_join: "SPATIALJOIN",
+  ...(Object.fromEntries(analysisToolList.map(([id, tool]) => [id, tool.alias])) as Record<AnalysisAlgorithm, string>)
 };
 
 const normalize = (value: string) =>
