@@ -1095,11 +1095,12 @@ mod tests {
 
     #[test]
     fn params_must_be_a_bounded_json_object() {
-        let parse = |body: &'static str| {
-            Form::parse("application/x-www-form-urlencoded", body.as_bytes())
-                .unwrap()
-                .params(16)
-                .map_err(|_| ())
+        let parse = |body: &'static str| match Form::parse(
+            "application/x-www-form-urlencoded",
+            body.as_bytes(),
+        ) {
+            Ok(form) => form.params(16).map_err(|_| ()),
+            Err(_) => Err(()),
         };
         assert_eq!(parse("method=band").unwrap(), None);
         assert_eq!(

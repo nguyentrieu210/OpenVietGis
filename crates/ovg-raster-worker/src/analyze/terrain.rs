@@ -279,12 +279,26 @@ pub(super) fn viewshed(
         "Complex bands unsupported",
     )?;
     let seen = out.rasterband(1)?.read_band_as::<f32>()?;
-    let values = seen
+    let mut values: Vec<f32> = seen
         .data()
         .iter()
         .zip(valid)
         .map(|(&v, ok)| if ok && v != 255. { v } else { f32::NAN })
         .collect();
+    // No cell lies between the observer and its 8 neighbours, so they are always visible;
+    // GDAL 3.8 edge mode reports the diagonal ones hidden.
+    let col = ((p[0] - geo[0]) / geo[1]).floor() as i64;
+    let row = ((p[1] - geo[3]) / geo[5]).floor() as i64;
+    for y in row - 1..=row + 1 {
+        for x in col - 1..=col + 1 {
+            if (0..size.0 as i64).contains(&x) && (0..size.1 as i64).contains(&y) {
+                let v = &mut values[y as usize * size.0 + x as usize];
+                if v.is_finite() {
+                    *v = 1.;
+                }
+            }
+        }
+    }
     Ok((geo, size, values))
 }
 
