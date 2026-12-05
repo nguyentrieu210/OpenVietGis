@@ -21,19 +21,24 @@ tenant data.
 - **FR-002** OGC API Features Part 1 Core + GeoJSON: landing page, `conformance`, `api` (minimal
   OpenAPI 3.0 document), `collections`, `collections/{layerId}`, `.../items` with `bbox`, `limit`
   (1-1000, default 100) and `offset` paging with `next`/`self` links, `.../items/{featureId}`.
-- **FR-003** Part 2 CRS by reference: every collection lists CRS84 and the layer's native CRS
-  (`storageCrs`); `crs` and `bbox-crs` select them; responses carry `Content-Crs`. Supported bbox
-  combinations: bbox CRS equals the output CRS, or the native CRS; otherwise 400.
+- **FR-003** Part 2 CRS by reference: every collection lists CRS84, EPSG:4326 (latitude first)
+  and the layer's native CRS (`storageCrs`); `crs` and `bbox-crs` select them; responses carry
+  `Content-Crs`. Supported bbox combinations: bbox CRS equals the output CRS, or the native CRS;
+  otherwise 400.
 - **FR-004** WFS 2.0.0 KVP: `GetCapabilities`, `DescribeFeatureType` (XSD, GML 3.2),
   `GetFeature` with `TYPENAMES`, `BBOX` (optional CRS URI), `COUNT` (≤1000), `STARTINDEX`,
-  `SRSNAME`, `OUTPUTFORMAT` GML 3.2 (default) or GeoJSON. Errors are `ows:ExceptionReport`.
+  `SRSNAME` (default `urn:ogc:def:crs:EPSG::4326`, latitude first in GML), `OUTPUTFORMAT` GML 3.2
+  (default) or GeoJSON (always x/y), `RESULTTYPE=hits` (`numberMatched="unknown"`). `FILTER`,
+  `RESOURCEID`, `STOREDQUERY_ID`, `SORTBY` and `PROPERTYNAME` are refused, never ignored.
+  Errors are `ows:ExceptionReport`.
 - **FR-005** WMS 1.3.0: `GetCapabilities`, `GetMap` (PNG, `TRANSPARENT`, `CRS:84`, `EPSG:4326`
   with lat/lon axis order, native CRS) drawn by the existing print renderer with each layer's saved
   style; `GetFeatureInfo` as `application/json` or `text/plain`. Errors are
   `ServiceExceptionReport`.
 - **FR-006** Only active, ready layers with publishing on are listed or served; others are 404 /
   `LayerNotDefined` exactly like a missing layer.
-- **FR-007** Management: `GET .../ogc/publications` (project read) lists published layer IDs;
+- **FR-007** Management: `GET .../ogc/publications` (human session, project read) lists published
+  layer IDs;
   `PUT .../ogc/publications/{layerId}` `{"published": bool}` needs a human session, CSRF and
   `project.manage`, and writes an audit event.
 - **FR-008** The UI page lists layers with a publish switch, shows the three service URLs, and
@@ -48,8 +53,9 @@ tenant data.
   or expired token or a missing grant answers 401/403/404 before any data is read.
 - **SEC-003** No anonymous access in this slice. Public layers are out of scope.
 - **SEC-004** Bounds: `limit`/`COUNT` ≤ 1000, `offset`/`STARTINDEX` ≤ 1 000 000, WMS
-  `WIDTH`/`HEIGHT` ≤ 2048, ≤ 10 layers per GetMap, ≤ 2500 features per layer per map, finite and
-  ordered bboxes. Over-limit requests fail with 400 or a service exception.
+  `WIDTH`/`HEIGHT` ≤ 2048, ≤ 10 layers per GetMap, ≤ 2500 features per layer per map (a denser
+  view is refused, never drawn partially), ≤ 200 published layers per project, finite and ordered
+  bboxes. Over-limit requests fail with 400 or a service exception.
 - **SEC-005** All XML output escapes text and attributes and drops characters XML 1.0 forbids.
 - **SEC-006** Token issue/revoke and publish changes are audited (existing service-credential audit
   plus `ogc_publication.update`). Secrets are shown once and never logged or stored in clear.
@@ -65,5 +71,5 @@ tenant data.
 
 ## Out of scope
 Transactions (WFS-T), filters beyond BBOX (CQL, FES), WMTS, SLD, HTML output, anonymous/public
-layers, numberMatched counts, EPSG:4326 axis-swapped output in OGC API (CRS84 is used), cascading
-external sources, raster layers.
+layers, numberMatched counts, CRSs other than WGS 84 and the layer's native CRS (no on-the-fly
+reprojection to e.g. EPSG:3857), cascading external sources, raster layers.

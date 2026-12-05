@@ -40,6 +40,7 @@ pub(crate) mod map_render;
 pub mod metrics;
 pub mod middleware;
 pub(crate) mod navigation;
+pub(crate) mod ogc;
 mod oidc_worker;
 pub(crate) mod ops;
 pub(crate) mod org_chat;
