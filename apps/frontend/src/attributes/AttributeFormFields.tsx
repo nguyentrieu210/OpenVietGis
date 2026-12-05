@@ -1,8 +1,10 @@
 import {AttributeFieldControl} from "./AttributeEditor";
-import {useId,useState} from "react";
+import {useEffect,useId,useState} from "react";
 import type {ApiClient,SpatialLayer} from "@openvietgis/client-sdk";
 import {cleanFormLayout,formGroups,formStorageKey,moveFormField,readFormLayout,validateForm,valueMapSelection,type FormField,type ValueMapItem,type FormLayout,type FormValues} from "./attribute-form-layout";
 import {RelationValuePicker} from "./RelationValuePicker";
+import {useDataRules} from "./DataRulesPanel";
+import {calculatedFields,domainProblem,fieldChoices,fieldDomain,subtypeDefaults} from "./data-rules";
 import {attributeValue} from "./attribute-value";
 import type {ProjectRelation} from "./relation-values";
 import "./attribute-form-layout.css";
@@ -39,11 +41,20 @@ function ValueMapDesigner({field,choices,change,report}:{field:FormField;choices
 }
 export function AttributeFormFields({client,org,pid,scope,layer,layers,values,change,rules,disabled}:{client:ApiClient;org:string;pid:string;scope:string;layer:SpatialLayer;layers:SpatialLayer[];values:FormValues;change:(id:string,v:FormValues[string])=>void;rules:ProjectRelation[];disabled:boolean}){
  const uid=useId(),fields=layer.source.schema.fields,layout=readFormLayout(formStorageKey(scope,layer),fields);
+ // SPEC 092: the server enforces these at commit; the form only offers the same choices earlier.
+ const doc=useDataRules(client,org,pid,true).document,src=layer.source_id,section=doc?.sources?.[src],calculated=calculatedFields(section);
  const {errors}=validateForm(fields,values);
+ const calculatedKey=[...calculated.keys()].join(",");
+ useEffect(()=>{for(const k of calculatedKey.split(",")){const f=fields.find(x=>x.field_id===k),v=values[k];if(f?.nullable&&v&&!v.nil&&v.raw==="")change(k,{raw:"",nil:true})}
+ },[calculatedKey,src]);
  return <div className="ovg-attribute-form">{formGroups(layout,fields).map(group=><fieldset key={group.name} disabled={disabled}><legend>{group.name||"Thuộc tính"}</legend>{group.items.map(({field,layout})=>{
  const k=field.field_id,v=values[k]??{raw:"",nil:false},id=uid+k,label=layout.label.trim()||field.name;
- const update=(raw:string)=>change(k,{raw,nil:false});
- return <AttributeFieldControl key={k} id={id} name={field.name} label={label} type={field.type} raw={v.raw} nullable={field.nullable} nil={v.nil} multiline={layout.widget==="multiline"} maxLength={4096} change={update} setNull={nil=>change(k,{...v,nil})} hint={layout.hint} error={errors[k]} choices={layout.widget==="value-map"&&!!layout.choices?.length&&<label>Danh sách giá trị<select aria-label={"Danh sách "+field.name} disabled={v.nil||disabled} value={String(valueMapSelection(field,v.raw,layout.choices))} onChange={e=>{const index=Number(e.target.value),choice=layout.choices?.[index];if(choice)update(choice.value)}}><option value="-1">Nhập thủ công / ngoài danh sách</option>{layout.choices.map((c,i)=><option key={c.value} value={i}>{c.label||c.value||"(chuỗi rỗng)"}</option>)}</select></label>}>
+ const update=(raw:string)=>{change(k,{raw,nil:false});if(section?.subtype?.field===k)for(const [f,value] of Object.entries(subtypeDefaults(section,fields,values,raw)))change(f,value)};
+ const domain=section?.subtype?.field===k?{id:"subtype",name:"phân loại",field_type:field.type,kind:"coded" as const,codes:section.subtype.values}:fieldDomain(doc,src,fields,values,k);
+ const ruleChoices=fieldChoices(doc,src,fields,values,k),formula=calculated.get(k);
+ const hint=[layout.hint,domain?.kind==="range"?"Miền "+domain.name+": "+(domain.min??"…")+" – "+(domain.max??"…"):"",formula?"Máy chủ tự tính khi lưu: "+formula:""].filter(Boolean).join(" · ");
+ const choiceSelect=(items:readonly ValueMapItem[],title:string,outside:string)=><label>{title}<select aria-label={title+" "+field.name} disabled={v.nil||disabled} value={String(valueMapSelection(field,v.raw,items))} onChange={e=>{const choice=items[Number(e.target.value)];if(choice)update(choice.value)}}><option value="-1">{outside}</option>{items.map((c,i)=><option key={c.value} value={i}>{c.label||c.value||"(chuỗi rỗng)"}</option>)}</select></label>;
+ return <AttributeFieldControl key={k} id={id} name={field.name} label={label} type={field.type} raw={v.raw} nullable={field.nullable} nil={v.nil} multiline={layout.widget==="multiline"} maxLength={4096} change={update} setNull={nil=>change(k,{...v,nil})} hint={hint} error={errors[k]||(domain?domainProblem(domain,field,v):"")} choices={ruleChoices?choiceSelect(ruleChoices,"Miền giá trị","Chọn mã / giá trị ngoài miền"):layout.widget==="value-map"&&!!layout.choices?.length&&choiceSelect(layout.choices,"Danh sách giá trị","Nhập thủ công / ngoài danh sách")}>
  <RelationValuePicker client={client} org={org} pid={pid} source={layer} layers={layers} field={k} rules={rules} disabled={disabled} choose={update}/>
  </AttributeFieldControl>})}</fieldset>)}</div>;
 }
