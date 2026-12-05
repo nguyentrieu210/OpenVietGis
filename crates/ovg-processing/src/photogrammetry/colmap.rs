@@ -42,9 +42,127 @@ pub struct Config {
     pub gpu_index: Option<u16>,
     pub pairing: Pairing,
 }
+/// Local alignment presets. Limits are native policy, not arbitrary WebView arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QualityProfile {
+    pub id: &'static str,
+    pub max_image_side: u32,
+    pub keypoints: u32,
+    pub max_matches: u32,
+    pub first_octave: i32,
+    pub overlap: u16,
+    pub gps_neighbors: usize,
+    pub local_iterations: u32,
+    pub global_iterations: u32,
+    pub min_ram: u64,
+    pub scratch_extra: u64,
+}
+pub fn quality_profile(id: &str) -> Option<QualityProfile> {
+    let (
+        id,
+        side,
+        keypoints,
+        matches,
+        octave,
+        overlap,
+        neighbors,
+        local,
+        global,
+        ram_mib,
+        disk_gib,
+    ) = match id {
+        "quick" => ("quick", 684, 1024, 1024, 0, 6, 8, 10, 20, 1536, 1),
+        "fast" => ("fast", 1368, 2048, 2048, 0, 8, 12, 15, 30, 2048, 1),
+        "balanced" => ("balanced", 2736, 4096, 4096, 0, 10, 16, 20, 50, 3072, 2),
+        "high" => ("high", 5472, 8192, 8192, -1, 12, 20, 25, 70, 4096, 4),
+        "highest" => ("highest", 5472, 16384, 16384, -1, 15, 28, 30, 100, 6144, 6),
+        _ => return None,
+    };
+    Some(QualityProfile {
+        id,
+        max_image_side: side,
+        keypoints,
+        max_matches: matches,
+        first_octave: octave,
+        overlap,
+        gps_neighbors: neighbors,
+        local_iterations: local,
+        global_iterations: global,
+        min_ram: ram_mib << 20,
+        scratch_extra: disk_gib << 30,
+    })
+}
+/// Bounded pair preselection using verified EXIF latitude/longitude as hints only.
+/// Sequential edges keep consecutive flight photographs connected. GPS adds
+/// cross-strip neighbours. No GPS-only georeferencing or accuracy claim.
+pub fn candidate_pairs(
+    gps: &[Option<(f64, f64)>],
+    ordered: bool,
+    profile: &QualityProfile,
+) -> Result<Option<Vec<(usize, usize)>>, PlanError> {
+    use std::collections::BTreeSet;
+    if gps.len() < 2 || gps.len() > 250 {
+        return Err(PlanError::InvalidSettings);
+    }
+    let valid = gps
+        .iter()
+        .map(|p| {
+            p.filter(|(lat, lon)| {
+                lat.is_finite() && lon.is_finite() && lat.abs() <= 90. && lon.abs() <= 180.
+            })
+        })
+        .collect::<Vec<_>>();
+    let n = valid.len();
+    // Missing GPS falls back to the qualified existing pairing mode.
+    if valid.iter().any(Option::is_none) {
+        return Ok(None);
+    }
+    let coords = valid
+        .iter()
+        .map(|p| {
+            let (lat, lon) = p.unwrap();
+            let (a, b) = (lat.to_radians(), lon.to_radians());
+            [a.cos() * b.cos(), a.cos() * b.sin(), a.sin()]
+        })
+        .collect::<Vec<_>>();
+    // Identical coordinates don't provide a meaningful spatial prior.
+    if coords
+        .iter()
+        .all(|x| (0..3).all(|k| (x[k] - coords[0][k]).abs() < 1e-12))
+    {
+        return Ok(None);
+    }
+    let mut pairs = BTreeSet::new();
+    for i in 0..n {
+        if ordered {
+            for j in i + 1..(i + 1 + usize::from(profile.overlap)).min(n) {
+                pairs.insert((i, j));
+            }
+        }
+        let mut near = (0..n)
+            .filter(|&j| j != i)
+            .map(|j| {
+                let dist = (0..3)
+                    .map(|k| (coords[i][k] - coords[j][k]).powi(2))
+                    .sum::<f64>();
+                (j, dist)
+            })
+            .collect::<Vec<_>>();
+        near.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        for (j, _) in near.into_iter().take(profile.gps_neighbors.min(n - 1)) {
+            pairs.insert((i.min(j), i.max(j)));
+        }
+    }
+    if pairs.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(pairs.into_iter().collect()))
+}
+
 #[derive(Debug, Clone)]
 pub struct Layout {
     root: PathBuf,
+    input_root: Option<PathBuf>,
 }
 impl Layout {
     /// Only a host-created, canonical, isolated staging directory is allowed.
@@ -60,10 +178,33 @@ impl Layout {
         {
             return Err(PlanError::InvalidRoot);
         }
-        Ok(Self { root })
+        Ok(Self {
+            root,
+            input_root: None,
+        })
+    }
+    /// The host may expose a separately sandboxed, read-only view of the originals.
+    pub fn with_input_root(root: PathBuf, input_root: PathBuf) -> Result<Self, PlanError> {
+        let mut layout = Self::from_host_root(root)?;
+        if !input_root.is_absolute()
+            || input_root.starts_with(&layout.root)
+            || layout.root.starts_with(&input_root)
+            || input_root.components().any(|c| {
+                matches!(
+                    c,
+                    std::path::Component::ParentDir | std::path::Component::CurDir
+                )
+            })
+        {
+            return Err(PlanError::InvalidRoot);
+        }
+        layout.input_root = Some(input_root);
+        Ok(layout)
     }
     pub fn images(&self) -> PathBuf {
-        self.root.join("images")
+        self.input_root
+            .clone()
+            .unwrap_or_else(|| self.root.join("images"))
     }
     pub fn database(&self) -> PathBuf {
         self.root.join("database.db")
@@ -127,7 +268,18 @@ fn compute(args: &mut Vec<OsString>, prefix: &str, c: &Config) {
 /// This is a technical-spike plan, not a production partitioning algorithm.
 /// Sequential pairing assumes host-provided ordered flight images.
 pub fn sparse_plan(layout: &Layout, c: &Config) -> Result<Vec<Step>, PlanError> {
+    sparse_plan_profile(layout, c, None, false)
+}
+pub fn sparse_plan_profile(
+    layout: &Layout,
+    c: &Config,
+    profile: Option<&QualityProfile>,
+    preselected: bool,
+) -> Result<Vec<Step>, PlanError> {
     validate(c)?;
+    if preselected && profile.is_none() {
+        return Err(PlanError::InvalidSettings);
+    }
     let mut extract = step(Stage::Extract, "feature_extractor");
     path_arg(&mut extract.args, "--database_path", &layout.database());
     path_arg(&mut extract.args, "--image_path", &layout.images());
@@ -137,27 +289,83 @@ pub fn sparse_plan(layout: &Layout, c: &Config) -> Result<Vec<Step>, PlanError> 
         "--FeatureExtraction.max_image_size",
         c.max_image_side.to_string(),
     );
+    if let Some(p) = profile {
+        arg(
+            &mut extract.args,
+            "--SiftExtraction.max_num_features",
+            p.keypoints.to_string(),
+        );
+        arg(
+            &mut extract.args,
+            "--SiftExtraction.first_octave",
+            p.first_octave.to_string(),
+        );
+        if p.id == "quick" {
+            arg(&mut extract.args, "--SiftExtraction.num_octaves", "3");
+        }
+    }
     let mut matching = step(
         Stage::Match,
-        match c.pairing {
-            Pairing::ExhaustiveSmall => "exhaustive_matcher",
-            Pairing::Sequential { .. } => "sequential_matcher",
+        if preselected {
+            "matches_importer"
+        } else {
+            match c.pairing {
+                Pairing::ExhaustiveSmall => "exhaustive_matcher",
+                Pairing::Sequential { .. } => "sequential_matcher",
+            }
         },
     );
     path_arg(&mut matching.args, "--database_path", &layout.database());
     compute(&mut matching.args, "FeatureMatching", c);
-    if let Pairing::Sequential { overlap } = c.pairing {
+    if let Some(p) = profile {
+        arg(
+            &mut matching.args,
+            "--FeatureMatching.max_num_matches",
+            p.max_matches.to_string(),
+        );
+    }
+    if preselected {
+        path_arg(
+            &mut matching.args,
+            "--match_list_path",
+            &layout.root.join("match-pairs.txt"),
+        );
+        arg(&mut matching.args, "--match_type", "pairs");
+    } else if let Pairing::Sequential { overlap } = c.pairing {
         arg(
             &mut matching.args,
             "--SequentialMatching.overlap",
             overlap.to_string(),
         );
+        if profile.is_some_and(|p| p.id == "quick") {
+            arg(
+                &mut matching.args,
+                "--SequentialMatching.quadratic_overlap",
+                "0",
+            );
+        }
     }
     let mut map = step(Stage::Map, "mapper");
     path_arg(&mut map.args, "--database_path", &layout.database());
     path_arg(&mut map.args, "--image_path", &layout.images());
     path_arg(&mut map.args, "--output_path", &layout.sparse());
     arg(&mut map.args, "--Mapper.num_threads", c.threads.to_string());
+    if let Some(p) = profile {
+        arg(
+            &mut map.args,
+            "--Mapper.ba_local_max_num_iterations",
+            p.local_iterations.to_string(),
+        );
+        arg(
+            &mut map.args,
+            "--Mapper.ba_global_max_num_iterations",
+            p.global_iterations.to_string(),
+        );
+        if p.id == "quick" {
+            arg(&mut map.args, "--Mapper.ba_global_frames_ratio", "1.3");
+            arg(&mut map.args, "--Mapper.ba_global_points_ratio", "1.3");
+        }
+    }
     Ok(vec![extract, matching, map])
 }
 /// CPU-compatible preparation of pinhole images for the reference ortho pipeline.
@@ -315,6 +523,52 @@ mod tests {
             gpu_index: None,
             pairing: Pairing::ExhaustiveSmall,
         }
+    }
+    #[test]
+    fn quality_profiles_drive_real_commands_and_gps_pairs() {
+        let mut cfg = config();
+        let quick = quality_profile("quick").unwrap();
+        let high = quality_profile("highest").unwrap();
+        assert!(quality_profile("invalid").is_none());
+        assert!(
+            quick.max_image_side < high.max_image_side
+                && quick.keypoints < high.keypoints
+                && quick.min_ram < high.min_ram
+        );
+        cfg.max_image_side = quick.max_image_side;
+        let p = sparse_plan_profile(&layout(), &cfg, Some(&quick), true).unwrap();
+        assert!(p[0]
+            .args
+            .windows(2)
+            .any(|w| w[0] == "--SiftExtraction.max_num_features" && w[1] == "1024"));
+        assert!(p[0]
+            .args
+            .windows(2)
+            .any(|w| w[0] == "--FeatureExtraction.max_image_size" && w[1] == "684"));
+        assert_eq!(p[1].args[0], "matches_importer");
+        assert!(p[1]
+            .args
+            .windows(2)
+            .any(|w| w[0] == "--match_type" && w[1] == "pairs"));
+        assert!(p[2]
+            .args
+            .windows(2)
+            .any(|w| w[0] == "--Mapper.ba_global_max_num_iterations" && w[1] == "20"));
+        let gps = (0..176)
+            .map(|i| {
+                Some((
+                    11. + f64::from(i % 20) * 0.0001,
+                    106. + f64::from(i / 20) * 0.0001,
+                ))
+            })
+            .collect::<Vec<_>>();
+        let pairs = candidate_pairs(&gps, true, &quick).unwrap().unwrap();
+        assert!(pairs.len() < 176 * 175 / 2);
+        assert!(pairs.iter().all(|(i, j)| i < j && *j < 176));
+        assert!((0..175).all(|i| pairs.contains(&(i, i + 1))));
+        assert!(candidate_pairs(&[None, Some((11., 106.))], true, &quick)
+            .unwrap()
+            .is_none());
     }
     #[test]
     fn cpu_sparse_uses_bounded_args() {

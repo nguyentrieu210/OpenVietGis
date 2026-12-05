@@ -1,4 +1,4 @@
-export type Capabilities = {protocol_version:number; standalone:boolean; managed:boolean; cloud:boolean; local_tiles:boolean; transform:boolean;local_edit:boolean;viewport:boolean;raster_archive:boolean;native_window:boolean;photo_sparse?:boolean;photo_dense?:boolean;photo_sparse_import?:boolean};
+export type Capabilities = {protocol_version:number; standalone:boolean; managed:boolean; cloud:boolean; local_tiles:boolean; transform:boolean;local_edit:boolean;viewport:boolean;raster_archive:boolean;native_window:boolean;photo_sparse?:boolean;photo_dense?:boolean;photo_sparse_import?:boolean;photo_readiness?:boolean;photo_reference?:boolean;photo_quality_presets?:boolean;photo_quick_ortho?:boolean};
 export type ViewState={lon:number;lat:number;zoom:number;bearing:number;pitch:number};
 export type LayerStyle={color:string;opacity:number;size?:number;stroke?:string};
 export type ProjectState={version:1;revision:number;view:ViewState;active:string;layers:{id:string;visible:boolean;style:LayerStyle}[]};
@@ -31,10 +31,13 @@ export type PhotoAlignmentReceipt={job_id:string;sparse_id:string;model_sha256:s
 export type PhotoSparseProgress={phase:number;completed:number;total:number};
 export type PhotoSparseReceipt={job_id:string;input_sha256:string;model_sha256:string;registered:number;total:number};
 export type PhotoInventory={count:number;bytes:number;pixels:number;gps_count:number;metadata_errors:number;non_default_orientation:number;min_width:number;max_width:number;min_height:number;max_height:number};
-export type PhotoDataset={count:number;bytes:number;manifest_sha256:string};
-export type PhotoProgress={completed:number;copied:number;total_files:number;total_bytes:number};
+export type PhotoDataset={count:number;bytes:number;manifest_sha256:string;referenced?:boolean;inventory?:PhotoInventory};
+export type PhotoQuality='quick'|'fast'|'balanced'|'high'|'highest';
+export type PhotoReadiness={available_memory_bytes:number;free_disk_bytes:number;required_memory_bytes:number;required_disk_bytes:number|null;can_align:boolean;reason:string|null;quality?:PhotoQuality;max_image_side?:number;keypoints?:number;threads?:number;gps_neighbors?:number};
+export type PhotoProgress={phase?:number;completed:number;copied:number;total_files:number;total_bytes:number};
 export type PhotoRenderProgress={completed_tiles:number;total_tiles:number;cancelling:boolean};
-export type PhotoRenderReceipt={job_id:string;result:{revision:number;tiles:number;pixels:number;covered:number;written_bytes:number;epsg:number}};
+export type PhotoQuickReceipt={version:number;input_sha256:string;model_sha256:string;epsg:number;gps_cameras:number;fit_cameras:number;gps_xy_fit_rmse_m:number;gps_z_fit_rmse_m:number;sparse_points:number;origin_x:number;origin_y:number;gsd:number;width:number;height:number;dem_covered:number;ortho_covered:number;pixels:number;tiles:number;revision:number;written_bytes:number;ortho_sha256:string;dem_sha256:string;vertical_datum:string;method:string;source_mode?:string;original_width?:number;original_height?:number;decoded_width?:number;decoded_height?:number;images_used?:number;estimated_native_gsd?:number};
+export type PhotoRenderReceipt={job_id:string;result:{revision:number;tiles:number;pixels:number;covered:number;written_bytes:number;epsg:number};quick?:PhotoQuickReceipt};
 export type PhotoOverview={width:number;height:number;corners:[[number,number],[number,number],[number,number],[number,number]];rgba:Uint8ClampedArray};
 export type DisplayKey={x:number;y:number;width:number;height:number};
 export type WorkspaceDisplay={key:DisplayKey;name:string;scale:number;current:boolean};
@@ -82,9 +85,13 @@ export const desktop={
     }finally{signal.removeEventListener("abort",cancel)}
   },
   photoRenderPrepared:(handle:string,id:string)=>host().core.invoke<PhotoRenderReceipt|null>("desktop_photo_render_prepared",{handle,id}),
+  photoQuickOrtho:(handle:string,id:string,sparseId:string,gsd=0,originalResolution=false)=>host().core.invoke<PhotoRenderReceipt>("desktop_photo_quick_ortho",{handle,id,sparseId,gsd,originalResolution}),
+  photoQuickStatus:(handle:string,id:string)=>host().core.invoke<PhotoSparseProgress|null>("desktop_photo_quick_status",{handle,id}),
+  photoExportQuick:(handle:string,id:string,previewId:string)=>host().core.invoke<string|null>("desktop_photo_export_quick",{handle,id,previewId}),
   photoRenderStatus:(handle:string,id:string)=>host().core.invoke<PhotoRenderProgress|null>("desktop_photo_render_status",{handle,id}),
   photoPreviews:(handle:string)=>host().core.invoke<PhotoRenderReceipt[]>("desktop_photo_previews",{handle}),
   photoDataset:(handle:string)=>host().core.invoke<PhotoDataset|null>("desktop_photo_dataset",{handle}),
+  photoReadiness:(handle:string,quality?:PhotoQuality)=>host().core.invoke<PhotoReadiness|null>("desktop_photo_readiness",{handle,...(quality?{quality}:{})}),
   photoGcpDraft:(handle:string,sparseId:string)=>host().core.invoke<PhotoGcpDraft|null>("desktop_photo_gcp_draft",{handle,sparseId}),
   photoSaveGcpDraft:(handle:string,sparseId:string,draft:PhotoGcpDraft)=>host().core.invoke<void>("desktop_photo_save_gcp_draft",{handle,sparseId,draft}),
   photoCameras:(handle:string,sparseId:string)=>host().core.invoke<PhotoCamera[]>("desktop_photo_cameras",{handle,sparseId}),
@@ -98,7 +105,7 @@ export const desktop={
   photoDenseStatus:(handle:string,id:string)=>host().core.invoke<PhotoSparseProgress|null>("desktop_photo_dense_status",{handle,id}),
   photoSparseList:(handle:string)=>host().core.invoke<PhotoSparseReceipt[]>("desktop_photo_sparse_list",{handle}),
   photoAlign:(handle:string,id:string,sparseId:string)=>host().core.invoke<PhotoAlignmentReceipt|null>("desktop_photo_align",{handle,id,sparseId}),
-  photoSparse:(handle:string,id:string,ordered:boolean)=>host().core.invoke<PhotoSparseReceipt>("desktop_photo_sparse",{handle,id,ordered}),
+  photoSparse:(handle:string,id:string,ordered:boolean,quality?:PhotoQuality)=>host().core.invoke<PhotoSparseReceipt>("desktop_photo_sparse",{handle,id,ordered,...(quality?{quality}:{})}),
   photoImportSparse:(handle:string,id:string)=>host().core.invoke<PhotoSparseReceipt|null>("desktop_photo_import_sparse",{handle,id}),
   photoSparseStatus:(handle:string,id:string)=>host().core.invoke<PhotoSparseProgress|null>("desktop_photo_sparse_status",{handle,id}),
   photoStage:(handle:string,id:string)=>host().core.invoke<PhotoDataset|null>("desktop_photo_stage",{handle,id}),

@@ -33,6 +33,8 @@ pub mod drainage;
 pub mod exif;
 pub mod export_worker;
 pub mod flight;
+#[cfg(windows)]
+mod full_ortho;
 pub mod fused_ply;
 pub mod gaussian;
 pub mod gaussian_codec;
@@ -84,6 +86,8 @@ pub mod poisson;
 pub mod prepared_render;
 pub mod preview;
 pub mod quality;
+#[cfg(windows)]
+pub mod quick_ortho;
 pub mod scheduler;
 pub mod schur;
 pub mod seam;
@@ -112,7 +116,11 @@ pub mod windows_cog;
 pub mod windows_compression;
 pub mod windows_dense;
 pub mod windows_export;
+#[cfg(windows)]
+mod windows_input_view;
 pub mod windows_job;
+#[cfg(windows)]
+pub mod windows_sandbox;
 pub mod windows_worker;
 pub mod xyz;
 pub mod xyz_cache;

@@ -13,6 +13,7 @@ tauri-build = { version = "2", features = [] }
 
 [features]
 native-cad = []
+photo-windows-cpu-preview = []
 managed-candidate = ["dep:tauri-plugin-single-instance", "dep:winreg"]
 remote-range = ["ovg-native-providers/remote-range"]
 remote-copc = ["remote-range", "ovg-native-providers/remote-copc"]
