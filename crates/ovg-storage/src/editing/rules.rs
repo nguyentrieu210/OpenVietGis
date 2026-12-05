@@ -145,10 +145,12 @@ struct CompiledDomain {
     kind: DomainKind,
 }
 
+/// (code, defaults, field -> domain index)
+type SubtypeEntry = (Value, Map<String, Value>, BTreeMap<String, usize>);
+
 struct CompiledSubtype {
     field: FieldDef,
-    /// (code, defaults, field -> domain index)
-    values: Vec<(Value, Map<String, Value>, BTreeMap<String, usize>)>,
+    values: Vec<SubtypeEntry>,
 }
 
 enum RuleKind {
@@ -397,7 +399,7 @@ fn compile_source(
             if sub.values.is_empty() || sub.values.len() > MAX_SUBTYPES {
                 return Err(format!("phân loại cần 1–{MAX_SUBTYPES} giá trị"));
             }
-            let mut values: Vec<(Value, Map<String, Value>, BTreeMap<String, usize>)> = Vec::new();
+            let mut values: Vec<SubtypeEntry> = Vec::new();
             for item in &sub.values {
                 let code = canonical_attribute(&typed(&def.field_type), &item.code)
                     .map_err(|r| format!("mã phân loại {} không hợp lệ ({r})", item.code))?;
