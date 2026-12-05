@@ -562,6 +562,7 @@ version = "0.2.0"
 dependencies = [
  "chrono",
  "jpeg-decoder",
+ "miniz_oxide",
  "ovg-core",
  "ovg-spatial",
  "rayon",

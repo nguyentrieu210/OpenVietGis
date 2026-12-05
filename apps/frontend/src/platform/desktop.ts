@@ -36,6 +36,9 @@ export type PhotoProgress={completed:number;copied:number;total_files:number;tot
 export type PhotoRenderProgress={completed_tiles:number;total_tiles:number;cancelling:boolean};
 export type PhotoRenderReceipt={job_id:string;result:{revision:number;tiles:number;pixels:number;covered:number;written_bytes:number;epsg:number}};
 export type PhotoOverview={width:number;height:number;corners:[[number,number],[number,number],[number,number],[number,number]];rgba:Uint8ClampedArray};
+export type PhotoProductOptions={dsm_gsd:number;ortho_gsd:number|null;dtm:boolean;contour_interval_m:number|null;las:boolean;ply:boolean};
+export type PhotoProductFile={kind:string;file:string;bytes:number;sha256:string;gsd?:number;width?:number;height?:number;extent:[number,number,number,number];coverage?:number;points?:number;features?:number};
+export type PhotoProductRun={job_id:string;product_id:string;manifest:{version:number;epsg:number;vertical_datum:string;crs_wkt:string;options:PhotoProductOptions;products:PhotoProductFile[];contours_geojson:boolean}};
 export type DisplayKey={x:number;y:number;width:number;height:number};
 export type WorkspaceDisplay={key:DisplayKey;name:string;scale:number;current:boolean};
 export type DetachedPayload={title:string;project:string;mode:string;status:string};
@@ -196,6 +199,11 @@ export const desktop={
     return b;
   },
   menu:(fn:(id:string)=>void)=>host().event?.listen<string>("desktop-menu",e=>fn(e.payload))??Promise.resolve(()=>{}),
+  photoBuildProducts:(handle:string,id:string,productId:string,options:PhotoProductOptions,laz:boolean)=>host().core.invoke<PhotoProductRun>("desktop_photo_build_products",{handle,id,productId,options,laz}),
+  photoProductsStatus:(handle:string,id:string)=>host().core.invoke<PhotoSparseProgress|null>("desktop_photo_products_status",{handle,id}),
+  photoProductRuns:(handle:string)=>host().core.invoke<PhotoProductRun[]>("desktop_photo_product_runs",{handle}),
+  photoExportRun:(handle:string,id:string,runId:string)=>host().core.invoke<string|null>("desktop_photo_export_run",{handle,id,runId}),
+  photoAddContours:(handle:string,runId:string)=>host().core.invoke<LayerInfo>("desktop_photo_add_contours",{handle,runId}),
 };
 
 export type UnifiedFilter={op:"exists";field:string}|{op:"eq";field:string;value:unknown}|{op:"contains";field:string;text:string}|{op:"number_range";field:string;min:number;max:number};
