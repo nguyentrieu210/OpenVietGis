@@ -62,7 +62,9 @@ pub mod tile_cache;
 pub(crate) mod tilesets;
 pub(crate) mod tilesets_codec;
 pub(crate) mod transfers;
-pub use transfers::inspection_file::{inspect_file_request, inspect_shapefile_request};
+pub use transfers::inspection_file::{
+    convert_vector_request, inspect_file_request, inspect_shapefile_request,
+};
 pub(crate) mod workbench_layout;
 
 use axum::http::{header, HeaderName, HeaderValue, Method};

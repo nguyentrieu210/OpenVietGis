@@ -5,6 +5,8 @@ export type ProjectState={version:1;revision:number;view:ViewState;active:string
 export type AttributeField={name:string;kind:"text"|"integer"|"number"|"boolean";required:boolean;max_length:number|null;min:number|null;max:number|null};
 export type LayerInfo={id:string;name:string;source_epsg:number|null;source_table:string|null};
 export type Project = {id:string};
+// Pure-Rust vector exchange; "zip" is a Shapefile archive.
+export type VectorFileFormat="zip"|"kml"|"kmz"|"csv"|"fgb"|"parquet"|"dxf";
 export type Opened = {id:string; handle:string};
 export type Poll = {status:"pending"} | {status:"complete";xy:number[]};
 export type AssetInfo={id:string;kind:"cad"|"las"|"laz"|"copc"|"glb";count:number;epsg:number|null};
@@ -231,6 +233,8 @@ export const unified={
  feature:(handle:string,layer:string,feature:string,expected:string)=>host().core.invoke<GeoJSON.Feature>("unified_feature",{handle,layer,feature,expected}),
  importGeoJSON:(handle:string,layer:string,expected:string)=>host().core.invoke<{revision:string}|null>("unified_import_geojson",{handle,layer,expected}),
  exportGeoJSON:(handle:string,layer:string,expected:string)=>host().core.invoke<number|null>("unified_export_geojson",{handle,layer,expected}),
+ importFile:(handle:string,name:string,expected:string,epsg:number|null,encoding:string|null)=>host().core.invoke<{layer:string;revision:string;count:number;digest:string;skipped:number;source_epsg:number}|null>("unified_import_file",{handle,name,expected,epsg,encoding}),
+ exportFile:(handle:string,layer:string,expected:string,format:VectorFileFormat,epsg:number|null)=>host().core.invoke<number|null>("unified_export_file",{handle,layer,expected,format,epsg}),
  backup:(handle:string,expected:string)=>host().core.invoke<boolean>("unified_backup",{handle,expected}),
  restore:()=>host().core.invoke<Project|null>("unified_restore"),
  tile:async(handle:string,layer:string,expected:string,z:number,x:number,y:number,signal?:AbortSignal,format:"mvt"|"mlt"="mvt"):Promise<ArrayBuffer>=>{

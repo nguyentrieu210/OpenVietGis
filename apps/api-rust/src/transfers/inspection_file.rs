@@ -8,25 +8,7 @@ use std::{
     path::Path,
 };
 pub(crate) mod limits;
-// ZipArchive indexes by name and merges duplicate names. Count the original
-// central-directory entries before trusting its lookup table, including ZIP64.
-pub(crate) fn central_count(data: &[u8], start: usize, max: usize) -> Option<usize> {
-    let mut rest = data.get(start..)?;
-    let mut count = 0;
-    while rest.starts_with(b"PK\x01\x02") {
-        let head = rest.get(..46)?;
-        let length = [28, 30, 32]
-            .into_iter()
-            .map(|i| u16::from_le_bytes([head[i], head[i + 1]]) as usize)
-            .sum::<usize>();
-        rest = rest.get(46 + length..)?;
-        count += 1;
-        if count > max {
-            break;
-        }
-    }
-    Some(count)
-}
+pub(crate) use ovg_formats::archive::central_count;
 
 const REPORT_LIMIT: usize = 64 * 1024 * 1024;
 #[derive(Debug)]
@@ -123,16 +105,65 @@ pub fn inspect_shapefile_request(
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
     run(request, shapefile::inspect)
 }
-fn run(
+
+#[derive(Deserialize)]
+struct Conversion {
+    format: String,
+}
+
+/// KML, KMZ, CSV, FlatGeobuf or GeoParquet to the RFC 7946 FeatureCollection the GeoJSON
+/// import path inspects. Web layers are WGS 84, so a file declaring another CRS is refused
+/// rather than silently reinterpreted, and so are records without geometry.
+pub fn convert_vector_request(
     request: &Path,
-    reader: impl FnOnce(&Path, Request, &mut BoundedWriter<BufWriter<File>>) -> Result<(), Error>,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    run(request, convert)
+}
+fn convert(
+    path: &Path,
+    req: Conversion,
+    out: &mut BoundedWriter<BufWriter<File>>,
+) -> Result<(), Error> {
+    let format = ovg_formats::Format::from_extension(&req.format).ok_or(InputError::invalid(
+        "UNSUPPORTED_FORMAT",
+        "Unsupported conversion format.",
+    ))?;
+    let data = ovg_formats::read(format, &std::fs::read(path)?, None).map_err(InputError::from)?;
+    if data.epsg.is_some_and(|code| code != 4326) {
+        return Err(InputError::invalid(
+            "CRS_MISMATCH",
+            "File CRS is not WGS 84; reproject it to EPSG:4326 or import it in Desktop.",
+        )
+        .into());
+    }
+    if data.skipped > 0 {
+        return Err(InputError::invalid(
+            "NULL_GEOMETRY",
+            "Some records have no usable geometry; fix or remove them before importing.",
+        )
+        .into());
+    }
+    let json = data.to_geojson();
+    if json.len() > MAX_UPLOAD_BYTES {
+        return Err(InputError::limit(
+            "UPLOAD_SIZE_EXCEEDED",
+            "Converted GeoJSON exceeds the upload size limit.",
+        )
+        .into());
+    }
+    out.write_all(&json)?;
+    Ok(())
+}
+fn run<R: serde::de::DeserializeOwned>(
+    request: &Path,
+    reader: impl FnOnce(&Path, R, &mut BoundedWriter<BufWriter<File>>) -> Result<(), Error>,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
     limits::apply(15, REPORT_LIMIT)?;
     let parent = request.parent().ok_or("missing scratch directory")?;
     if request.metadata()?.len() > REPORT_LIMIT as u64 {
         return Err("request too large".into());
     }
-    let options: Request = serde_json::from_reader(File::open(request)?)?;
+    let options: R = serde_json::from_reader(File::open(request)?)?;
     let input = parent.join("source.bin");
     if input.metadata()?.len() > MAX_UPLOAD_BYTES as u64 {
         return Err("oversized input".into());
@@ -153,4 +184,60 @@ fn run(
     };
     serde_json::to_writer(io::stdout().lock(), &response)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn convert_bytes(format: &str, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+        let dir = std::env::temp_dir().join(format!("ovg-convert-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let input = dir.join("source.bin");
+        std::fs::write(&input, bytes).unwrap();
+        let mut out = BoundedWriter {
+            inner: BufWriter::new(File::create(dir.join("inspection.json")).unwrap()),
+            remaining: REPORT_LIMIT,
+        };
+        let result = convert(
+            &input,
+            Conversion {
+                format: format.into(),
+            },
+            &mut out,
+        );
+        out.flush().unwrap();
+        drop(out);
+        let json = std::fs::read(dir.join("inspection.json")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        result.map(|()| json)
+    }
+    fn code(result: Result<Vec<u8>, Error>) -> &'static str {
+        match result {
+            Err(Error::Input(e)) => e.code,
+            _ => "",
+        }
+    }
+
+    #[test]
+    fn converted_files_enter_the_geojson_profile_or_are_refused() {
+        let kml = r#"<kml xmlns="http://www.opengis.net/kml/2.2"><Folder><name>Mốc</name>
+            <Placemark><name>M1</name><Point><coordinates>106.7,10.8</coordinates></Point></Placemark>
+            </Folder></kml>"#
+        .as_bytes();
+        let parsed =
+            super::super::codec::parse_geojson(&convert_bytes("kml", kml).unwrap()).unwrap();
+        assert!(parsed.findings.is_empty());
+        assert_eq!((parsed.family, parsed.records.len()), ("Point", 1));
+        // Every record must carry geometry, and only WGS 84 is accepted on the Web.
+        let csv = b"ten,WKT\nA,POINT (106.7 10.8)\nB,\n";
+        assert_eq!(code(convert_bytes("csv", csv)), "NULL_GEOMETRY");
+        let point = ovg_formats::Feature {
+            geometry: ovg_formats::Geometry::Point([500000.0, 1200000.0]),
+            properties: Default::default(),
+        };
+        let fgb = ovg_formats::write(ovg_formats::Format::FlatGeobuf, "a", &[point], 5899).unwrap();
+        assert_eq!(code(convert_bytes("fgb", &fgb)), "CRS_MISMATCH");
+        assert_eq!(code(convert_bytes("kml", b"<html/>")), "INVALID_KML");
+    }
 }

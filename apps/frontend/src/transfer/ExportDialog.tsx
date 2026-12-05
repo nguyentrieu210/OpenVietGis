@@ -17,9 +17,12 @@ const FORMATS:Fmt[]=[
  {id:"shp",ext:"ZIP",name:"Shapefile",note:"ESRI Shapefile · DBF có giới hạn",transfer:"shapefile_zip"},
  {id:"geojson",ext:"GeoJSON",name:"GeoJSON",note:"Web, lập trình"},
  {id:"kml",ext:"KML",name:"Google Earth",note:"Mở trong Google Earth Pro"},
+ {id:"kmz",ext:"KMZ",name:"Google Earth (KMZ)",note:"KML nén, gửi kèm thư dễ hơn"},
  {id:"csv",ext:"CSV",name:"Excel / CSV",note:"Bảng thuộc tính + cột WKT"},
  {id:"dxf",ext:"DXF",name:"AutoCAD",note:"Bản vẽ CAD (UTM)",server:"dxf",adapter:"autocad"},
  {id:"sql",ext:"SQL",name:"PostGIS",note:"Câu lệnh nạp CSDL",server:"postgis_sql",adapter:"postgis"},
+ {id:"fgb",ext:"FGB",name:"FlatGeobuf",note:"QGIS, GDAL · giữ CRS gốc",server:"flatgeobuf"},
+ {id:"parquet",ext:"Parquet",name:"GeoParquet",note:"Phân tích dữ liệu · WGS 84",server:"geoparquet"},
 ];
 type Scope="all"|"selected"|"view";
 const geomIcon=(l:SpatialLayer)=>{const f=l.source.schema?.geometry_family;return f==="Point"?"●":f==="LineString"?"╱":f==="Polygon"?"▰":"◇"};
@@ -58,8 +61,8 @@ export function ExportDialog({client,org,pid,projectName,layers,rows,selection,i
    try{let blob:Blob;if(f.transfer){const p=plans.find(x=>x.input.layer_id===id)!;await loadCsrfToken(client);const j=await confirmExport(client,org,pid,{...p.input,operation_id:p.op,preview_fingerprint:p.preview.preview_fingerprint,approved_disclosures:p.preview.disclosures.filter(d=>d.requires_approval&&approved.has(id+":"+d.code)).map(d=>d.code)});if(!j.artifact_id)throw Error("Không có tệp đã xác nhận");const a=validateBinaryArtifact(p,org,pid,j,await getDerivedArtifact(client,org,pid,j.artifact_id));blob=await validateBinaryBytes(a,await downloadDerivedArtifact(client,org,pid,a.id))}
     else if(serverWhole){const r=await verifyExport({export_permitted:canRead(l),content_revision:l.source.content_revision,schema_revision:l.source.schema_revision},await downloadIntegrationLayerExport(client,org,pid,f.adapter??"qgis",id,f.server??"geojson"));blob=r.blob}
     else{const src=rows.filter(r=>matches(l,r)&&(scope==="all"||(scope==="selected"?selection.has(r.key):inView(r)))),feats:Feat[]=src.map(r=>({geometry:r.geometry as Feat["geometry"],properties:{...r.feature.attributes}}));if(!feats.length)continue;
-     const body=fmt==="kml"?toKml(l.name,feats,ft=>label(src[feats.indexOf(ft)]!)):fmt==="csv"?toCsv(feats):toGeoJson(feats);
-     blob=new Blob([body],{type:fmt==="kml"?"application/vnd.google-earth.kml+xml":fmt==="csv"?"text/csv;charset=utf-8":"application/geo+json"})}
+     const body=fmt==="kml"||fmt==="kmz"?toKml(l.name,feats,ft=>label(src[feats.indexOf(ft)]!)):fmt==="csv"?toCsv(feats):toGeoJson(feats);
+     blob=new Blob([body],{type:fmt==="kml"?"application/vnd.google-earth.kml+xml":fmt==="csv"?"text/csv;charset=utf-8":"application/geo+json"});if(fmt==="kmz")blob=await zipFiles([{name:"doc.kml",blob}])}
     if(!pinned(l))throw Error("Layer đã đổi trong khi xuất.");if(totalBytes+blob.size>128*1024*1024)throw Error("Vượt giới hạn 128 MiB mỗi batch.");totalBytes+=blob.size;
     files.push({name:safeTransferName((chosen.length===1?safeName(name):safeName(l.name))+"."+f.ext.toLowerCase(),names),blob})}
    catch(e){errs.push(l.name+": "+(e instanceof Error?e.message:String(e)))}}
@@ -86,7 +89,7 @@ export function ExportDialog({client,org,pid,projectName,layers,rows,selection,i
     {f.transfer&&scope==="all"&&<section aria-label="Kiểm tra chuyển đổi">{planReady?<>{plans.map(p=><div key={p.input.layer_id}><b>{layers.find(l=>l.id===p.input.layer_id)?.name}</b><small> · EPSG:{p.input.output_crs} · {p.preview.feature_count} đối tượng</small>{p.preview.field_mappings.filter(m=>m.output_name!==m.field_id).map(m=><p key={m.field_id}>{m.field_id} → {m.output_name}</p>)}{p.preview.disclosures.filter(d=>!d.requires_approval).map(d=><p key={d.code}>{d.message}</p>)}</div>)}{required.map(d=><label key={d.key}><input type="checkbox" checked={approved.has(d.key)} onChange={e=>setApproved(old=>{const next=new Set(old);if(e.target.checked)next.add(d.key);else next.delete(d.key);return next})}/>{layers.find(l=>l.id===d.layer)?.name}: {d.disclosure.message}</label>)}{!required.length&&<p>Không có chuyển đổi cần phê duyệt.</p>}</>:<p>Kiểm tra các trường và khả năng mất dữ liệu trước khi xuất.</p>}</section>}
     <h4>Tên tệp</h4>
     <div className="xp-name"><input value={name} onChange={e=>setName(e.target.value)} aria-label="Tên tệp"/><span>{chosen.length>1?".zip":"."+(f.ext.toLowerCase())}</span></div>
-    <p className="xp-note">{serverWhole?"Hệ tọa độ theo định dạng (GeoJSON WGS84; các định dạng khác theo lớp gốc (DXF tự chuyển sang UTM khi cần).":"Tọa độ WGS 84 (EPSG:4326)."}</p>
+    <p className="xp-note">{serverWhole?"Hệ tọa độ theo định dạng (GeoJSON, GeoParquet WGS84; các định dạng khác theo lớp gốc (DXF tự chuyển sang UTM khi cần).":"Tọa độ WGS 84 (EPSG:4326)."}</p>
    </section>
   </div>
   <footer><span role="status">{busy||done||(chosen.length?chosen.length+" lớp · "+total.toLocaleString("vi-VN")+" đối tượng · "+f.ext:"Chọn ít nhất một lớp")}</span><button type="button" onClick={close} disabled={!!busy}>Đóng</button><button type="button" className="primary" disabled={!!busy||!chosen.length||nativeBlocked||serverOnlyWhole||incomplete||missingSelected||(scope!=="all"&&total===0)||planReady&&required.some(d=>!approved.has(d.key))} onClick={()=>void (f.transfer&&!planReady?prepare():run())}>{busy?"Đang xuất…":f.transfer&&!planReady?"Kiểm tra trước khi xuất":"⬇ Xuất "+(chosen.length>1?chosen.length+" lớp":"")}</button></footer>
