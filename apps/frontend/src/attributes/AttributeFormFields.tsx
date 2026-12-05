@@ -42,15 +42,15 @@ function ValueMapDesigner({field,choices,change,report}:{field:FormField;choices
 export function AttributeFormFields({client,org,pid,scope,layer,layers,values,change,rules,disabled}:{client:ApiClient;org:string;pid:string;scope:string;layer:SpatialLayer;layers:SpatialLayer[];values:FormValues;change:(id:string,v:FormValues[string])=>void;rules:ProjectRelation[];disabled:boolean}){
  const uid=useId(),fields=layer.source.schema.fields,layout=readFormLayout(formStorageKey(scope,layer),fields);
  // SPEC 092: the server enforces these at commit; the form only offers the same choices earlier.
- const doc=useDataRules(client,org,pid,true).document,src=layer.source_id,section=doc?.sources?.[src],calculated=calculatedFields(section);
+ const doc=useDataRules(client,org,pid,true).document,src=layer.source_id,section=doc?.sources?.[src],sub=section?.subtype,calculated=calculatedFields(section);
  const {errors}=validateForm(fields,values);
  const calculatedKey=[...calculated.keys()].join(",");
  useEffect(()=>{for(const k of calculatedKey.split(",")){const f=fields.find(x=>x.field_id===k),v=values[k];if(f?.nullable&&v&&!v.nil&&v.raw==="")change(k,{raw:"",nil:true})}
  },[calculatedKey,src]);
  return <div className="ovg-attribute-form">{formGroups(layout,fields).map(group=><fieldset key={group.name} disabled={disabled}><legend>{group.name||"Thuộc tính"}</legend>{group.items.map(({field,layout})=>{
  const k=field.field_id,v=values[k]??{raw:"",nil:false},id=uid+k,label=layout.label.trim()||field.name;
- const update=(raw:string)=>{change(k,{raw,nil:false});if(section?.subtype?.field===k)for(const [f,value] of Object.entries(subtypeDefaults(section,fields,values,raw)))change(f,value)};
- const domain=section?.subtype?.field===k?{id:"subtype",name:"phân loại",field_type:field.type,kind:"coded" as const,codes:section.subtype.values}:fieldDomain(doc,src,fields,values,k);
+ const update=(raw:string)=>{change(k,{raw,nil:false});if(sub&&sub.field===k)for(const [f,value] of Object.entries(subtypeDefaults(section,fields,values,raw)))change(f,value)};
+ const domain=sub&&sub.field===k?{id:"subtype",name:"phân loại",field_type:field.type,kind:"coded" as const,codes:sub.values}:fieldDomain(doc,src,fields,values,k);
  const ruleChoices=fieldChoices(doc,src,fields,values,k),formula=calculated.get(k);
  const hint=[layout.hint,domain?.kind==="range"?"Miền "+domain.name+": "+(domain.min??"…")+" – "+(domain.max??"…"):"",formula?"Máy chủ tự tính khi lưu: "+formula:""].filter(Boolean).join(" · ");
  const choiceSelect=(items:readonly ValueMapItem[],title:string,outside:string)=><label>{title}<select aria-label={title+" "+field.name} disabled={v.nil||disabled} value={String(valueMapSelection(field,v.raw,items))} onChange={e=>{const choice=items[Number(e.target.value)];if(choice)update(choice.value)}}><option value="-1">{outside}</option>{items.map((c,i)=><option key={c.value} value={i}>{c.label||c.value||"(chuỗi rỗng)"}</option>)}</select></label>;

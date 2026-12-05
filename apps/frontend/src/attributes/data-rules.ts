@@ -68,7 +68,7 @@ export function fieldChoices(doc:RulesDocument|null|undefined,source:string,fiel
  const field=fields.find(f=>f.field_id===fieldId),sub=doc?.sources?.[source]?.subtype;
  if(!field)return undefined;
  const pick=(items:{code:Scalar;label?:string}[])=>items.flatMap(i=>{const value=canon(field,i.code);return value===null?[]:[{value,label:i.label?value+" · "+i.label:value}]});
- if(sub?.field===fieldId)return pick(sub.values);
+ if(sub&&sub.field===fieldId)return pick(sub.values);
  const domain=fieldDomain(doc,source,fields,values,fieldId);
  return domain?.kind==="coded"?pick(domain.codes??[]):undefined;
 }

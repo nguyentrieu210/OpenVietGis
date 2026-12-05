@@ -4,7 +4,7 @@ import {expressionProblem,TOPOLOGY_KINDS,type AttributeRule,type RuleDomain,type
 import {commitVerifiedEdit} from "../platform/web";
 import {serverReasons} from "../api-error-message";
 
-const rulesPath=(org:string,pid:string)=>projectApiPath(org,pid)+"/editing/rules";
+const rulesPath=(org:string,pid:string)=>projectApiPath(org,pid)+"/editing/data-rules";
 type Loaded={key:string;revision:number;document:RulesDocument|null;error:string};
 
 /** SPEC 092 project data rules; `reload` bumps refetch after a save. */

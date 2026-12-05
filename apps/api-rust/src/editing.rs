@@ -59,7 +59,7 @@ pub(crate) fn router() -> Router<AppState> {
             post(delete_relation),
         )
         .route(
-            &format!("{PROJECT}/editing/rules"),
+            &format!("{PROJECT}/editing/data-rules"),
             get(get_rules).put(put_rules),
         )
         .route(
