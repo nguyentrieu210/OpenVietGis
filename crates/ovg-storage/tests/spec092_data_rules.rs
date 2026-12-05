@@ -1,0 +1,425 @@
+//! SPEC 092 data rules on real PostGIS: domains, subtypes, calculation and constraint rules
+//! are enforced inside the commit (not only in the browser form), the rules document is
+//! versioned and validated, and existing violations can be listed.
+//!
+//! Self-seeding (a fresh user, organization, project and manual Polygon layer per test), but it
+//! writes, so it needs a disposable migrated database (never live data):
+//! OVG085_TEST_ISOLATED=1 OVG085_TEST_RUNTIME_URL=postgres://openvietgis_runtime@...
+//! cargo test -p ovg-storage --test spec092_data_rules -- --ignored
+use ovg_storage::catalog::{ManualFieldInput, ProjectRead};
+use ovg_storage::editing::rules::RulesUpdate;
+use ovg_storage::editing::{CommitRequest, EditError, EditScope, Guard};
+use ovg_storage::identity::{complete_oidc_login, ExternalIdentityClaims};
+use ovg_storage::tenancy::TenantTx;
+use ovg_storage::{DbPool, DbPoolConfig};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+fn env(name: &str) -> String {
+    assert_eq!(
+        std::env::var("OVG085_TEST_ISOLATED").as_deref(),
+        Ok("1"),
+        "never run against production data"
+    );
+    std::env::var(format!("OVG085_TEST_{name}")).expect("isolated fixture variable is required")
+}
+
+struct Fixture {
+    pool: DbPool,
+    actor: Uuid,
+    session: Uuid,
+    org: Uuid,
+    project: Uuid,
+    source: Uuid,
+}
+
+async fn fixture() -> Fixture {
+    let pool = DbPool::connect(&env("RUNTIME_URL"), DbPoolConfig::default())
+        .await
+        .unwrap();
+    let tag = Uuid::new_v4().simple().to_string()[..12].to_owned();
+    let claims = ExternalIdentityClaims {
+        issuer: format!("https://idm.spec092.test/{tag}"),
+        subject: "land-officer".into(),
+        display_name: "SPEC092 cán bộ địa chính".into(),
+        email: None,
+        email_verified: false,
+    };
+    let Ok(login) = complete_oidc_login(&pool, &claims, 3600, true).await else {
+        panic!("login failed");
+    };
+    let (actor, session) = (login.user_id, login.session_id);
+    let mut tx = TenantTx::begin(&pool, actor, session, "SPEC092")
+        .await
+        .unwrap();
+    let (org, _) = tx
+        .create_organization("SPEC092 Địa chính", &format!("spec092-{tag}"))
+        .await
+        .unwrap();
+    let project = tx
+        .create_project(org.id, None, "Thửa đất", &format!("thua-{tag}"))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let mut read = ProjectRead::begin_edit(&pool, org.id, project.id, actor, session)
+        .await
+        .unwrap();
+    let field = |id: &str, field_type: &str| ManualFieldInput {
+        field_id: id.into(),
+        name: id.into(),
+        field_type: field_type.into(),
+        nullable: true,
+    };
+    let created = read
+        .create_manual_layer(
+            Uuid::new_v4(),
+            "Thửa đất",
+            "Polygon",
+            &[
+                field("nhom", "text"),
+                field("loai_dat", "text"),
+                field("so_to", "integer"),
+                field("dien_tich", "decimal"),
+                field("ghi_chu", "text"),
+            ],
+            "SPEC092",
+        )
+        .await
+        .unwrap();
+    read.commit().await.unwrap();
+    let source = created["source_id"].as_str().unwrap().parse().unwrap();
+    Fixture {
+        pool,
+        actor,
+        session,
+        org: org.id,
+        project: project.id,
+        source,
+    }
+}
+
+fn code(error: &EditError) -> &str {
+    match error {
+        EditError::Platform { code, .. } => code,
+        other => panic!("unexpected error class: {other:?}"),
+    }
+}
+
+/// Rule ids of a DATA_RULE_VIOLATION, in report order.
+fn violated(error: &EditError) -> Vec<String> {
+    match error {
+        EditError::Platform {
+            code: "DATA_RULE_VIOLATION",
+            details: Some(details),
+            ..
+        } => {
+            assert_eq!(details["draft_preserved"], true);
+            details["violations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v["rule"].as_str().unwrap().to_owned())
+                .collect()
+        }
+        other => panic!("DATA_RULE_VIOLATION expected: {other:?}"),
+    }
+}
+
+/// Square polygon (lon/lat) with its lower-left corner at (x, y).
+fn square(x: f64, y: f64, size: f64) -> Value {
+    json!({"type": "Polygon", "coordinates": [[
+        [x, y], [x + size, y], [x + size, y + size], [x, y + size], [x, y]]]})
+}
+
+fn create(feature: &str, size: f64, properties: Value) -> Value {
+    json!({"op_type": "create", "feature_id": feature,
+           "geometry": square(105.8, 21.0, size), "properties": properties})
+}
+
+/// Domains from the land-use code list, a sheet-number range, a subtype and two rules.
+fn parcel_rules(source: Uuid, max_sheet: i64) -> Value {
+    json!({
+        "domains": [
+            {"id": "loai_dat", "name": "Loại đất", "field_type": "text", "kind": "coded",
+             "codes": [{"code": "ONT", "label": "Đất ở tại nông thôn"},
+                       {"code": "ODT", "label": "Đất ở tại đô thị"},
+                       {"code": "LUC", "label": "Đất chuyên trồng lúa"},
+                       {"code": "CLN", "label": "Đất trồng cây lâu năm"},
+                       {"code": "RSX", "label": "Đất rừng sản xuất"}]},
+            {"id": "dat_o", "name": "Đất ở", "field_type": "text", "kind": "coded",
+             "codes": [{"code": "ONT"}, {"code": "ODT"}]},
+            {"id": "to_ban_do", "name": "Tờ bản đồ", "field_type": "integer", "kind": "range",
+             "min": 1, "max": max_sheet}
+        ],
+        "sources": {source.to_string(): {
+            "field_domains": {"loai_dat": "loai_dat", "so_to": "to_ban_do"},
+            "subtype": {"field": "nhom", "values": [
+                {"code": "o", "label": "Đất ở", "defaults": {"loai_dat": "ONT", "so_to": 1},
+                 "domains": {"loai_dat": "dat_o"}},
+                {"code": "nn", "label": "Nông nghiệp", "defaults": {"loai_dat": "LUC"}}
+            ]},
+            "attribute_rules": [
+                {"id": "dien_tich_tinh", "name": "Diện tích tự tính", "kind": "calculation",
+                 "field": "dien_tich", "expression": "round($area, 2)"},
+                {"id": "dt_toi_thieu", "name": "Diện tích tối thiểu", "kind": "constraint",
+                 "expression": "dien_tich >= 30",
+                 "message": "Thửa đất phải từ 30 m² trở lên"}
+            ]
+        }}
+    })
+}
+
+impl Fixture {
+    async fn scope(&self, guard: Guard) -> EditScope<'_> {
+        EditScope::begin(
+            &self.pool,
+            self.org,
+            self.project,
+            self.actor,
+            self.session,
+            guard,
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn put_rules(&self, base_revision: i32, document: Value) -> Result<Value, EditError> {
+        let update: RulesUpdate =
+            serde_json::from_value(json!({"base_revision": base_revision, "document": document}))
+                .unwrap();
+        let mut scope = self.scope(Guard::ScopedDenied).await;
+        match scope.put_rules(update).await {
+            Ok(value) => {
+                scope.commit().await.unwrap();
+                Ok(value)
+            }
+            Err(error) => {
+                scope.rollback().await.unwrap();
+                Err(error)
+            }
+        }
+    }
+
+    async fn commit(&self, operations: Vec<Value>) -> Result<Value, EditError> {
+        let mut scope = self.scope(Guard::ScopedAllowed).await;
+        let (content, schema): (String, String) = sqlx::query_as(
+            "SELECT content_revision, schema_revision FROM spatial.data_sources
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+        )
+        .bind(self.org)
+        .bind(self.project)
+        .bind(self.source)
+        .fetch_one(&mut **scope.tx_mut())
+        .await
+        .unwrap();
+        let request: CommitRequest = serde_json::from_value(json!({
+            "operation_id": Uuid::new_v4().to_string(), "base_content_revision": content,
+            "base_schema_revision": schema, "summary": "SPEC092 data rules",
+            "operations": operations,
+        }))
+        .unwrap();
+        match scope.commit_changeset(self.source, request).await {
+            Ok(value) => {
+                scope.commit().await.unwrap();
+                Ok(value)
+            }
+            Err(error) => {
+                scope.rollback().await.unwrap();
+                Err(error)
+            }
+        }
+    }
+
+    /// Stored attributes and the PostGIS ellipsoidal area of one feature, if it exists.
+    async fn stored(&self, feature: &str) -> Option<(Value, f64)> {
+        let mut scope = self.scope(Guard::Read).await;
+        let row: Option<(Value, f64)> = sqlx::query_as(
+            "SELECT attributes, ST_Area(geometry::geography) FROM spatial.reference_features
+             WHERE organization_id=$1 AND project_id=$2 AND source_id=$3 AND feature_id=$4",
+        )
+        .bind(self.org)
+        .bind(self.project)
+        .bind(self.source)
+        .bind(feature)
+        .fetch_optional(&mut **scope.tx_mut())
+        .await
+        .unwrap();
+        scope.commit().await.unwrap();
+        row
+    }
+}
+
+fn decimal(value: &Value) -> f64 {
+    value
+        .as_str()
+        .expect("decimal is stored as text")
+        .parse()
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated migrated PostgreSQL database"]
+async fn rules_are_enforced_on_the_server_at_commit() {
+    let f = fixture().await;
+    // Without rules, anything typed goes through.
+    f.commit(vec![create(
+        "free",
+        0.0001,
+        json!({"loai_dat": "XYZ", "so_to": 9999}),
+    )])
+    .await
+    .unwrap();
+    let saved = f.put_rules(0, parcel_rules(f.source, 500)).await.unwrap();
+    assert_eq!(saved["revision"], 1);
+
+    // Valid parcel: the client's area is replaced by the server's PostGIS area.
+    f.commit(vec![create(
+        "p1",
+        0.0001,
+        json!({"nhom": "o", "loai_dat": "ODT", "so_to": 12, "dien_tich": "999"}),
+    )])
+    .await
+    .unwrap();
+    let (attrs, area) = f.stored("p1").await.unwrap();
+    assert!(area > 30.0, "fixture parcel must pass the minimum: {area}");
+    assert!(
+        (decimal(&attrs["dien_tich"]) - area).abs() < 0.006,
+        "{attrs} vs {area}"
+    );
+    assert_eq!(attrs["loai_dat"], "ODT");
+
+    // Subtype defaults fill fields the form left out.
+    f.commit(vec![create("p2", 0.0001, json!({"nhom": "o"}))])
+        .await
+        .unwrap();
+    let (attrs, _) = f.stored("p2").await.unwrap();
+    assert_eq!(attrs["loai_dat"], "ONT");
+    assert_eq!(attrs["so_to"], 1);
+
+    // Each broken rule is reported and nothing of the changeset is written.
+    let cases = [
+        (
+            "bad-code",
+            0.0001,
+            json!({"nhom": "nn", "loai_dat": "XYZ"}),
+            "domain:loai_dat",
+        ),
+        (
+            "bad-subtype-code",
+            0.0001,
+            json!({"nhom": "o", "loai_dat": "LUC"}),
+            "domain:dat_o",
+        ),
+        (
+            "bad-range",
+            0.0001,
+            json!({"nhom": "nn", "loai_dat": "CLN", "so_to": 501}),
+            "domain:to_ban_do",
+        ),
+        (
+            "bad-subtype",
+            0.0001,
+            json!({"nhom": "zz", "loai_dat": "CLN"}),
+            "subtype",
+        ),
+        (
+            "too-small",
+            0.00003,
+            json!({"nhom": "nn", "loai_dat": "LUC"}),
+            "dt_toi_thieu",
+        ),
+    ];
+    for (feature, size, properties, rule) in cases {
+        let error = f
+            .commit(vec![
+                create(&format!("{feature}-ok"), 0.0001, json!({"nhom": "nn"})),
+                create(feature, size, properties),
+            ])
+            .await
+            .unwrap_err();
+        assert_eq!(violated(&error), [rule], "{feature}");
+        assert!(f.stored(feature).await.is_none(), "{feature}");
+        assert!(
+            f.stored(&format!("{feature}-ok")).await.is_none(),
+            "{feature}"
+        );
+    }
+
+    // Updates are checked too, and a geometry edit recalculates the area.
+    let error = f
+        .commit(vec![json!({"op_type": "update", "feature_id": "p1",
+                             "properties": {"so_to": 0}})])
+        .await
+        .unwrap_err();
+    assert_eq!(violated(&error), ["domain:to_ban_do"]);
+    f.commit(vec![json!({"op_type": "update", "feature_id": "p1",
+                         "geometry": square(105.8, 21.0, 0.0002)})])
+        .await
+        .unwrap();
+    let (attrs, area) = f.stored("p1").await.unwrap();
+    assert!((decimal(&attrs["dien_tich"]) - area).abs() < 0.006);
+    assert!(decimal(&attrs["dien_tich"]) > 300.0);
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated migrated PostgreSQL database"]
+async fn rules_document_is_versioned_validated_and_audited() {
+    let f = fixture().await;
+    f.put_rules(0, parcel_rules(f.source, 500)).await.unwrap();
+    f.commit(vec![create(
+        "p1",
+        0.0001,
+        json!({"nhom": "nn", "loai_dat": "LUC", "so_to": 12}),
+    )])
+    .await
+    .unwrap();
+
+    // A stale base revision and invalid definitions are refused; the saved rules stay.
+    let error = f
+        .put_rules(0, parcel_rules(f.source, 10))
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), "RULES_REVISION_CONFLICT");
+    let mut unknown_field = parcel_rules(f.source, 500);
+    unknown_field["sources"][f.source.to_string()]["field_domains"]["khong_co"] = json!("loai_dat");
+    let mut wrong_type = parcel_rules(f.source, 500);
+    wrong_type["sources"][f.source.to_string()]["field_domains"]["so_to"] = json!("loai_dat");
+    let mut bad_expression = parcel_rules(f.source, 500);
+    bad_expression["sources"][f.source.to_string()]["attribute_rules"][1]["expression"] =
+        json!("dien_tich >=");
+    let mut unknown_source = parcel_rules(f.source, 500);
+    unknown_source["sources"][Uuid::new_v4().to_string()] = json!({});
+    for document in [unknown_field, wrong_type, bad_expression, unknown_source] {
+        let error = f.put_rules(1, document).await.unwrap_err();
+        assert_eq!(code(&error), "INVALID_DATA_RULES");
+    }
+    let mut scope = f.scope(Guard::Read).await;
+    let current = scope.get_rules().await.unwrap();
+    assert_eq!(current["revision"], 1);
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit.audit_events
+         WHERE organization_id=$1 AND action='editing.rules.update' AND resource_id=$2",
+    )
+    .bind(f.org)
+    .bind(f.project)
+    .fetch_one(&mut **scope.tx_mut())
+    .await
+    .unwrap();
+    scope.commit().await.unwrap();
+    assert_eq!(audited, 1);
+
+    // Tightening the sheet range lists the parcel that no longer fits, without changing it.
+    f.put_rules(1, parcel_rules(f.source, 10)).await.unwrap();
+    let mut scope = f.scope(Guard::Read).await;
+    let report = scope.rule_violations(f.source).await.unwrap();
+    scope.commit().await.unwrap();
+    assert_eq!(report["scanned"], 1);
+    assert_eq!(report["truncated"], false);
+    let items = report["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{report}");
+    assert_eq!(items[0]["feature_id"], "p1");
+    assert_eq!(items[0]["rule"], "domain:to_ban_do");
+    assert_eq!(items[0]["field"], "so_to");
+    let (attrs, _) = f.stored("p1").await.unwrap();
+    assert_eq!(attrs["so_to"], 12);
+}
