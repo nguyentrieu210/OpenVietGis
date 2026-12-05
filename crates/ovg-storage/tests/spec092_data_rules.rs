@@ -8,7 +8,7 @@
 //! cargo test -p ovg-storage --test spec092_data_rules -- --ignored
 use ovg_storage::catalog::{ManualFieldInput, ProjectRead};
 use ovg_storage::editing::rules::RulesUpdate;
-use ovg_storage::editing::{CommitRequest, EditError, EditScope, Guard};
+use ovg_storage::editing::{CommitRequest, EditError, EditScope, Guard, Permission};
 use ovg_storage::identity::{complete_oidc_login, ExternalIdentityClaims};
 use ovg_storage::tenancy::TenantTx;
 use ovg_storage::{DbPool, DbPoolConfig};
@@ -162,7 +162,7 @@ fn parcel_rules(source: Uuid, max_sheet: i64) -> Value {
                 {"id": "dien_tich_tinh", "name": "Diện tích tự tính", "kind": "calculation",
                  "field": "dien_tich", "expression": "round($area, 2)"},
                 {"id": "dt_toi_thieu", "name": "Diện tích tối thiểu", "kind": "constraint",
-                 "expression": "dien_tich >= 30",
+                 "expression": "\"dien_tich\" >= 30",
                  "message": "Thửa đất phải từ 30 m² trở lên"}
             ]
         }}
@@ -170,8 +170,10 @@ fn parcel_rules(source: Uuid, max_sheet: i64) -> Value {
 }
 
 impl Fixture {
+    /// An edit scope whose project context is bound (authorize sets the project GUC that RLS
+    /// reads), so the test can also query the source and its features directly.
     async fn scope(&self, guard: Guard) -> EditScope<'_> {
-        EditScope::begin(
+        let mut scope = EditScope::begin(
             &self.pool,
             self.org,
             self.project,
@@ -180,7 +182,9 @@ impl Fixture {
             guard,
         )
         .await
-        .unwrap()
+        .unwrap();
+        scope.authorize(Permission::Read).await.unwrap();
+        scope
     }
 
     async fn put_rules(&self, base_revision: i32, document: Value) -> Result<Value, EditError> {
@@ -386,7 +390,7 @@ async fn rules_document_is_versioned_validated_and_audited() {
     wrong_type["sources"][f.source.to_string()]["field_domains"]["so_to"] = json!("loai_dat");
     let mut bad_expression = parcel_rules(f.source, 500);
     bad_expression["sources"][f.source.to_string()]["attribute_rules"][1]["expression"] =
-        json!("dien_tich >=");
+        json!("\"dien_tich\" >=");
     let mut unknown_source = parcel_rules(f.source, 500);
     unknown_source["sources"][Uuid::new_v4().to_string()] = json!({});
     for document in [unknown_field, wrong_type, bad_expression, unknown_source] {
