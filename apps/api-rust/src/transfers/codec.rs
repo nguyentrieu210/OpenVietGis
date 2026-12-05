@@ -2706,7 +2706,9 @@ mod tests {
         let (_, d, op) = plan_export_mapping(&fields, "shapefile_zip", 9212, 32648, false).unwrap();
         assert_eq!(op, Some("epsg-6960-national"));
         assert!(d[0].message.contains("accuracy 1 m"));
-        let error = plan_export_mapping(&fields, "geopackage", 4326, 2000, false).unwrap_err();
+        let error = plan_export_mapping(&fields, "geopackage", 4326, 2000, false)
+            .err()
+            .unwrap();
         assert!(error.contains("EPSG:2000") && error.contains("EPSG:9205"));
     }
 }
