@@ -1,0 +1,11 @@
+[package]
+name = "ovg-terrain"
+description = "Dependency-free terrain algorithms shared by photogrammetry and the raster worker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
