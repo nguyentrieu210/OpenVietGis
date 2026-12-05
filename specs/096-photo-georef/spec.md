@@ -43,9 +43,12 @@ RTK/PPK camera positions, GCPs, joint camera optimization and products in VN-200
 
 ## Success criteria (synthetic ground truth, seeded noise)
 - SC-001 Distortion/projection Jacobians match finite differences to 1e-6 relative.
-- SC-002 Block of ≥ 20 cameras, 0.5 px noise, wrong initial f/k1, 5 control GCPs σ 2 cm, checks at 2 cm noise:
-  optimized check RMSE XY and Z ≤ 3 cm and recovered f within 0.2 %.
-- SC-003 Same block with RTK priors (σ 3 cm) and no control: check RMSE ≤ 6 cm. Without anchors: explicit error.
+- SC-002 48-camera block (GSD 3.3 cm), 0.5 px noise, wrong initial f (+3 %) and zero distortion, 5 control GCPs
+  σ 2 cm, 12 checks surveyed with 2 cm noise: check RMSE vs truth XY ≤ 3 cm and Z ≤ 3 cm, vs surveyed XY ≤ 4.5 cm
+  and Z ≤ 4 cm, recovered f within 0.2 %, reprojection RMSE < 0.8 px. The same on a COLMAP model with GCPs in
+  VN-2000 (EPSG:5897) through the job pipeline: check RMSE vs surveyed XY and Z ≤ 4.5 cm.
+- SC-003 Same block with RTK priors (σ 3 cm) and no control: check RMSE vs truth XY ≤ 4 cm, Z ≤ 5 cm; vs surveyed
+  ≤ 6 cm per component. Without anchors: explicit error.
 - SC-004 TM forward/inverse round trip ≤ 1 mm; VN-2000 zone agrees with `project_native_vn2000` ≤ 1 mm.
 - SC-005 PPK interpolation reproduces a known trajectory to ≤ 1 mm; gaps and bad quality are rejected.
 - SC-006 Cancel and invalid input leave inputs unchanged. Existing tests and gates unchanged.

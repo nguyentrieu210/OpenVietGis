@@ -52,6 +52,7 @@ pub mod gaussian_training;
 pub mod gcp;
 pub mod geodesy;
 pub mod geometry;
+pub mod georef;
 pub mod geotiff;
 pub mod glb_export;
 pub mod gnss;

@@ -1085,7 +1085,7 @@ pub(crate) mod tests {
             pixel: [0., 0.],
             sigma_px: 1.,
         };
-        let (e0, jc, jp, jk) = linearize_obs(&k, &pose, x, &o).unwrap();
+        let (_, jc, jp, jk) = linearize_obs(&k, &pose, x, &o).unwrap();
         let check = |num: [f64; 2], ana: [f64; 2]| {
             for r in 0..2 {
                 assert!(
