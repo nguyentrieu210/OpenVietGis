@@ -84,6 +84,8 @@ pub mod poisson;
 pub mod prepared_render;
 pub mod preview;
 pub mod quality;
+pub mod report_model;
+pub mod report_pdf;
 pub mod scheduler;
 pub mod schur;
 pub mod seam;
