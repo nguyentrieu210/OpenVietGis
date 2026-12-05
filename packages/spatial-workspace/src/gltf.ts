@@ -63,3 +63,30 @@ export function parseStaticModel(bytes:ArrayBuffer,extension:"glb"|"gltf"):Stati
  for(const root of roots)walk(root,I,0);if(!triangles)fail("không có tam giác");
  return {positions:new Float32Array(pos),colors:new Float32Array(colors),triangles,nodes:seen.size};
 }
+/** Wavefront OBJ geometry (v / f only) to a self-contained GLB for parseStaticModel.
+ * Polygons are fan-triangulated; materials, normals and textures are ignored. */
+export function objToGlb(text:string):ArrayBuffer{
+ if(!text||text.length>MODEL_MAX_BYTES)fail("OBJ rỗng hoặc vượt quá 10 MiB");
+ const v:number[]=[],ids:number[]=[];
+ for(const raw of text.split("\n")){
+  const t=raw.trim().split(/\s+/);
+  if(t[0]==="v"){const p=t.slice(1,4).map(Number);if(p.length!==3||p.some(x=>!Number.isFinite(x)||Math.abs(x)>10000))fail("đỉnh OBJ không hợp lệ");if(v.push(...p)>MAX_TRIANGLES*9)fail("quá nhiều đỉnh OBJ")}
+  else if(t[0]==="f"){
+   const face=t.slice(1).map(s=>{const n=Number(s.split("/")[0]),i=n<0?v.length/3+n:n-1;return Number.isInteger(n)&&n!==0&&i>=0&&i<v.length/3?i:fail("chỉ số đỉnh OBJ không hợp lệ")});
+   if(face.length<3)fail("mặt OBJ cần ít nhất 3 đỉnh");
+   for(let k=1;k+1<face.length;k++)ids.push(face[0]!,face[k]!,face[k+1]!);
+   if(ids.length>MAX_TRIANGLES*3)fail("tối đa 100.000 tam giác");
+  }
+ }
+ if(!ids.length)fail("OBJ không có mặt");
+ const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];v.forEach((x,j)=>{lo[j%3]=Math.min(lo[j%3]!,x);hi[j%3]=Math.max(hi[j%3]!,x)});
+ const posBytes=v.length*4,binLength=posBytes+ids.length*4;
+ const json=new TextEncoder().encode(JSON.stringify({asset:{version:"2.0",generator:"OpenVietGIS OBJ"},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],meshes:[{primitives:[{attributes:{POSITION:0},indices:1,mode:4}]}],
+  buffers:[{byteLength:binLength}],bufferViews:[{buffer:0,byteOffset:0,byteLength:posBytes},{buffer:0,byteOffset:posBytes,byteLength:ids.length*4}],
+  accessors:[{bufferView:0,componentType:5126,count:v.length/3,type:"VEC3",min:lo,max:hi},{bufferView:1,componentType:5125,count:ids.length,type:"SCALAR"}]}));
+ const jsonLength=Math.ceil(json.length/4)*4,total=20+jsonLength+8+binLength,out=new ArrayBuffer(total),d=new DataView(out),u=new Uint8Array(out);
+ d.setUint32(0,0x46546c67,true);d.setUint32(4,2,true);d.setUint32(8,total,true);d.setUint32(12,jsonLength,true);d.setUint32(16,0x4e4f534a,true);
+ u.fill(32,20,20+jsonLength);u.set(json,20);d.setUint32(20+jsonLength,binLength,true);d.setUint32(24+jsonLength,0x004e4942,true);
+ const bin=28+jsonLength;v.forEach((x,i)=>d.setFloat32(bin+i*4,x,true));ids.forEach((x,i)=>d.setUint32(bin+posBytes+i*4,x,true));
+ return out;
+}
