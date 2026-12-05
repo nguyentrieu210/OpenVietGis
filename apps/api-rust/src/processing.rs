@@ -120,6 +120,15 @@ pub(crate) const fn algorithm_str(id: AlgorithmId) -> &'static str {
         AlgorithmId::LocatePointsOnLines => "locate_points_on_lines",
         AlgorithmId::Dbscan => "dbscan",
         AlgorithmId::Kmeans => "kmeans",
+        AlgorithmId::Voronoi => "voronoi",
+        AlgorithmId::Delaunay => "delaunay",
+        AlgorithmId::DistanceMatrix => "distance_matrix",
+        AlgorithmId::Hotspot => "hotspot",
+        AlgorithmId::KdeHeatmap => "kde_heatmap",
+        AlgorithmId::Idw => "idw",
+        AlgorithmId::Kriging => "kriging",
+        AlgorithmId::SplitByAttribute => "split_by_attribute",
+        AlgorithmId::TopologyCheck => "topology_check",
     }
 }
 
@@ -378,8 +387,8 @@ mod tests {
     fn registry_matches_the_frozen_python_contract() {
         let body = algorithm_registry_wire();
         let items = body["items"].as_array().unwrap();
-        // The eight R008 entries stay first and frozen; SPEC 089 tools follow.
-        assert_eq!(items.len(), 22);
+        // The eight R008 entries stay first and frozen; SPEC 089 and 095 tools follow.
+        assert_eq!(items.len(), 31);
         assert_eq!(items[7]["id"], "spatial_join");
         assert_eq!(items[0]["id"], "buffer");
         assert_eq!(items[0]["parameters_schema"]["quad_segs"]["default"], 8);

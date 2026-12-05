@@ -2,10 +2,12 @@ import type {ProcessingAlgorithm,ProcessingJob,SpatialLayer} from "@openvietgis/
 export type Algorithm=ProcessingAlgorithm["id"];
 export type ProcessingSourcePin={source_id:string;content_revision:string;schema_revision:string};
 export type ProcessingRequest={algorithm_id:Algorithm;input_layer_id:string;overlay_layer_id:string|null;parameters:Record<string,unknown>;output_name:string;operation_id:string;expected_input?:ProcessingSourcePin;expected_overlay?:ProcessingSourcePin};
-type ToolParam={key:string;label:string;integer?:boolean;min:number;max:number;default?:number};
+/** A registry parameter: a number (min–max), a field id or text (min–max characters) or a fixed choice. */
+export type ToolParam={key:string;label:string;nullable?:boolean}&({kind?:undefined;integer?:boolean;min:number;max:number;default?:number}|{kind:"field"|"numeric_field"|"text";min:number;max:number;default?:undefined}|{kind:"choice";choices:readonly (readonly [string,string])[];default:string});
 export type AnalysisTool={label:string;alias:string;about:string;input:readonly string[];overlay?:readonly string[]|"same";params:readonly ToolParam[]};
 const ANY=["Point","LineString","Polygon"],SHAPES=["LineString","Polygon"];
 const crsLength=(key:string,label:string):ToolParam=>({key,label:label+" (đơn vị CRS của lớp)",min:1e-6,max:1e6});
+const field=(kind:"field"|"numeric_field"):ToolParam=>({key:"field",label:kind==="field"?"Trường":"Trường số",kind,min:1,max:128});
 /** SPEC 089 tools: mirror of the shared registry rules (families, parameter bounds); the server re-validates. */
 export const ANALYSIS_TOOLS={
  symmetric_difference:{label:"Hiệu đối xứng",alias:"SYMDIFF",about:"Giữ phần chỉ thuộc một trong hai lớp polygon; ghi ID nguồn hai phía.",input:["Polygon"],overlay:["Polygon"],params:[]},
@@ -22,6 +24,15 @@ export const ANALYSIS_TOOLS={
  locate_points_on_lines:{label:"Định vị điểm trên tuyến",alias:"LOCATEALONG",about:"Tìm tuyến gần nhất cho mỗi điểm; ghi lý trình (measure) và khoảng lệch.",input:["Point"],overlay:["LineString"],params:[]},
  dbscan:{label:"Cụm DBSCAN",alias:"DBSCAN",about:"Gom cụm điểm theo mật độ; điểm nhiễu không có mã cụm. Mã cụm đánh theo ID nhỏ nhất.",input:["Point"],params:[crsLength("eps","Bán kính"),{key:"min_points",label:"Số điểm tối thiểu",integer:true,min:1,max:1000,default:5}]},
  kmeans:{label:"Cụm K-means",alias:"KMEANS",about:"Chia điểm thành k cụm; k lớn hơn số điểm thì giảm về số điểm.",input:["Point"],params:[{key:"clusters",label:"Số cụm k",integer:true,min:1,max:100,default:5}]},
+ voronoi:{label:"Đa giác Voronoi",alias:"VORONOI",about:"Mỗi điểm một ô Voronoi, cắt theo khung bao nới thêm % cạnh dài; điểm trùng vị trí dùng chung ô. Tối đa 5000 điểm.",input:["Point"],params:[{key:"buffer_percent",label:"Nới khung bao (%)",min:0,max:100,default:0}]},
+ delaunay:{label:"Tam giác Delaunay",alias:"DELAUNAY",about:"Lưới tam giác Delaunay từ các điểm; ghi ID ba đỉnh (điểm trùng vị trí lấy ID nhỏ nhất). Tối đa 5000 điểm.",input:["Point"],params:[]},
+ distance_matrix:{label:"Ma trận khoảng cách",alias:"DISTMATRIX",about:"Mỗi điểm nguồn nối với tối đa k điểm đích gần nhất; khoảng cách phẳng theo CRS, trùng khoảng cách chọn ID nhỏ.",input:["Point"],overlay:["Point"],params:[{key:"max_targets",label:"Số điểm đích tối đa k",integer:true,min:1,max:1000,default:1000}]},
+ hotspot:{label:"Điểm nóng Getis-Ord Gi*",alias:"HOTSPOT",about:"Chỉ số Gi* (z, p) của một trường số; trọng số nhị phân theo dải khoảng cách hoặc k láng giềng, tính cả chính đối tượng. Tối đa 5000 đối tượng.",input:ANY,params:[field("numeric_field"),{key:"weights",label:"Trọng số",kind:"choice",choices:[["distance_band","Dải khoảng cách"],["k_nearest","k láng giềng gần nhất"]],default:"distance_band"},{...crsLength("distance","Khoảng cách dải, bắt buộc với dải khoảng cách"),nullable:true},{key:"neighbours",label:"Số láng giềng k",integer:true,min:1,max:100,default:8}]},
+ kde_heatmap:{label:"Bản đồ nhiệt KDE",alias:"HEATMAP",about:"Mật độ hạt nhân quartic trên lưới ô vuông (tối đa 4096 ô); bỏ ô mật độ 0. Tối đa 5000 điểm.",input:["Point"],params:[crsLength("radius","Bán kính"),crsLength("cell_size","Cạnh ô lưới")]},
+ idw:{label:"Nội suy IDW",alias:"IDW",about:"Nội suy nghịch đảo khoảng cách từ một trường số lên lưới ô (tối đa 4096 ô, 2–5000 điểm).",input:["Point"],params:[field("numeric_field"),crsLength("cell_size","Cạnh ô lưới"),{key:"power",label:"Số mũ",min:.5,max:4,default:2}]},
+ kriging:{label:"Nội suy Kriging",alias:"KRIGING",about:"Kriging thường với variogram mũ; ghi giá trị và phương sai mỗi ô (6–256 điểm, tối đa 4096 ô).",input:["Point"],params:[field("numeric_field"),crsLength("cell_size","Cạnh ô lưới")]},
+ split_by_attribute:{label:"Tách lớp theo thuộc tính",alias:"SPLITLAYER",about:"Giữ đối tượng có trường bằng đúng giá trị nhập; mỗi giá trị một lớp kết quả, thêm từng giá trị vào batch để tách thành nhiều lớp.",input:ANY,params:[field("field"),{key:"value",label:"Giá trị",kind:"text",min:0,max:4096}]},
+ topology_check:{label:"Kiểm tra topology",alias:"TOPOCHECK",about:"Lớp điểm lỗi: hình học không hợp lệ, vùng chồng lấn, khe hở giữa các vùng và đầu tuyến treo. Tối đa 5000 đối tượng.",input:ANY,params:[]},
 } as const satisfies Record<string,AnalysisTool>;
 export type AnalysisAlgorithm=keyof typeof ANALYSIS_TOOLS;
 /** Typed [id, tool] pairs in registry order, for menus and tables. */
@@ -35,13 +46,19 @@ export function analysisFamiliesOk(algo:Algorithm,input:string|undefined,overlay
  if(!tool.overlay||overlay===undefined)return true;
  return tool.overlay==="same"?overlay===input:tool.overlay.includes(overlay);
 }
-/** Exact SPEC 089 parameters (defaults applied) or null; rejects unknown keys and coerced values like the registry. */
-export function analysisParameters(algo:Algorithm,raw:Record<string,unknown>):Record<string,number>|null{
+/** Exact SPEC 089/095 parameters (defaults applied, absent nullables omitted) or null; rejects unknown keys and coerced values like the registry. */
+export function analysisParameters(algo:Algorithm,raw:Record<string,unknown>):Record<string,number|string>|null{
  const tool=analysisTool(algo);if(!tool||Object.keys(raw).some(k=>!tool.params.some(p=>p.key===k)))return null;
- const out:Record<string,number>={};
- for(const p of tool.params){const v=raw[p.key]??p.default;if(typeof v!=="number"||!Number.isFinite(v)||p.integer&&!Number.isInteger(v)||v<p.min||v>p.max)return null;out[p.key]=v}
- return out;
+ const out:Record<string,number|string>={};
+ for(const p of tool.params){
+  const v=raw[p.key]??p.default;if(v==null&&p.nullable)continue;
+  const ok=p.kind==="choice"?p.choices.some(([c])=>c===v):p.kind===undefined?typeof v==="number"&&Number.isFinite(v)&&(!p.integer||Number.isInteger(v))&&v>=p.min&&v<=p.max:typeof v==="string"&&Array.from(v).length>=p.min&&Array.from(v).length<=p.max;
+  if(!ok)return null;out[p.key]=v as number|string;
+ }
+ return algo==="hotspot"&&out.weights==="distance_band"&&out.distance===undefined?null:out;
 }
+/** "Label: allowed values", for validation messages. */
+export const paramHint=(p:ToolParam)=>p.label+": "+(p.kind==="choice"?p.choices.map(c=>c[1]).join(" / "):p.kind===undefined?p.min+"–"+p.max+(p.integer?" (số nguyên)":""):p.kind==="text"?"tối đa "+p.max+" ký tự":"chọn trường"+(p.kind==="numeric_field"?" số":"")+" của lớp đầu vào");
 export const NATIVE_VN2000_CRSS=[4756,3405,3406,5896,5897,5898,5899,9205,9206,9207,9208,9209,9210,9211,9212,9213,9214,9215,9216,9217,9218] as const;
 export const REPROJECT_CRSS=[4326,3857,...NATIVE_VN2000_CRSS] as const;
 export const extendedNativeCrs=(code:number|undefined)=>code!==4756&&code!==5899&&NATIVE_VN2000_CRSS.some(c=>c===code);
@@ -69,9 +86,11 @@ export function processingRequest(algo:Algorithm,layer:SpatialLayer|undefined,ov
  if(overlayAlgorithm(algo)&&(!overlay||!processingLayer(overlay)||overlay.id===layer.id||overlay.source_id===layer.source_id||(!tool&&algo!=="spatial_join"&&overlay.source.schema.geometry_family!=="Polygon")))throw Error(tool?"Chọn lớp phủ có nguồn khác đầu vào.":"Chọn lớp phủ Polygon có nguồn khác đầu vào.");
  if(tool){
   if(!analysisFamiliesOk(algo,layer.source.schema.geometry_family,overlay?.source.schema.geometry_family))throw Error(tool.label+" cần đầu vào "+tool.input.join("/")+(tool.overlay?" và lớp phủ "+(tool.overlay==="same"?"cùng kiểu":tool.overlay.join("/")):"")+".");
-  const raw=Object.fromEntries(tool.params.flatMap(p=>{const v=options.values?.[p.key]?.trim();return v?[[p.key,Number(v)] as const]:[]}));
+  // Text values are matched exactly, so only numbers and field ids are trimmed.
+  const raw=Object.fromEntries(tool.params.flatMap(p=>{const s=options.values?.[p.key]??"",v=p.kind==="text"?s:s.trim();return v?[[p.key,p.kind===undefined?Number(v):v] as const]:[]}));
   const checked=analysisParameters(algo,raw);
-  if(!checked)throw Error(tool.params.map(p=>p.label+": "+p.min+"–"+p.max+(p.integer?" (số nguyên)":"")).join("; ")+".");
+  if(!checked)throw Error(tool.params.map(paramHint).join("; ")+".");
+  for(const p of tool.params)if(p.kind==="field"||p.kind==="numeric_field"){const f=layer.source.schema.fields.find(x=>x.field_id===checked[p.key]);if(!f||p.kind==="numeric_field"&&f.type!=="integer"&&f.type!=="decimal")throw Error(paramHint(p)+".")}
   parameters=checked;
  }
  if(algo==="union"&&layer.source.schema.geometry_family!=="Polygon")throw Error("Union cần hai lớp Polygon.");

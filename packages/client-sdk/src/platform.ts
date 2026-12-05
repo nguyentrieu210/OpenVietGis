@@ -95,7 +95,16 @@ export type ProcessingAlgorithmId =
   | "points_along_lines"
   | "locate_points_on_lines"
   | "dbscan"
-  | "kmeans";
+  | "kmeans"
+  | "voronoi"
+  | "delaunay"
+  | "distance_matrix"
+  | "hotspot"
+  | "kde_heatmap"
+  | "idw"
+  | "kriging"
+  | "split_by_attribute"
+  | "topology_check";
 
 export interface ProcessingAlgorithm {
   id: ProcessingAlgorithmId;

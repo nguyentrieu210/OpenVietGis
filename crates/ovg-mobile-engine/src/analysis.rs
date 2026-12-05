@@ -5,10 +5,12 @@ use crate::processing::{combined, poly, Input};
 use crate::{AlgorithmId, Error};
 use geo::algorithm::line_intersection::{line_intersection, LineIntersection};
 use geo::{
-    Area, BooleanOps, Centroid, ChaikinSmoothing, ConvexHull, Coord, CoordsIter, Dbscan, Densify,
-    Distance, Euclidean, Geometry, InterpolateLine, Intersects, KMeans, Length,
-    LineLocatePoint, LineString, MultiPoint, Point, Simplify, Validation,
+    Area, BooleanOps, BoundingRect, Centroid, ChaikinSmoothing, ConvexHull, Coord, CoordsIter,
+    Dbscan, Densify, Distance, Euclidean, Geometry, InterpolateLine, Intersects, KMeans, Length,
+    LineLocatePoint, LineString, MultiPoint, Point, Polygon, Rect, Simplify,
+    TriangulateDelaunayUnconstrained, Validation,
 };
+use ovg_processing::sample_analysis::{self, SampleFeature, SampleRow};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -34,6 +36,15 @@ pub(crate) const fn handles(algorithm: AlgorithmId) -> bool {
             | A::LocatePointsOnLines
             | A::Dbscan
             | A::Kmeans
+            | A::Voronoi
+            | A::Delaunay
+            | A::DistanceMatrix
+            | A::Hotspot
+            | A::KdeHeatmap
+            | A::Idw
+            | A::Kriging
+            | A::SplitByAttribute
+            | A::TopologyCheck
     )
 }
 
@@ -144,6 +155,82 @@ fn renumber(input: &[Input], labels: &[Option<usize>]) -> Vec<Option<usize>> {
         .map(|(rank, (label, _))| (*label, rank + 1))
         .collect();
     labels.iter().map(|l| l.map(|l| rank[&l])).collect()
+}
+
+/// Voronoi cell of `p` clipped to the convex ring `clip`: Sutherland-Hodgman against the
+/// bisector half-plane of every other site (equal to GEOS cells clipped to the same envelope).
+fn voronoi_cell(p: Coord<f64>, sites: &[Coord<f64>], clip: Vec<Coord<f64>>) -> Vec<Coord<f64>> {
+    let mut cell = clip;
+    for &q in sites {
+        if q == p || cell.is_empty() {
+            continue;
+        }
+        // Inside when closer to p: (q - p) . (x - midpoint) <= 0, relative to the midpoint for precision.
+        let (n, m) = (q - p, (p + q) / 2.0);
+        let side = |x: Coord<f64>| n.x * (x.x - m.x) + n.y * (x.y - m.y);
+        let mut out = Vec::with_capacity(cell.len() + 1);
+        for (k, &a) in cell.iter().enumerate() {
+            let b = cell[(k + 1) % cell.len()];
+            let (sa, sb) = (side(a), side(b));
+            if sa <= 0.0 {
+                out.push(a);
+            }
+            if (sa < 0.0 && sb > 0.0) || (sa > 0.0 && sb < 0.0) {
+                out.push(a + (b - a) * (sa / (sa - sb)));
+            }
+        }
+        out.dedup();
+        cell = out;
+    }
+    cell
+}
+
+/// Text of a scalar attribute, as PostgreSQL `->>` gives it for strings, numbers and booleans.
+fn attribute_text(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+/// Shared sample tools (`ovg_processing::sample_analysis`) over feature centroids.
+fn sample_rows(
+    algorithm: AlgorithmId,
+    params: &Value,
+    input: &[Input],
+    a: &[Geometry<f64>],
+) -> Result<Vec<Row>, Error> {
+    let centres = a
+        .iter()
+        .map(|g| g.centroid().ok_or(Error::InvalidBatch))
+        .collect::<Result<Vec<_>, _>>()?;
+    let features: Vec<SampleFeature> = input
+        .iter()
+        .zip(&centres)
+        .map(|(r, c)| SampleFeature { id: &r.id, attributes: &r.attributes, x: c.x(), y: c.y() })
+        .collect();
+    let out = sample_analysis::run(algorithm, params, &features).map_err(|e| {
+        if e.code() == "PROCESSING_LIMIT" {
+            Error::Limit
+        } else {
+            Error::Spatial(e.to_string())
+        }
+    })?;
+    Ok(out
+        .into_iter()
+        .map(|row| match row {
+            SampleRow::Feature { index, mut fields } => {
+                fields["input"] = input[index].attributes.clone();
+                (a[index].clone(), fields, vec![input[index].id.clone()], vec![])
+            }
+            SampleRow::Cell { bounds: [x0, y0, x1, y1], fields } => {
+                let cell = Rect::new((x0, y0), (x1, y1)).to_polygon();
+                (Geometry::Polygon(cell), fields, vec![], vec![])
+            }
+        })
+        .collect())
 }
 
 /// Nearest overlay index by (distance, feature id).
@@ -277,7 +364,34 @@ pub(crate) fn run(
                 id(r),
                 vec![],
             )),
-            A::SymmetricDifference | A::Dbscan | A::Kmeans => break,
+            A::DistanceMatrix => {
+                let k = params["max_targets"].as_u64().ok_or(Error::InvalidBatch)? as usize;
+                let mut order: Vec<(f64, usize)> =
+                    b.iter().enumerate().map(|(j, h)| (Euclidean.distance(g, h), j)).collect();
+                order.sort_by(|x, y| x.0.total_cmp(&y.0).then(overlay[x.1].id.cmp(&overlay[y.1].id)));
+                for (distance, j) in order.into_iter().take(k) {
+                    let attributes = json!({
+                        "input": r.attributes, "overlay": overlay[j].attributes, "distance": decimal(distance)
+                    });
+                    rows.push((g.clone(), attributes, id(r), id(&overlay[j])));
+                }
+            }
+            A::SplitByAttribute => {
+                let field = params["field"].as_str().ok_or(Error::InvalidBatch)?;
+                if attribute_text(r.attributes.get(field)).as_deref() == params["value"].as_str() {
+                    rows.push(keep(g.clone()));
+                }
+            }
+            A::SymmetricDifference
+            | A::Dbscan
+            | A::Kmeans
+            | A::Voronoi
+            | A::Delaunay
+            | A::Hotspot
+            | A::KdeHeatmap
+            | A::Idw
+            | A::Kriging
+            | A::TopologyCheck => break,
             _ => return Err(unsupported()),
         }
     }
@@ -325,6 +439,52 @@ pub(crate) fn run(
             for ((r, g), cluster) in input.iter().zip(a).zip(renumber(input, &labels)) {
                 let attributes = json!({"input": r.attributes, "cluster_id": cluster});
                 rows.push((g.clone(), attributes, id(r), vec![]));
+            }
+        }
+        A::Voronoi => {
+            let sites: Vec<Coord<f64>> = a.iter().map(|g| point(g).map(|p| p.0)).collect::<Result<_, _>>()?;
+            let (Some(env), true) = (MultiPoint::from(sites.clone()).bounding_rect(), sites.iter().any(|c| *c != sites[0])) else {
+                return Ok(rows); // like ST_VoronoiPolygons: fewer than two distinct points, no cells
+            };
+            let m = number("buffer_percent")? / 100.0 * env.width().max(env.height());
+            let (lo, hi) = (env.min() - Coord { x: m, y: m }, env.max() + Coord { x: m, y: m });
+            let clip = vec![lo, Coord { x: hi.x, y: lo.y }, hi, Coord { x: lo.x, y: hi.y }];
+            for (i, r) in input.iter().enumerate() {
+                if cancel() {
+                    return Err(Error::Cancelled);
+                }
+                let mut ring = voronoi_cell(sites[i], &sites, clip.clone());
+                if ring.len() > 1 && ring.first() == ring.last() {
+                    ring.pop();
+                }
+                let cell = Polygon::new(LineString::from(ring), vec![]);
+                if cell.unsigned_area() > 0.0 {
+                    rows.push((Geometry::Polygon(cell), r.attributes.clone(), id(r), vec![]));
+                }
+            }
+        }
+        A::Delaunay => {
+            let points = MultiPoint(a.iter().map(point).collect::<Result<_, _>>()?);
+            let triangles = points.unconstrained_triangulation().map_err(|e| Error::Spatial(e.to_string()))?;
+            // Coincident points share a vertex; it belongs to the smallest feature id, as on Web.
+            let owner = |c: Coord<f64>| input.iter().zip(&points.0).filter(|(_, p)| p.0 == c).map(|(r, _)| r.id.as_str()).min();
+            for t in triangles {
+                let mut ids = t.to_array().into_iter().map(owner).collect::<Option<Vec<_>>>().ok_or(Error::InvalidBatch)?;
+                ids.sort_unstable();
+                let attributes = json!({"point_a": ids[0], "point_b": ids[1], "point_c": ids[2]});
+                rows.push((Geometry::Polygon(t.to_polygon()), attributes, ids.iter().map(|s| (*s).to_owned()).collect(), vec![]));
+            }
+        }
+        A::Hotspot | A::KdeHeatmap | A::Idw | A::Kriging => rows = sample_rows(algorithm, params, input, a)?,
+        A::TopologyCheck => {
+            let ids: Vec<&str> = input.iter().map(|r| r.id.as_str()).collect();
+            for issue in crate::topology::check(&ids, a, cancel)? {
+                let (attributes, source) = issue.feature.map_or((Value::Null, vec![]), |i| (input[i].attributes.clone(), id(&input[i])));
+                let attributes = json!({
+                    "input": attributes, "error_type": issue.kind,
+                    "other_feature_id": issue.other.map(|j| &input[j].id), "area": issue.area.map(decimal)
+                });
+                rows.push((Geometry::Point(issue.location), attributes, source, vec![]));
             }
         }
         _ => {}

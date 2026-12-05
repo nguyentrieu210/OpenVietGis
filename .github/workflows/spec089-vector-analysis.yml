@@ -9,6 +9,7 @@ on:
     paths:
       - 'crates/ovg-processing/**'
       - 'crates/ovg-mobile-engine/**'
+      - 'crates/ovg-spatial/src/professional_preview.rs'
       - 'crates/ovg-storage/src/processing_jobs.rs'
       - 'crates/ovg-storage/tests/spec089_vector_analysis_parity.rs'
       - 'apps/api-rust/src/processing.rs'

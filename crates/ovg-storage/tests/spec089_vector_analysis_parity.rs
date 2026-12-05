@@ -1,12 +1,16 @@
-//! SPEC 089 Web parity: runs the exact executor SQL (`processing_jobs::analysis_sql`) on PostGIS
-//! against the shared fixture that `crates/ovg-mobile-engine/tests/spec089_analysis.rs` checks
-//! offline. The live part runs only when `OVG_POSTGIS_SCRATCH_URL` names a throwaway PostGIS
-//! database; it creates a minimal `spatial.reference_features` inside a rolled-back transaction.
+//! SPEC 089/095 Web parity: runs the exact executor SQL (`processing_jobs::analysis_sql`, or
+//! `sample_sql` + `sample_rows` for the shared Rust sample tools) on PostGIS against the shared
+//! fixture that `crates/ovg-mobile-engine/tests/spec089_analysis.rs` checks offline. The live
+//! part runs only when `OVG_POSTGIS_SCRATCH_URL` names a throwaway PostGIS database; it
+//! creates a minimal `spatial.reference_features` inside a rolled-back transaction.
 
 use ovg_processing::registry::{algorithm_registry, validate_algorithm_parameters, AlgorithmId};
-use ovg_storage::processing_jobs::{analysis_limit_sql, analysis_numbers, analysis_sql};
+use ovg_processing::sample_analysis;
+use ovg_storage::processing_jobs::{
+    analysis_limit_sql, analysis_numbers, analysis_sql, sample_rows, sample_sql, AnalysisRow,
+};
 use serde_json::Value;
-use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
+use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
 const FIXTURE: &str =
@@ -118,35 +122,43 @@ async fn check_case(
             _ => "Polygon",
         }
     });
-    let sql = format!(
-        "SELECT aid, bid, extra, srid, wkb, ST_AsText(ST_GeomFromWKB(wkb)) AS wkt FROM ({}) q",
-        analysis_sql(tool, "ov.geometry")
-    );
-    let rows = sqlx::query(&sql)
-        .bind(scope.org)
-        .bind(scope.project)
-        .bind(scope.input)
-        .bind(scope.overlay)
-        .bind(50_001_i64)
-        .bind(p1)
-        .bind(p2)
-        .bind(format!("ST_{family}"))
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(text)?;
+    let rows: Vec<AnalysisRow> = if sample_analysis::handles(tool) {
+        let rows = sqlx::query(&sample_sql())
+            .bind(scope.org)
+            .bind(scope.project)
+            .bind(scope.input)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(text)?;
+        sample_rows(tool, &params, &rows).map_err(|e| format!("{e:?}"))?
+    } else {
+        sqlx::query(&analysis_sql(tool, "ov.geometry"))
+            .bind(scope.org)
+            .bind(scope.project)
+            .bind(scope.input)
+            .bind(scope.overlay)
+            .bind(50_001_i64)
+            .bind(p1)
+            .bind(p2)
+            .bind(format!("ST_{family}"))
+            .bind(&params)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(text)?
+            .iter()
+            .map(|row| AnalysisRow::from_pg(row).map_err(|e| format!("{e:?}")))
+            .collect::<Result<_, _>>()?
+    };
     let expected = case["expected"].as_array().unwrap();
     let mut unmatched: Vec<&Value> = expected.iter().collect();
     let mut errors = Vec::new();
     for row in &rows {
-        let aid: Option<String> = row.get("aid");
-        let bid: Option<String> = row.get("bid");
-        let extra: Option<Value> = row.get("extra");
-        let srid: i32 = row.get("srid");
-        let wkt: Option<String> = row.get("wkt");
-        let Some(wkb) = row.get::<Option<Vec<u8>>, _>("wkb") else {
+        let (aid, bid, extra) = (&row.aid, &row.bid, &row.extra);
+        let Some(wkb) = &row.wkb else {
             errors.push(format!("{aid:?}/{bid:?}: geometry failed the output guard"));
             continue;
         };
+        let srid = row.srid.unwrap_or_default();
         if srid != epsg {
             errors.push(format!("{aid:?}/{bid:?}: SRID {srid}, expected {epsg}"));
         }
@@ -157,7 +169,7 @@ async fn check_case(
                  FROM (SELECT ST_SetSRID(ST_GeomFromWKB($1), 0) AS g,
                               ST_SetSRID(ST_GeomFromGeoJSON($2::text), 0) AS w) AS pair",
             )
-            .bind(&wkb)
+            .bind(wkb)
             .bind(want["geometry"].to_string())
             .fetch_one(&mut **tx)
             .await
@@ -182,7 +194,15 @@ async fn check_case(
             Some(index) => {
                 unmatched.remove(index);
             }
-            None => errors.push(format!("unexpected row {aid:?}/{bid:?} {extra:?} {wkt:?}")),
+            None => {
+                let wkt: Option<String> =
+                    sqlx::query_scalar("SELECT ST_AsText(ST_GeomFromWKB($1))")
+                        .bind(wkb)
+                        .fetch_one(&mut **tx)
+                        .await
+                        .map_err(text)?;
+                errors.push(format!("unexpected row {aid:?}/{bid:?} {extra:?} {wkt:?}"));
+            }
         }
     }
     for want in unmatched {
