@@ -40,3 +40,11 @@ A Desktop user who already has a verified dense product (fused cloud + DSM + qua
 - Non-UTM CRS (VN-2000) placement in 3D Tiles; datums other than declared heights.
 - Per-tile texture re-baking above the model atlas resolution; Draco/KTX2 compression; b3dm.
 - Publishing to the Web project (SPEC 097) and accepting textured GLB in the Web tileset validator.
+
+## Design notes (as built)
+- **Library** (`crates/ovg-processing/src/photogrammetry/`): `mesh_decimate` (QEM), `model_texture` (planar mapping + bake), `model_export` (OBJ, GLB, ENU frame, scene, 3D Tiles), `model3d` (hole fill, height field, build, decimate, package, receipt, reopen, copy).
+- **Desktop IPC** (`apps/desktop/src-tauri/src/processing/photo_model.rs`): `desktop_photo_model_{build,decimate,status,cancel,scene,export,delete}`, `desktop_photo_models`. Inputs are re-verified by `photo_workspace::model_source` (DSM digest, alignment/GCP/sparse model consistency, qualified GCP transform, undistorted cameras).
+- **Storage:** `photogrammetry-models/<job id>/` holds the export files, the private `mesh.bin` (input of decimate in place) and `receipt.json`, written last; a staging `.model-*` directory is renamed only on success.
+- **Budgets:** one model job at a time; 3 GiB working set per job, checked before allocation; decoded source images ≤ 80 MP each; scene GLB ≤ 128 MiB; tileset leaves ≤ 100k triangles, parents with 1024 px textures.
+- **Frames:** OBJ is local east/north/up metres plus `model.json.offset`; GLB is glTF Y-up of the same frame; the scene and tiles are ENU at the model origin (lon/lat/height in the receipt); tiles are produced only for WGS 84 / UTM with ellipsoidal heights.
+- **Viewer:** Cesium `Model.fromGltfAsync` with the GLB bytes (the Desktop CSP blocks `blob:` fetches), `upAxis` Y and `forwardAxis` X, placed with `eastNorthUpToFixedFrame` at the anchor, offline globe.

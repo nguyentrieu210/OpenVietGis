@@ -23,4 +23,25 @@ Baseline: `origin/main` @ 275483d3f (code-read).
 
 ## After (this branch)
 
-Filled in when the branch is complete.
+Grades are from code and unit tests (`photogrammetry::{mesh_decimate,model_texture,model_export,model3d}`); no real flight has been run through the new path yet.
+
+| Capability | After | Evidence (after) |
+|---|---|---|
+| Height-field mesh from DSM | A | `model3d::height_field` on the verified `dem.raw` (any product grid ≤ 16M cells, block-averaged above 2M vertices); `desktop_photo_model_build` |
+| Arbitrary mesh (TSDF / Poisson) | C | unchanged; out of scope (spec) |
+| Face-count target / decimation | A | `mesh_decimate` (QEM, locked boundary, link + flip checks); presets 200k/1M/3M or 1k–4M; `desktop_photo_model_decimate` makes a new version |
+| Close small holes | A | `model3d::fill_holes`: interior holes ≤ 4096 cells; border/large holes stay open; count in receipt |
+| Texture atlas + bake with visibility | A | `model_texture::bake`: planar atlas, mesh depth buffer per view, top-4 views by angle × resolution |
+| Atlas size 4096 / 8192 | A | UI select → `atlas_side`; `model.jpg` encoded by `jpeg-encoder` |
+| Multi-view colour blending | A | weighted running mean (score²), one decoded image in memory at a time; push-pull fill |
+| OBJ + MTL + JPG | A | `model_export::write_obj`; `desktop_photo_model_export` → `OpenVietGIS-model-<id>/` |
+| GLB with embedded texture | A | `model.glb` (`KHR_materials_unlit`, JPEG in BIN); tests validate chunks, views, accessors, min/max, JPEG |
+| Georeference sidecar | A | `model.json` (offset, EPSG, datum, axes, ENU origin, counts, mm/px) + `model.prj` (WGS 84 / UTM WKT) |
+| 3D Tiles | A (WGS84 ellipsoidal heights only) | `tileset/tileset.json`: 1.1, glTF content, REPLACE, `region`, ENU root transform |
+| 3D Tiles LOD | A | quadtree depth ≤ 3 (≤ 85 tiles); leaves full mesh, parents QEM-decimated + downsampled texture |
+| Desktop textured 3D view | A | `desktop_photo_model_scene` (≤ 400k tris, ≤ 4096 px, SHA-256 header) → `PhotoModelPanel` Cesium `Model` |
+| Web view of model tileset | D (hook) | see below |
+| Mesh quality stats (tri/vert/mm per px) | A | `receipt.json` (triangles, vertices, mm/px, texel coverage, views used, holes, QEM error, file digests); UI table |
+
+### Web hook (SPEC 097 owns publishing)
+The exported `tileset/` already meets the Web tileset rules in `apps/api-rust/src/tilesets_codec.rs` (top-level `asset`/`geometricError`/`root`, `asset.version` 1.1, `region` volumes nested in the parent, `REPLACE`, ≤ 128 tiles, URIs `tiles/L<d>_<x>_<y>.glb`) except one: `validate_model_json` rejects `images`, `textures` and `extensionsUsed`. To show the textured model on Web: (1) admit exactly one embedded `image/jpeg` image, one texture/sampler and `KHR_materials_unlit` in that validator (size already bounded by `MAX_EXTRACTED_BYTES`); (2) have SPEC 097 upload `tileset/` to the project 3D tileset route, which `prepareCesiumTiles3d` already renders.
