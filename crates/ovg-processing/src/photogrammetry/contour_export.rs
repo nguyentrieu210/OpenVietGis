@@ -364,18 +364,32 @@ impl Shapefile {
     }
 }
 
-/// WGS 84 GeoJSON FeatureCollection (`elevation` property) for UTM lines.
+/// WGS 84 GeoJSON FeatureCollection for UTM lines: one MultiLineString feature
+/// per elevation (`elevation` property), coordinates rounded to 1e-8 degree.
 pub fn geojson_wgs84(lines: &[Line], epsg: u16, tolerance: f64) -> Result<String, Error> {
-    let mut features = Vec::with_capacity(lines.len());
+    let mut levels: Vec<(f64, Vec<Vec<[f64; 2]>>)> = Vec::new();
     for l in lines {
         let pts = simplify(&l.points, tolerance)
             .into_iter()
-            .map(|p| super::preview::lonlat(epsg, p[0], p[1]).map_err(|_| Error::Invalid))
+            .map(|p| {
+                super::preview::lonlat(epsg, p[0], p[1])
+                    .map(|q| q.map(|v| (v * 1e8).round() / 1e8))
+                    .map_err(|_| Error::Invalid)
+            })
             .collect::<Result<Vec<_>, _>>()?;
-        features.push(serde_json::json!({"type":"Feature",
-            "properties":{"elevation":l.elevation},
-            "geometry":{"type":"LineString","coordinates":pts}}));
+        match levels.iter_mut().find(|(e, _)| *e == l.elevation) {
+            Some((_, parts)) => parts.push(pts),
+            None => levels.push((l.elevation, vec![pts])),
+        }
     }
+    levels.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let features: Vec<_> = levels
+        .into_iter()
+        .map(|(e, parts)| {
+            serde_json::json!({"type":"Feature","properties":{"elevation":e},
+                "geometry":{"type":"MultiLineString","coordinates":parts}})
+        })
+        .collect();
     Ok(serde_json::json!({"type":"FeatureCollection","features":features}).to_string())
 }
 
@@ -453,7 +467,7 @@ mod tests {
         );
         let geo =
             geojson_wgs84(&at90.into_iter().cloned().collect::<Vec<_>>(), 32648, 0.5).unwrap();
-        assert!(geo.contains("\"elevation\":90.0") && geo.contains("LineString"));
+        assert!(geo.contains("\"elevation\":90.0") && geo.contains("MultiLineString"));
         assert!(Shapefile::create(&d, "contours", "x").is_err());
         std::fs::remove_dir_all(d).unwrap();
     }
