@@ -64,10 +64,10 @@ fn frontend_dependency_layer_covers_all_workspace_manifests() {
             );
         }
     }
-    assert!(after.contains("COPY apps/web-next ./apps/web-next"));
+    assert!(after.contains("COPY apps/frontend ./apps/frontend"));
     assert!(after.contains("COPY packages ./packages"));
     assert!(after.contains("COPY modules ./modules"));
-    assert!(after.contains("pnpm --filter @openvietgis/web-next build"));
+    assert!(after.contains("pnpm --filter @openvietgis/frontend build"));
 }
 
 #[test]
@@ -262,14 +262,14 @@ fn single_frontend_workspace_and_release_consumers() {
     let workspace = yaml("pnpm-workspace.yaml");
     let packages = workspace["packages"].strs();
     assert!(!packages.contains(&"apps/web"));
-    assert!(packages.contains(&"apps/web-next"));
+    assert!(packages.contains(&"apps/frontend"));
     assert!(!exists("apps/web"));
     let lock = read("pnpm-lock.yaml");
     assert!(!lock.contains("\n  apps/web:\n"));
-    assert!(lock.contains("\n  apps/web-next:\n"));
+    assert!(lock.contains("\n  apps/frontend:\n"));
     let docker = read("infra/prod/Dockerfile.web");
     assert!(!docker.contains("apps/web/package.json"));
-    assert!(docker.contains("apps/web-next/package.json"));
+    assert!(docker.contains("apps/frontend/package.json"));
 }
 
 #[test]
@@ -311,7 +311,7 @@ fn ignore_contract_covers_generated_outputs() {
         assert!(dockerignore.contains(token), ".dockerignore {token}");
     }
     assert!(gitignore.contains("/target/"));
-    assert!(gitignore.contains("/apps/web-next/public/cesium/"));
+    assert!(gitignore.contains("/apps/frontend/public/cesium/"));
 }
 
 /// The Python test also required the phrase "single canonical public/live frontend" and the

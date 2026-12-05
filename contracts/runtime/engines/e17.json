@@ -47,67 +47,67 @@
       {
         "route": "/",
         "mode": "Landing or LiveApp workspace",
-        "source_file": "apps/web-next/src/main.tsx",
+        "source_file": "apps/frontend/src/main.tsx",
         "classification": "retain"
       },
       {
         "route": "/?qgis_connect=1",
         "mode": "QgisConnectPage",
-        "source_file": "apps/web-next/src/main.tsx",
+        "source_file": "apps/frontend/src/main.tsx",
         "classification": "retain"
       },
       {
         "route": "/?auth_complete=1",
         "mode": "AuthComplete",
-        "source_file": "apps/web-next/src/main.tsx",
+        "source_file": "apps/frontend/src/main.tsx",
         "classification": "retain"
       },
       {
         "route": "/?marketplace=1",
         "mode": "MarketplacePage",
-        "source_file": "apps/web-next/src/main.tsx",
+        "source_file": "apps/frontend/src/main.tsx",
         "classification": "retain"
       },
       {
         "route": "/?developer=1",
         "mode": "PublisherPortal",
-        "source_file": "apps/web-next/src/main.tsx",
+        "source_file": "apps/frontend/src/main.tsx",
         "classification": "retain"
       },
       {
         "route": "/offline-field/:organizationId/:projectId",
         "mode": "OfflineFieldPage",
-        "source_file": "apps/web-next/src/main.tsx",
+        "source_file": "apps/frontend/src/main.tsx",
         "classification": "retain"
       },
       {
         "route": "/app/organizations/:organizationId",
         "mode": "Organization workspace",
-        "source_file": "apps/web-next/src/route-compat.ts",
+        "source_file": "apps/frontend/src/route-compat.ts",
         "classification": "retain"
       },
       {
         "route": "/app/organizations/:organizationId/projects/:projectId",
         "mode": "Project map workbench",
-        "source_file": "apps/web-next/src/route-compat.ts",
+        "source_file": "apps/frontend/src/route-compat.ts",
         "classification": "retain"
       },
       {
         "route": "/app/organizations/:organizationId/projects/:projectId/:tool",
         "mode": "Project tool route (spatial|transfers|editing|queries|processing|cartography|platform-hub|cad|external|collab)",
-        "source_file": "apps/web-next/src/route-compat.ts",
+        "source_file": "apps/frontend/src/route-compat.ts",
         "classification": "retain"
       },
       {
         "route": "/app/account",
         "mode": "Account view (alias: /identity)",
-        "source_file": "apps/web-next/src/route-compat.ts",
+        "source_file": "apps/frontend/src/route-compat.ts",
         "classification": "retain"
       },
       {
         "route": "/devui/*",
         "mode": "Dev prefix compatibility wrapper",
-        "source_file": "apps/web-next/src/route-compat.ts",
+        "source_file": "apps/frontend/src/route-compat.ts",
         "classification": "retain"
       }
     ],
@@ -116,217 +116,217 @@
         "route": "/",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/landing",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/login",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/offline-field/:organizationId/:projectId",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/app",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "organizations",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "organizations/:organizationId",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "organizations/:organizationId/workspaces",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "organizations/:organizationId/projects",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "organizations/:organizationId/projects/:projectId/spatial",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "organizations/:organizationId/projects/:projectId/map",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "organizations/:organizationId/projects/:projectId/transfers",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "organizations/:organizationId/projects/:projectId/editing",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "organizations/:organizationId/projects/:projectId/queries",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "organizations/:organizationId/projects/:projectId/processing",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "organizations/:organizationId/projects/:projectId/cartography",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "organizations/:organizationId/projects/:projectId/platform-hub",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "organizations/:organizationId/projects/:projectId/extensions/:extensionKey/*",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "organizations/:organizationId/membership",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "account",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "invitations/accept",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/organizations/:organizationId",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/organizations/:organizationId/workspaces",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/organizations/:organizationId/projects",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/organizations/:organizationId/projects/:projectId/spatial",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/organizations/:organizationId/projects/:projectId/map",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/organizations/:organizationId/projects/:projectId/transfers",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/organizations/:organizationId/projects/:projectId/editing",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/organizations/:organizationId/projects/:projectId/queries",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/organizations/:organizationId/projects/:projectId/processing",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/organizations/:organizationId/projects/:projectId/cartography",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/organizations/:organizationId/projects/:projectId/platform-hub",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/organizations/:organizationId/projects/:projectId/extensions/:extensionKey/*",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/organizations/:organizationId/membership",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/identity",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       },
       {
         "route": "/invitations/accept",
         "source_file": "apps/web/src/app/router.tsx",
         "classification": "replace",
-        "notes": "Legacy apps/web shell superseded by canonical apps/web-next per R037/R062; verify redirect parity before approved_retire."
+        "notes": "Legacy apps/web shell superseded by canonical apps/frontend per R037/R062; verify redirect parity before approved_retire."
       }
     ],
     "workbenches": {
@@ -363,665 +363,665 @@
         "alias": "TERRAIN",
         "label": "Địa hình kỹ thuật · DEM, TIN, đào đắp, dòng chảy",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "MODELER",
         "label": "Processing Modeler · xây dựng quy trình GIS",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "RASTER",
         "label": "Phân tích GeoTIFF / raster",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "NDVI",
         "label": "NDVI · thảm thực vật",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "NDWI",
         "label": "NDWI · nước mặt",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "NDBI",
         "label": "NDBI · khu xây dựng",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "HILLSHADE",
         "label": "Đổ bóng địa hình DEM",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "RASTERCALC",
         "label": "Raster Calculator",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "RGB",
         "label": "Tổ hợp màu RGB / đa phổ",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "RASTERCLIP",
         "label": "Cắt raster theo ranh giới",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "CHANGE",
         "label": "Biến động raster hai thời điểm",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "SLOPE",
         "label": "Độ dốc địa hình",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "ASPECT",
         "label": "Hướng dốc địa hình",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "MOSAIC",
         "label": "Ghép raster",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "RESAMPLE",
         "label": "Đổi độ phân giải raster",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "ZONAL",
         "label": "Thống kê raster theo vùng",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "CONTOUR",
         "label": "Tạo đường đồng mức",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "SENTINEL",
         "label": "Sentinel-2 · tìm ảnh và phân tích đa phổ",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "SURVEY",
         "label": "Trắc địa · tọa độ phẳng VN-2000",
         "group": "CAD",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "TOOLBOX",
         "label": "Hộp công cụ xử lý",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/LiveApp.tsx",
+        "source_file": "apps/frontend/src/LiveApp.tsx",
         "classification": "retain"
       },
       {
         "alias": "ADD",
         "label": "Thêm dữ liệu",
         "group": "Layer",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "LA",
         "label": "Quản lý layer / nguồn / CRS",
         "group": "Layer",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "LABEL",
         "label": "Thiết lập nhãn layer",
         "group": "Layer",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "LAYER",
         "label": "Thuộc tính layer đang chọn",
         "group": "Layer",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "UP",
         "label": "Đưa layer lên",
         "group": "Layer",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "DOWN",
         "label": "Đưa layer xuống",
         "group": "Layer",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "HIDE",
         "label": "Ẩn layer đang chọn",
         "group": "Layer",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "SHOW",
         "label": "Hiện tất cả layer",
         "group": "Layer",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "LAYERS",
         "label": "Ẩn / hiện bảng layer",
         "group": "Layer",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "ATTR",
         "label": "Bảng thuộc tính",
         "group": "Layer",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "ZE",
         "label": "Zoom toàn bản đồ",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "ZL",
         "label": "Zoom layer đang chọn",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "ZS",
         "label": "Zoom đối tượng đang chọn",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "ZI",
         "label": "Phóng to",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "ZO",
         "label": "Thu nhỏ",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "ZOOM",
         "label": "Đặt mức zoom",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "PAN",
         "label": "Đến tọa độ",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "CLR",
         "label": "Bỏ chọn",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "SAVE",
         "label": "Lưu bản đồ",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "VIEW",
         "label": "Lưu góc nhìn mặc định",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "HISTORY",
         "label": "Lịch sử cấu hình bản đồ",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "RELOAD",
         "label": "Tải lại dữ liệu",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "EDIT",
         "label": "Bật chỉnh sửa lớp đang chọn",
         "group": "Biên tập",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "MOVE",
         "label": "Di chuyển điểm đang chọn",
         "group": "Biên tập",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "POINT",
         "label": "Vẽ điểm",
         "group": "Biên tập",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "LINE",
         "label": "Vẽ tuyến",
         "group": "Biên tập",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "POLYGON",
         "label": "Vẽ vùng",
         "group": "Biên tập",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "ERASE",
         "label": "Xóa đối tượng (xác nhận)",
         "group": "Biên tập",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "UNDO",
         "label": "Hoàn tác",
         "group": "Biên tập",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "REDO",
         "label": "Làm lại",
         "group": "Biên tập",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "EDITHISTORY",
         "label": "Lịch sử biên tập layer",
         "group": "Biên tập",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "DIST",
         "label": "Đo khoảng cách",
         "group": "Đo đạc",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "AREA",
         "label": "Đo diện tích",
         "group": "Đo đạc",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "END",
         "label": "Hoàn tất phép đo / bản vẽ",
         "group": "Đo đạc",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "ESC",
         "label": "Hủy phép đo / bản vẽ",
         "group": "Đo đạc",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "QUERY",
         "label": "Truy vấn thuộc tính / không gian",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "BUFFER",
         "label": "Vùng đệm Buffer",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "CLIP",
         "label": "Cắt lớp Clip",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "DISSOLVE",
         "label": "Gộp vùng Dissolve",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "JOBS",
         "label": "Tác vụ xử lý / hủy / chạy lại",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "DXF",
         "label": "Nhập / xuất DXF",
         "group": "CAD",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "COGO",
         "label": "Trắc địa COGO",
         "group": "CAD",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "CRS",
         "label": "Hệ tọa độ / VN-2000",
         "group": "CAD",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "IMPORT",
         "label": "Nhập dữ liệu vector",
         "group": "Xuất bản",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "EXPORT",
         "label": "Xuất dữ liệu…",
         "group": "Xuất bản",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "STYLE",
         "label": "Ký hiệu / chú giải",
         "group": "Xuất bản",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "PLOT",
         "label": "Bố cục in PDF / PNG",
         "group": "Xuất bản",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "SNAP",
         "label": "Bật / tắt snapping",
         "group": "Biên tập",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "WORKSPACE",
         "label": "Tùy chỉnh workspace",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "BASE",
         "label": "Bật / tắt bản đồ nền",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "WMS",
         "label": "Nguồn ngoài WMS / WMTS / COG",
         "group": "Khác",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "FIELD",
         "label": "Thực địa / offline",
         "group": "Khác",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "REVIEW",
         "label": "Cộng tác / phê duyệt",
         "group": "Khác",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "PLUGIN",
         "label": "Quản lý plugin",
         "group": "Khác",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "OPS",
         "label": "Trạng thái nền tảng",
         "group": "Khác",
-        "source_file": "apps/web-next/src/CoreMapTools.tsx",
+        "source_file": "apps/frontend/src/CoreMapTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "NEWLAYER",
         "label": "Tạo layer rỗng",
         "group": "Layer",
-        "source_file": "apps/web-next/src/AdvancedEditor.tsx",
+        "source_file": "apps/frontend/src/AdvancedEditor.tsx",
         "classification": "retain"
       },
       {
         "alias": "VERTEX",
         "label": "Chỉnh sửa đỉnh",
         "group": "Biên tập",
-        "source_file": "apps/web-next/src/AdvancedEditor.tsx",
+        "source_file": "apps/frontend/src/AdvancedEditor.tsx",
         "classification": "retain"
       },
       {
         "alias": "SPLIT",
         "label": "Cắt đối tượng",
         "group": "Biên tập",
-        "source_file": "apps/web-next/src/AdvancedEditor.tsx",
+        "source_file": "apps/frontend/src/AdvancedEditor.tsx",
         "classification": "retain"
       },
       {
         "alias": "MERGE",
         "label": "Gộp đối tượng",
         "group": "Biên tập",
-        "source_file": "apps/web-next/src/AdvancedEditor.tsx",
+        "source_file": "apps/frontend/src/AdvancedEditor.tsx",
         "classification": "retain"
       },
       {
         "alias": "BULK",
         "label": "Sửa thuộc tính hàng loạt",
         "group": "Biên tập",
-        "source_file": "apps/web-next/src/AdvancedEditor.tsx",
+        "source_file": "apps/frontend/src/AdvancedEditor.tsx",
         "classification": "retain"
       },
       {
         "alias": "DELSEL",
         "label": "Xóa các đối tượng đang chọn (một lớp)",
         "group": "Biên tập",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "TOPOLOGY",
         "label": "Kiểm tra topology",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "SCHEMA",
         "label": "Thêm / đổi tên trường",
         "group": "Layer",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "CALC",
         "label": "Field Calculator",
         "group": "Layer",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "JOIN",
         "label": "Ghép thuộc tính từ Excel / CSV",
         "group": "Layer",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "STATS",
         "label": "Thống kê theo trường / nhóm",
         "group": "Layer",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "SELRECT",
         "label": "Chọn vùng chữ nhật",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "SELPOLY",
         "label": "Chọn theo polygon",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "DESELECT",
         "label": "Bỏ chọn nhiều đối tượng",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "ORTHO",
         "label": "Vẽ vuông góc",
         "group": "CAD",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "OSNAP",
         "label": "Bắt đỉnh / cạnh",
         "group": "CAD",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "TILES",
         "label": "Chế độ bản đồ vector tiles",
         "group": "Bản đồ",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "LAYOUT",
         "label": "Layout Designer · thiết kế bản đồ in",
         "group": "Xuất bản",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "PRINTCLASSIC",
         "label": "Print Layout · mẫu in cơ bản",
         "group": "Xuất bản",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "classification": "retain"
       },
       {
         "alias": "MOVESET",
         "label": "Di chuyển nhiều đối tượng",
         "group": "CAD",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "move_batch",
         "classification": "retain"
       },
@@ -1029,7 +1029,7 @@
         "alias": "COPY",
         "label": "Sao chép",
         "group": "CAD",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "copy",
         "classification": "retain"
       },
@@ -1037,7 +1037,7 @@
         "alias": "OFFSET",
         "label": "Đường song song",
         "group": "CAD",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "offset",
         "classification": "retain"
       },
@@ -1045,7 +1045,7 @@
         "alias": "ROTATE",
         "label": "Xoay quanh trọng tâm",
         "group": "CAD",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "rotate",
         "classification": "retain"
       },
@@ -1053,7 +1053,7 @@
         "alias": "SCALE",
         "label": "Thay đổi kích thước",
         "group": "CAD",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "scale",
         "classification": "retain"
       },
@@ -1061,7 +1061,7 @@
         "alias": "STRETCH",
         "label": "Kéo giãn đỉnh tuyến",
         "group": "CAD",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "stretch",
         "classification": "retain"
       },
@@ -1069,7 +1069,7 @@
         "alias": "EXTEND",
         "label": "Kéo dài đoạn cuối",
         "group": "CAD",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "extend",
         "classification": "retain"
       },
@@ -1077,7 +1077,7 @@
         "alias": "TRIM",
         "label": "Cắt đoạn thừa",
         "group": "CAD",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "trim",
         "classification": "retain"
       },
@@ -1085,7 +1085,7 @@
         "alias": "FILLET",
         "label": "Bo góc",
         "group": "CAD",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "fillet",
         "classification": "retain"
       },
@@ -1093,7 +1093,7 @@
         "alias": "INTERSECTION",
         "label": "Giao hình học",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "intersection",
         "classification": "retain"
       },
@@ -1101,7 +1101,7 @@
         "alias": "UNION",
         "label": "Hợp hình học",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "union",
         "classification": "retain"
       },
@@ -1109,7 +1109,7 @@
         "alias": "DIFFERENCE",
         "label": "Hiệu hình học",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "difference",
         "classification": "retain"
       },
@@ -1117,7 +1117,7 @@
         "alias": "CENTROID",
         "label": "Trọng tâm",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "centroid",
         "classification": "retain"
       },
@@ -1125,7 +1125,7 @@
         "alias": "HULL",
         "label": "Bao lồi",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "hull",
         "classification": "retain"
       },
@@ -1133,7 +1133,7 @@
         "alias": "SIMPLIFY",
         "label": "Đơn giản hình học",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "simplify",
         "classification": "retain"
       },
@@ -1141,7 +1141,7 @@
         "alias": "NEAREST",
         "label": "Đối tượng gần nhất",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "nearest",
         "classification": "retain"
       },
@@ -1149,7 +1149,7 @@
         "alias": "SPJOIN",
         "label": "Ghép không gian",
         "group": "Phân tích",
-        "source_file": "apps/web-next/src/ProfessionalTools.tsx",
+        "source_file": "apps/frontend/src/ProfessionalTools.tsx",
         "dynamic_operation": "spatial_join",
         "classification": "retain"
       }
@@ -2017,811 +2017,811 @@
   },
   "source_files": [
     {
-      "path": "apps/web-next/cloud-google-preflight.mjs",
+      "path": "apps/frontend/cloud-google-preflight.mjs",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/domain-google-preflight.mjs",
+      "path": "apps/frontend/domain-google-preflight.mjs",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/index.html",
+      "path": "apps/frontend/index.html",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/org-chat-test-harness.tsx",
+      "path": "apps/frontend/org-chat-test-harness.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/package.json",
+      "path": "apps/frontend/package.json",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/brand/author-original.webp",
+      "path": "apps/frontend/public/brand/author-original.webp",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/brand/author-portrait.webp",
+      "path": "apps/frontend/public/brand/author-portrait.webp",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/brand/core-founder-poster-v1.webp",
+      "path": "apps/frontend/public/brand/core-founder-poster-v1.webp",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/brand/donate-qr.png",
+      "path": "apps/frontend/public/brand/donate-qr.png",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/brand/favicon.ico",
+      "path": "apps/frontend/public/brand/favicon.ico",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/brand/manifest.webmanifest",
+      "path": "apps/frontend/public/brand/manifest.webmanifest",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/brand/ovg-icon-192.png",
+      "path": "apps/frontend/public/brand/ovg-icon-192.png",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/brand/ovg-icon-512.png",
+      "path": "apps/frontend/public/brand/ovg-icon-512.png",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/brand/ovg-mark.png",
+      "path": "apps/frontend/public/brand/ovg-mark.png",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/cad/blank-r2018.dxf",
+      "path": "apps/frontend/public/cad/blank-r2018.dxf",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/downloads/openvietgis_connector-1.0.0-2f6cbcc.zip",
+      "path": "apps/frontend/public/downloads/openvietgis_connector-1.0.0-2f6cbcc.zip",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/downloads/openvietgis_connector-1.0.0-2f6cbcc.zip.sha256",
+      "path": "apps/frontend/public/downloads/openvietgis_connector-1.0.0-2f6cbcc.zip.sha256",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/downloads/openvietgis_connector-1.0.0-a2afa72.zip",
+      "path": "apps/frontend/public/downloads/openvietgis_connector-1.0.0-a2afa72.zip",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/downloads/openvietgis_connector-1.0.0-a2afa72.zip.sha256",
+      "path": "apps/frontend/public/downloads/openvietgis_connector-1.0.0-a2afa72.zip.sha256",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/downloads/openvietgis_connector-1.0.0-f17a7e9.zip",
+      "path": "apps/frontend/public/downloads/openvietgis_connector-1.0.0-f17a7e9.zip",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/downloads/openvietgis_connector-1.0.0-f17a7e9.zip.sha256",
+      "path": "apps/frontend/public/downloads/openvietgis_connector-1.0.0-f17a7e9.zip.sha256",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/downloads/openvietgis_connector-1.0.0.zip",
+      "path": "apps/frontend/public/downloads/openvietgis_connector-1.0.0.zip",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/downloads/openvietgis_connector-1.0.0.zip.sha256",
+      "path": "apps/frontend/public/downloads/openvietgis_connector-1.0.0.zip.sha256",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/public/licenses/terra-draw-1.40.0.txt",
+      "path": "apps/frontend/public/licenses/terra-draw-1.40.0.txt",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/scripts/build-offline-shell.mjs",
+      "path": "apps/frontend/scripts/build-offline-shell.mjs",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/AccessRules.tsx",
+      "path": "apps/frontend/src/AccessRules.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/AccountMenu.tsx",
+      "path": "apps/frontend/src/AccountMenu.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/AdvancedEditor.tsx",
+      "path": "apps/frontend/src/AdvancedEditor.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/AiCopilotPanel.tsx",
+      "path": "apps/frontend/src/AiCopilotPanel.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/AppMarket.tsx",
+      "path": "apps/frontend/src/AppMarket.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/Basemaps.ts",
+      "path": "apps/frontend/src/Basemaps.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/Brand.tsx",
+      "path": "apps/frontend/src/WorkbenchBrand.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/CadDraftExport.tsx",
+      "path": "apps/frontend/src/CadDraftExport.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/CadDraftImport.tsx",
+      "path": "apps/frontend/src/CadDraftImport.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/CadEditorPanel.tsx",
+      "path": "apps/frontend/src/CadEditorPanel.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/CadGeorefPanel.tsx",
+      "path": "apps/frontend/src/CadGeorefPanel.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/CadTool.tsx",
+      "path": "apps/frontend/src/CadTool.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/CatalogManager.tsx",
+      "path": "apps/frontend/src/CatalogManager.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/CoreCommandBar.tsx",
+      "path": "apps/frontend/src/CoreCommandBar.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/CoreMapTools.tsx",
+      "path": "apps/frontend/src/CoreMapTools.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/CoreWorkbench.tsx",
+      "path": "apps/frontend/src/CoreWorkbench.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/DeveloperPortal.tsx",
+      "path": "apps/frontend/src/DeveloperPortal.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/DockLayout.tsx",
+      "path": "apps/frontend/src/DockLayout.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/DsmPanes.tsx",
+      "path": "apps/frontend/src/DsmPanes.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/EditHistoryDetails.tsx",
+      "path": "apps/frontend/src/EditHistoryDetails.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/EmojiPicker.tsx",
+      "path": "apps/frontend/src/EmojiPicker.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/ExcelJoin.ts",
+      "path": "apps/frontend/src/ExcelJoin.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/ExportDialog.tsx",
+      "path": "apps/frontend/src/ExportDialog.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/ExternalPluginHub.tsx",
+      "path": "apps/frontend/src/ExternalPluginHub.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/FeatureInfo.tsx",
+      "path": "apps/frontend/src/FeatureInfo.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/GisIcon.tsx",
+      "path": "apps/frontend/src/GisIcon.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/HouseQrLink.ts",
+      "path": "apps/frontend/src/HouseQrLink.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/IntegrationCatalog.tsx",
+      "path": "apps/frontend/src/IntegrationCatalog.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/InviteFlow.tsx",
+      "path": "apps/frontend/src/InviteFlow.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/Landing.tsx",
+      "path": "apps/frontend/src/Landing.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/LandingSwarm.tsx",
+      "path": "apps/frontend/src/LandingSwarm.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/LandingSwarmStandalone.tsx",
+      "path": "apps/frontend/src/LandingSwarmStandalone.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/LayerProperties.tsx",
+      "path": "apps/frontend/src/LayerProperties.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/LayoutDesigner.tsx",
+      "path": "apps/frontend/src/LayoutDesigner.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/LayoutRender.ts",
+      "path": "apps/frontend/src/LayoutRender.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/LiveApp.tsx",
+      "path": "apps/frontend/src/LiveApp.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/LivePresence.tsx",
+      "path": "apps/frontend/src/LivePresence.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/MapChat.tsx",
+      "path": "apps/frontend/src/MapChat.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/MarketplacePage.tsx",
+      "path": "apps/frontend/src/MarketplacePage.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/ModelVault.tsx",
+      "path": "apps/frontend/src/ModelVault.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/NativeDemWindow.tsx",
+      "path": "apps/frontend/src/NativeDemWindow.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/NativeDxfPanel.tsx",
+      "path": "apps/frontend/src/NativeDxfPanel.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/OrgChat.tsx",
+      "path": "apps/frontend/src/OrgChat.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/PrintDesigner.tsx",
+      "path": "apps/frontend/src/PrintDesigner.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/ProcessingModeler.tsx",
+      "path": "apps/frontend/src/ProcessingModeler.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/ProcessingToolbox.tsx",
+      "path": "apps/frontend/src/ProcessingToolbox.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/ProfessionalTiles.ts",
+      "path": "apps/frontend/src/ProfessionalTiles.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/ProfessionalTools.tsx",
+      "path": "apps/frontend/src/ProfessionalTools.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/ProjectRaster.tsx",
+      "path": "apps/frontend/src/ProjectRaster.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/PublisherPortal.tsx",
+      "path": "apps/frontend/src/PublisherPortal.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/QgisBindingManager.tsx",
+      "path": "apps/frontend/src/QgisBindingManager.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/QgisConnectPage.tsx",
+      "path": "apps/frontend/src/QgisConnectPage.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/QgisWorkspace.tsx",
+      "path": "apps/frontend/src/QgisWorkspace.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/RasterReportWorkbench.tsx",
+      "path": "apps/frontend/src/RasterReportWorkbench.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/RasterWorkbench.tsx",
+      "path": "apps/frontend/src/RasterWorkbench.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/SavedScenePanel.tsx",
+      "path": "apps/frontend/src/SavedScenePanel.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/SentinelWorkbench.tsx",
+      "path": "apps/frontend/src/SentinelWorkbench.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/SnapMath.ts",
+      "path": "apps/frontend/src/SnapMath.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/Spatial3DSettings.tsx",
+      "path": "apps/frontend/src/Spatial3DSettings.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/SpatialCache.ts",
+      "path": "apps/frontend/src/SpatialCache.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/SpatialCacheStorage.ts",
+      "path": "apps/frontend/src/SpatialCacheStorage.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/SpatialCacheWorker.ts",
+      "path": "apps/frontend/src/SpatialCacheWorker.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/SpatialIncremental.ts",
+      "path": "apps/frontend/src/SpatialIncremental.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/SpatialPerformance.ts",
+      "path": "apps/frontend/src/SpatialPerformance.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/SpatialSyncCore.ts",
+      "path": "apps/frontend/src/SpatialSyncCore.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/SpatialWorkspace.tsx",
+      "path": "apps/frontend/src/SpatialWorkspace.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/Splitter.tsx",
+      "path": "apps/frontend/src/Splitter.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/SurveyMath.ts",
+      "path": "apps/frontend/src/SurveyMath.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/SurveyTerrain.tsx",
+      "path": "apps/frontend/src/SurveyTerrain.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/SurveyWorkbench.tsx",
+      "path": "apps/frontend/src/SurveyWorkbench.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/TaskReminder.tsx",
+      "path": "apps/frontend/src/TaskReminder.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/TeamAccess.tsx",
+      "path": "apps/frontend/src/TeamAccess.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/TeamCollaboration.tsx",
+      "path": "apps/frontend/src/TeamCollaboration.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/TerraDraftValidation.ts",
+      "path": "apps/frontend/src/TerraDraftValidation.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/TerrainEngineering.tsx",
+      "path": "apps/frontend/src/TerrainEngineering.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/TileFeaturePanel.tsx",
+      "path": "apps/frontend/src/TileFeaturePanel.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/TilesetPanel.tsx",
+      "path": "apps/frontend/src/TilesetPanel.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/TransferTool.tsx",
+      "path": "apps/frontend/src/TransferTool.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/WorkspacePicker.tsx",
+      "path": "apps/frontend/src/WorkspacePicker.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/access-rules.css",
+      "path": "apps/frontend/src/access-rules.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/advanced-editor.css",
+      "path": "apps/frontend/src/advanced-editor.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/ai-copilot/advanced-actions.ts",
+      "path": "apps/frontend/src/ai-copilot/advanced-actions.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/ai-copilot/first-party.css",
+      "path": "apps/frontend/src/ai-copilot/first-party.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/ai-copilot/first-party.d.ts",
+      "path": "apps/frontend/src/ai-copilot/first-party.d.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/ai-copilot/first-party.js",
+      "path": "apps/frontend/src/ai-copilot/first-party.js",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/ai-copilot/layout-export.ts",
+      "path": "apps/frontend/src/ai-copilot/layout-export.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/ai-copilot/workspace-actions.ts",
+      "path": "apps/frontend/src/ai-copilot/workspace-actions.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/basemap.css",
+      "path": "apps/frontend/src/basemap.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/brand.css",
+      "path": "apps/frontend/src/brand.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/core-toolkit.css",
+      "path": "apps/frontend/src/core-toolkit.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/crs-display.ts",
+      "path": "apps/frontend/src/crs-display.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/desktop-dialog.css",
+      "path": "apps/frontend/src/desktop-dialog.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/developer-portal.css",
+      "path": "apps/frontend/src/developer-portal.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/dsm-sources.ts",
+      "path": "apps/frontend/src/dsm-sources.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/export-formats.ts",
+      "path": "apps/frontend/src/export-formats.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/external-plugin-hub.css",
+      "path": "apps/frontend/src/external-plugin-hub.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/feature-info.css",
+      "path": "apps/frontend/src/feature-info.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/geom-measure.ts",
+      "path": "apps/frontend/src/geom-measure.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/graduated.ts",
+      "path": "apps/frontend/src/graduated.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/header-status.css",
+      "path": "apps/frontend/src/header-status.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/hotkeys.ts",
+      "path": "apps/frontend/src/hotkeys.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/integration-catalog.css",
+      "path": "apps/frontend/src/integration-catalog.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/label-expr.ts",
+      "path": "apps/frontend/src/label-expr.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/landing.css",
+      "path": "apps/frontend/src/landing.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/layer-properties.css",
+      "path": "apps/frontend/src/layer-properties.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/layer-tree.ts",
+      "path": "apps/frontend/src/layer-tree.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/layout-designer.css",
+      "path": "apps/frontend/src/layout-designer.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/live-presence.css",
+      "path": "apps/frontend/src/live-presence.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/live.css",
+      "path": "apps/frontend/src/live.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/main.tsx",
+      "path": "apps/frontend/src/main.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/map-surface.ts",
+      "path": "apps/frontend/src/map-surface.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/marketplace-page.css",
+      "path": "apps/frontend/src/marketplace-page.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/native-dxf.ts",
+      "path": "apps/frontend/src/native-dxf.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/official-module-registry.ts",
+      "path": "apps/frontend/src/official-module-registry.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/org-chat.css",
+      "path": "apps/frontend/src/org-chat.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/partner-map-bridge.ts",
+      "path": "apps/frontend/src/partner-map-bridge.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/processing-modeler.css",
+      "path": "apps/frontend/src/processing-modeler.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/processing-toolbox.css",
+      "path": "apps/frontend/src/processing-toolbox.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/professional.css",
+      "path": "apps/frontend/src/professional.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/project-tasks.ts",
+      "path": "apps/frontend/src/project-tasks.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/publisher-portal.css",
+      "path": "apps/frontend/src/publisher-portal.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/qgis-donate-inline.css",
+      "path": "apps/frontend/src/qgis-donate-inline.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/qgis-founders.css",
+      "path": "apps/frontend/src/qgis-founders.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/qgis-home-fidelity.css",
+      "path": "apps/frontend/src/qgis-home-fidelity.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/qgis-landing.css",
+      "path": "apps/frontend/src/qgis-landing.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/qgis-motion.css",
+      "path": "apps/frontend/src/qgis-motion.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/qgis-poster-hero.css",
+      "path": "apps/frontend/src/qgis-poster-hero.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/qgis-theme.css",
+      "path": "apps/frontend/src/qgis-theme.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/qgis-workspace.css",
+      "path": "apps/frontend/src/qgis-workspace.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/raster-workbench.css",
+      "path": "apps/frontend/src/raster-workbench.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/route-compat.ts",
+      "path": "apps/frontend/src/route-compat.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/sentinel-month.css",
+      "path": "apps/frontend/src/sentinel-month.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/spatial-workspace.css",
+      "path": "apps/frontend/src/spatial-workspace.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/studio-contract.ts",
+      "path": "apps/frontend/src/studio-contract.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/studio-shell.css",
+      "path": "apps/frontend/src/studio-shell.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/studio-ui.tsx",
+      "path": "apps/frontend/src/studio-ui.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/style-io.ts",
+      "path": "apps/frontend/src/style-io.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/style.css",
+      "path": "apps/frontend/src/style.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/survey.css",
+      "path": "apps/frontend/src/survey.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/swarm-landing.css",
+      "path": "apps/frontend/src/swarm-landing.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/team-access.css",
+      "path": "apps/frontend/src/team-access.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/team-collaboration.css",
+      "path": "apps/frontend/src/team-collaboration.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/terrain-flow.worker.ts",
+      "path": "apps/frontend/src/terrain-flow.worker.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/ui-dialog.tsx",
+      "path": "apps/frontend/src/ui-dialog.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/useFeatureLeases.ts",
+      "path": "apps/frontend/src/useFeatureLeases.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbench-contract.ts",
+      "path": "apps/frontend/src/workbench-contract.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbench-registry.ts",
+      "path": "apps/frontend/src/workbench-registry.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/app/api.ts",
+      "path": "apps/frontend/src/workbenches/app/api.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/app/protected-query.ts",
+      "path": "apps/frontend/src/workbenches/app/protected-query.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/app/session/SessionBoundary.tsx",
+      "path": "apps/frontend/src/workbenches/app/session/SessionBoundary.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/app/session/return-destination.ts",
+      "path": "apps/frontend/src/workbenches/app/session/return-destination.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/auth/FreshAccount.tsx",
+      "path": "apps/frontend/src/workbenches/features/auth/FreshAccount.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/offline/OfflineFieldPage.tsx",
+      "path": "apps/frontend/src/workbenches/features/offline/OfflineFieldPage.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/offline/OfflineMap.tsx",
+      "path": "apps/frontend/src/workbenches/features/offline/OfflineMap.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/offline/offline-store.ts",
+      "path": "apps/frontend/src/workbenches/features/offline/offline-store.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/offline/offline.css",
+      "path": "apps/frontend/src/workbenches/features/offline/offline.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/platform/CadImportPanel.tsx",
+      "path": "apps/frontend/src/workbenches/features/platform/CadImportPanel.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/platform/CartographyWorkbenchPage.tsx",
+      "path": "apps/frontend/src/workbenches/features/platform/CartographyWorkbenchPage.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/platform/CollaborationWorkbenchPanel.tsx",
+      "path": "apps/frontend/src/workbenches/features/platform/CollaborationWorkbenchPanel.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/platform/EditingWorkbenchPage.tsx",
+      "path": "apps/frontend/src/workbenches/features/platform/EditingWorkbenchPage.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/platform/ExtensionWorkbenchPanel.tsx",
+      "path": "apps/frontend/src/workbenches/features/platform/ExtensionWorkbenchPanel.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/platform/ExternalSourcePreview.tsx",
+      "path": "apps/frontend/src/workbenches/features/platform/ExternalSourcePreview.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/platform/MicroStationBridgePanel.tsx",
+      "path": "apps/frontend/src/workbenches/features/platform/MicroStationBridgePanel.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/platform/NativeGeometryEditor.tsx",
+      "path": "apps/frontend/src/workbenches/features/platform/NativeGeometryEditor.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/platform/PlatformHubPage.tsx",
+      "path": "apps/frontend/src/workbenches/features/platform/PlatformHubPage.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/platform/ProcessingWorkbenchPage.tsx",
+      "path": "apps/frontend/src/workbenches/features/platform/ProcessingWorkbenchPage.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/platform/ProjectToolbar.tsx",
+      "path": "apps/frontend/src/workbenches/features/platform/ProjectToolbar.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/platform/QueryWorkbenchPage.tsx",
+      "path": "apps/frontend/src/workbenches/features/platform/QueryWorkbenchPage.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/platform/editing-geometry.ts",
+      "path": "apps/frontend/src/workbenches/features/platform/editing-geometry.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/platform/platform-release-state.ts",
+      "path": "apps/frontend/src/workbenches/features/platform/platform-release-state.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/platform/platform.css",
+      "path": "apps/frontend/src/workbenches/features/platform/platform.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/platform/query-filters.ts",
+      "path": "apps/frontend/src/workbenches/features/platform/query-filters.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/ui/tokens.css",
+      "path": "apps/frontend/src/workbenches/ui/tokens.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workspace-picker.css",
+      "path": "apps/frontend/src/workspace-picker.css",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/zip.ts",
+      "path": "apps/frontend/src/zip.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/tsconfig.json",
+      "path": "apps/frontend/tsconfig.json",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/vite.config.ts",
+      "path": "apps/frontend/vite.config.ts",
       "classification": "retain"
     },
     {
@@ -3499,894 +3499,894 @@
   ],
   "tests": [
     {
-      "file": "apps/web-next/account-smoke.mjs",
+      "file": "apps/frontend/account-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/account-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/account-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/activation-migration-smoke.mjs",
+      "file": "apps/frontend/activation-migration-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/activation-migration-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/activation-migration-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/advanced-editor-smoke.mjs",
+      "file": "apps/frontend/advanced-editor-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/advanced-editor-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/advanced-editor-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/ai-copilot-integration-smoke.mjs",
+      "file": "apps/frontend/ai-copilot-integration-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/ai-copilot-integration-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/ai-copilot-integration-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/auth-modal-style-smoke.mjs",
+      "file": "apps/frontend/auth-modal-style-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/auth-modal-style-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/auth-modal-style-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/auth-theme-smoke.mjs",
+      "file": "apps/frontend/auth-theme-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/auth-theme-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/auth-theme-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/basemap-smoke.mjs",
+      "file": "apps/frontend/basemap-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/basemap-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/basemap-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/boundary-nav-smoke.mjs",
+      "file": "apps/frontend/boundary-nav-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/boundary-nav-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/boundary-nav-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/brand-smoke.mjs",
+      "file": "apps/frontend/brand-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/brand-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/brand-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/cad-editor-georef-smoke.mjs",
+      "file": "apps/frontend/cad-editor-georef-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/cad-editor-georef-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/cad-editor-georef-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/cad-spatial-linkage-smoke.mjs",
+      "file": "apps/frontend/cad-spatial-linkage-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/cad-spatial-linkage-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/cad-spatial-linkage-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/cesium-tiles-smoke.mjs",
+      "file": "apps/frontend/cesium-tiles-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/cesium-tiles-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/cesium-tiles-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/cloud-google-smoke.mjs",
+      "file": "apps/frontend/cloud-google-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/cloud-google-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/cloud-google-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/cloud-modal-smoke.mjs",
+      "file": "apps/frontend/cloud-modal-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/cloud-modal-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/cloud-modal-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/cloud-public-modal-smoke.mjs",
+      "file": "apps/frontend/cloud-public-modal-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/cloud-public-modal-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/cloud-public-modal-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/command-floating-smoke.mjs",
+      "file": "apps/frontend/command-floating-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/command-floating-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/command-floating-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/core-plugin-smoke.mjs",
+      "file": "apps/frontend/core-plugin-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/core-plugin-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/core-plugin-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/core-toolkit-smoke.mjs",
+      "file": "apps/frontend/core-toolkit-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/core-toolkit-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/core-toolkit-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/crs-display.test.mjs",
+      "file": "apps/frontend/crs-display.test.mjs",
       "category": "unit",
       "test_count": 3,
       "test_ids": [
-        "apps/web-next/crs-display.test.mjs::UTM 48N: central meridian, meridian arc and symmetry",
-        "apps/web-next/crs-display.test.mjs::Web Mercator origin and geographic pass-through",
-        "apps/web-next/crs-display.test.mjs::VN-2000 TM-3 differs from WGS 84 TM-3 by the datum shift only (tens to a few hundred metres)"
+        "apps/frontend/crs-display.test.mjs::UTM 48N: central meridian, meridian arc and symmetry",
+        "apps/frontend/crs-display.test.mjs::Web Mercator origin and geographic pass-through",
+        "apps/frontend/crs-display.test.mjs::VN-2000 TM-3 differs from WGS 84 TM-3 by the datum shift only (tens to a few hundred metres)"
       ]
     },
     {
-      "file": "apps/web-next/desktop-dialog-smoke.mjs",
+      "file": "apps/frontend/desktop-dialog-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/desktop-dialog-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/desktop-dialog-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/developer-portal-smoke.mjs",
+      "file": "apps/frontend/developer-portal-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/developer-portal-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/developer-portal-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/domain-switch-smoke.mjs",
+      "file": "apps/frontend/domain-switch-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/domain-switch-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/domain-switch-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/dsm-sources.test.mjs",
+      "file": "apps/frontend/dsm-sources.test.mjs",
       "category": "unit",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/dsm-sources.test.mjs::csv with quotes, semicolons and decimal commas becomes points"
+        "apps/frontend/dsm-sources.test.mjs::csv with quotes, semicolons and decimal commas becomes points"
       ]
     },
     {
-      "file": "apps/web-next/earth-navigation-smoke.mjs",
+      "file": "apps/frontend/earth-navigation-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/earth-navigation-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/earth-navigation-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/earth-orbit-smoke.mjs",
+      "file": "apps/frontend/earth-orbit-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/earth-orbit-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/earth-orbit-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/export-formats.test.mjs",
+      "file": "apps/frontend/export-formats.test.mjs",
       "category": "unit",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/export-formats.test.mjs::writers keep geometry and escape text"
+        "apps/frontend/export-formats.test.mjs::writers keep geometry and escape text"
       ]
     },
     {
-      "file": "apps/web-next/external-plugin-smoke.mjs",
+      "file": "apps/frontend/external-plugin-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/external-plugin-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/external-plugin-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/geom-measure.test.mjs",
-      "category": "unit",
-      "test_count": 2,
-      "test_ids": [
-        "apps/web-next/geom-measure.test.mjs::1 km x 1 km square near the equator ≈ 1 000 000 m²",
-        "apps/web-next/geom-measure.test.mjs::line length and point"
-      ]
-    },
-    {
-      "file": "apps/web-next/graduated.test.mjs",
-      "category": "unit",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/graduated.test.mjs::equal and quantile breaks, class lookup and colour ramp"
-      ]
-    },
-    {
-      "file": "apps/web-next/hotkeys.test.mjs",
-      "category": "unit",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/hotkeys.test.mjs::combos map to QGIS-style shortcuts"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-address-batch-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-address-batch-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-address-suggestion-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-address-suggestion-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-address-verification-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-address-verification-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-audit-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-audit-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-batch-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-batch-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-catalog-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-catalog-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-correction-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-correction-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-geometry-review-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-geometry-review-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-numbering-audit-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-numbering-audit-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-prefix-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-prefix-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-proposal-packet-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-proposal-packet-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-qr-navigation-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-qr-navigation-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-recovery-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-recovery-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-survey-review-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-survey-review-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-topology-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-topology-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-verified-link-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-verified-link-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-numbering-workbench-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-numbering-workbench-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/house-qr-link-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/house-qr-link-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/integration-hub-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/integration-hub-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/invite-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/invite-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/label-expr.test.mjs",
-      "category": "unit",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/label-expr.test.mjs::label expression functions"
-      ]
-    },
-    {
-      "file": "apps/web-next/landing-google-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/landing-google-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/landing-modal-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/landing-modal-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/landing-swarm-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/landing-swarm-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/landing-v3-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/landing-v3-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/layer-properties-smoke.mjs",
-      "category": "smoke",
-      "test_count": 1,
-      "test_ids": [
-        "apps/web-next/layer-properties-smoke.mjs::smoke_entrypoint"
-      ]
-    },
-    {
-      "file": "apps/web-next/layer-tree.test.mjs",
+      "file": "apps/frontend/geom-measure.test.mjs",
       "category": "unit",
       "test_count": 2,
       "test_ids": [
-        "apps/web-next/layer-tree.test.mjs::groups nest by path and sit at their first layer's position",
-        "apps/web-next/layer-tree.test.mjs::rename moves sub-groups; ungroup goes one level up"
+        "apps/frontend/geom-measure.test.mjs::1 km x 1 km square near the equator ≈ 1 000 000 m²",
+        "apps/frontend/geom-measure.test.mjs::line length and point"
       ]
     },
     {
-      "file": "apps/web-next/layout-smoke.mjs",
+      "file": "apps/frontend/graduated.test.mjs",
+      "category": "unit",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/graduated.test.mjs::equal and quantile breaks, class lookup and colour ramp"
+      ]
+    },
+    {
+      "file": "apps/frontend/hotkeys.test.mjs",
+      "category": "unit",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/hotkeys.test.mjs::combos map to QGIS-style shortcuts"
+      ]
+    },
+    {
+      "file": "apps/frontend/house-numbering-address-batch-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/layout-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/house-numbering-address-batch-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/live-smoke.mjs",
+      "file": "apps/frontend/house-numbering-address-suggestion-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/live-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/house-numbering-address-suggestion-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/logout-switch-smoke.mjs",
+      "file": "apps/frontend/house-numbering-address-verification-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/logout-switch-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/house-numbering-address-verification-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/map-progressive-smoke.mjs",
+      "file": "apps/frontend/house-numbering-audit-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/map-progressive-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/house-numbering-audit-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/model-vault-smoke.mjs",
+      "file": "apps/frontend/house-numbering-batch-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/model-vault-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/house-numbering-batch-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/modeler-smoke.mjs",
+      "file": "apps/frontend/house-numbering-catalog-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/modeler-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/house-numbering-catalog-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/multi-model-smoke.mjs",
+      "file": "apps/frontend/house-numbering-correction-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/multi-model-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/house-numbering-correction-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/native-dxf-smoke.mjs",
+      "file": "apps/frontend/house-numbering-geometry-review-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/native-dxf-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/house-numbering-geometry-review-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/native-dxf.test.mjs",
+      "file": "apps/frontend/house-numbering-numbering-audit-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/house-numbering-numbering-audit-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/house-numbering-prefix-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/house-numbering-prefix-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/house-numbering-proposal-packet-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/house-numbering-proposal-packet-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/house-numbering-qr-navigation-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/house-numbering-qr-navigation-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/house-numbering-recovery-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/house-numbering-recovery-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/house-numbering-survey-review-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/house-numbering-survey-review-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/house-numbering-topology-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/house-numbering-topology-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/house-numbering-verified-link-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/house-numbering-verified-link-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/house-numbering-workbench-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/house-numbering-workbench-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/house-qr-link-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/house-qr-link-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/integration-hub-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/integration-hub-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/invite-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/invite-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/label-expr.test.mjs",
+      "category": "unit",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/label-expr.test.mjs::label expression functions"
+      ]
+    },
+    {
+      "file": "apps/frontend/landing-google-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/landing-google-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/landing-modal-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/landing-modal-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/landing-swarm-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/landing-swarm-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/landing-v3-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/landing-v3-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/layer-properties-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/layer-properties-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/layer-tree.test.mjs",
+      "category": "unit",
+      "test_count": 2,
+      "test_ids": [
+        "apps/frontend/layer-tree.test.mjs::groups nest by path and sit at their first layer's position",
+        "apps/frontend/layer-tree.test.mjs::rename moves sub-groups; ungroup goes one level up"
+      ]
+    },
+    {
+      "file": "apps/frontend/layout-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/layout-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/live-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/live-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/logout-switch-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/logout-switch-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/map-progressive-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/map-progressive-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/model-vault-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/model-vault-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/modeler-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/modeler-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/multi-model-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/multi-model-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/native-dxf-smoke.mjs",
+      "category": "smoke",
+      "test_count": 1,
+      "test_ids": [
+        "apps/frontend/native-dxf-smoke.mjs::smoke_entrypoint"
+      ]
+    },
+    {
+      "file": "apps/frontend/native-dxf.test.mjs",
       "category": "unit",
       "test_count": 3,
       "test_ids": [
-        "apps/web-next/native-dxf.test.mjs::create real R12 line, circle, point and edit coordinates without changing other groups",
-        "apps/web-next/native-dxf.test.mjs::existing imported synthetic CAD is viewable, never silently rewritten",
-        "apps/web-next/native-dxf.test.mjs::unsafe or unsupported drawings fail closed"
+        "apps/frontend/native-dxf.test.mjs::create real R12 line, circle, point and edit coordinates without changing other groups",
+        "apps/frontend/native-dxf.test.mjs::existing imported synthetic CAD is viewable, never silently rewritten",
+        "apps/frontend/native-dxf.test.mjs::unsafe or unsupported drawings fail closed"
       ]
     },
     {
-      "file": "apps/web-next/opencad-production-smoke.mjs",
+      "file": "apps/frontend/opencad-production-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/opencad-production-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/opencad-production-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/org-chat-smoke.mjs",
+      "file": "apps/frontend/org-chat-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/org-chat-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/org-chat-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/partner-contributions-smoke.mjs",
+      "file": "apps/frontend/partner-contributions-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/partner-contributions-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/partner-contributions-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/partner-gis-smoke.mjs",
+      "file": "apps/frontend/partner-gis-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/partner-gis-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/partner-gis-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/partner-platform-smoke.mjs",
+      "file": "apps/frontend/partner-platform-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/partner-platform-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/partner-platform-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/professional-smoke.mjs",
+      "file": "apps/frontend/professional-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/professional-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/professional-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/qgis-workspace-smoke.mjs",
+      "file": "apps/frontend/qgis-workspace-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/qgis-workspace-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/qgis-workspace-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/renderer-boundary-smoke.mjs",
+      "file": "apps/frontend/renderer-boundary-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/renderer-boundary-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/renderer-boundary-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/run-canonical-smoke.mjs",
+      "file": "apps/frontend/run-canonical-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/run-canonical-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/run-canonical-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/sample-smoke.mjs",
+      "file": "apps/frontend/sample-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/sample-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/sample-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/saved-scene-smoke.mjs",
+      "file": "apps/frontend/saved-scene-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/saved-scene-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/saved-scene-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/single-frontend-processing-smoke.mjs",
+      "file": "apps/frontend/single-frontend-processing-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/single-frontend-processing-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/single-frontend-processing-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/single-frontend-route-smoke.mjs",
+      "file": "apps/frontend/single-frontend-route-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/single-frontend-route-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/single-frontend-route-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/smoke.mjs",
+      "file": "apps/frontend/smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/smoke.mjs::smoke_entrypoint"
+        "apps/frontend/smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/snap-math-smoke.mjs",
+      "file": "apps/frontend/snap-math-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/snap-math-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/snap-math-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/space-layout-smoke.mjs",
+      "file": "apps/frontend/space-layout-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/space-layout-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/space-layout-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/spatial-cache-smoke.mjs",
+      "file": "apps/frontend/spatial-cache-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/spatial-cache-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/spatial-cache-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/spatial-mode-smoke.mjs",
+      "file": "apps/frontend/spatial-mode-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/spatial-mode-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/spatial-mode-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/spatial-performance.test.mjs",
+      "file": "apps/frontend/spatial-performance.test.mjs",
       "category": "unit",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/spatial-performance.test.mjs::bounded anonymous timings and percentiles"
+        "apps/frontend/spatial-performance.test.mjs::bounded anonymous timings and percentiles"
       ]
     },
     {
-      "file": "apps/web-next/spatial-sync-core.test.mjs",
-      "category": "unit",
-      "test_count": 4,
-      "test_ids": [
-        "apps/web-next/spatial-sync-core.test.mjs::exact revision chain covers missed events in order",
-        "apps/web-next/spatial-sync-core.test.mjs::incomplete, oversized, reverted and cyclic chains require full layer reload",
-        "apps/web-next/spatial-sync-core.test.mjs::initial and incremental reads respect concurrency bound",
-        "apps/web-next/spatial-sync-core.test.mjs::one selection / edit among 35000 points produces one render update"
-      ]
-    },
-    {
-      "file": "apps/web-next/src/route-compat.test.ts",
-      "category": "unit",
-      "test_count": 2,
-      "test_ids": [
-        "apps/web-next/src/route-compat.test.ts::ignores unknown and prototype names",
-        "apps/web-next/src/route-compat.test.ts::rejects malformed encoding"
-      ]
-    },
-    {
-      "file": "apps/web-next/src/workbenches/app/protected-query-cache.test.ts",
-      "category": "unit",
-      "test_count": 2,
-      "test_ids": [
-        "apps/web-next/src/workbenches/app/protected-query-cache.test.ts::does not expose a warm successful payload while a real mount refetch is unsettled or denied",
-        "apps/web-next/src/workbenches/app/protected-query-cache.test.ts::does not expose warm data during a paused refetch and only restores a new settled payload"
-      ]
-    },
-    {
-      "file": "apps/web-next/src/workbenches/app/protected-query.test.ts",
+      "file": "apps/frontend/spatial-sync-core.test.mjs",
       "category": "unit",
       "test_count": 4,
       "test_ids": [
-        "apps/web-next/src/workbenches/app/protected-query.test.ts::renders only a successful, settled read",
-        "apps/web-next/src/workbenches/app/protected-query.test.ts::fails closed even if a result unexpectedly has both an error and success",
-        "apps/web-next/src/workbenches/app/protected-query.test.ts::isolates identity link caches between signed-in actors",
-        "apps/web-next/src/workbenches/app/protected-query.test.ts::always revalidates protected data on remount, focus and reconnect"
+        "apps/frontend/spatial-sync-core.test.mjs::exact revision chain covers missed events in order",
+        "apps/frontend/spatial-sync-core.test.mjs::incomplete, oversized, reverted and cyclic chains require full layer reload",
+        "apps/frontend/spatial-sync-core.test.mjs::initial and incremental reads respect concurrency bound",
+        "apps/frontend/spatial-sync-core.test.mjs::one selection / edit among 35000 points produces one render update"
       ]
     },
     {
-      "file": "apps/web-next/src/workbenches/app/session/return-destination.test.ts",
+      "file": "apps/frontend/src/route-compat.test.ts",
+      "category": "unit",
+      "test_count": 2,
+      "test_ids": [
+        "apps/frontend/src/route-compat.test.ts::ignores unknown and prototype names",
+        "apps/frontend/src/route-compat.test.ts::rejects malformed encoding"
+      ]
+    },
+    {
+      "file": "apps/frontend/src/workbenches/app/protected-query-cache.test.ts",
+      "category": "unit",
+      "test_count": 2,
+      "test_ids": [
+        "apps/frontend/src/workbenches/app/protected-query-cache.test.ts::does not expose a warm successful payload while a real mount refetch is unsettled or denied",
+        "apps/frontend/src/workbenches/app/protected-query-cache.test.ts::does not expose warm data during a paused refetch and only restores a new settled payload"
+      ]
+    },
+    {
+      "file": "apps/frontend/src/workbenches/app/protected-query.test.ts",
+      "category": "unit",
+      "test_count": 4,
+      "test_ids": [
+        "apps/frontend/src/workbenches/app/protected-query.test.ts::renders only a successful, settled read",
+        "apps/frontend/src/workbenches/app/protected-query.test.ts::fails closed even if a result unexpectedly has both an error and success",
+        "apps/frontend/src/workbenches/app/protected-query.test.ts::isolates identity link caches between signed-in actors",
+        "apps/frontend/src/workbenches/app/protected-query.test.ts::always revalidates protected data on remount, focus and reconnect"
+      ]
+    },
+    {
+      "file": "apps/frontend/src/workbenches/app/session/return-destination.test.ts",
       "category": "unit",
       "test_count": 3,
       "test_ids": [
-        "apps/web-next/src/workbenches/app/session/return-destination.test.ts::accepts an application-relative destination",
-        "apps/web-next/src/workbenches/app/session/return-destination.test.ts::rejects protocol-relative external destinations",
-        "apps/web-next/src/workbenches/app/session/return-destination.test.ts::rejects absolute external destinations"
+        "apps/frontend/src/workbenches/app/session/return-destination.test.ts::accepts an application-relative destination",
+        "apps/frontend/src/workbenches/app/session/return-destination.test.ts::rejects protocol-relative external destinations",
+        "apps/frontend/src/workbenches/app/session/return-destination.test.ts::rejects absolute external destinations"
       ]
     },
     {
-      "file": "apps/web-next/src/workbenches/features/offline/offline-store.test.ts",
+      "file": "apps/frontend/src/workbenches/features/offline/offline-store.test.ts",
       "category": "unit",
       "test_count": 4,
       "test_ids": [
-        "apps/web-next/src/workbenches/features/offline/offline-store.test.ts::requires complete, scope-matched projection and GeoPackage checksums",
-        "apps/web-next/src/workbenches/features/offline/offline-store.test.ts::queues a stable group and prohibits intent mutation after attempted submission",
-        "apps/web-next/src/workbenches/features/offline/offline-store.test.ts::normalizes decimal precision without floating point coercion",
-        "apps/web-next/src/workbenches/features/offline/offline-store.test.ts::enforces type/nullability"
+        "apps/frontend/src/workbenches/features/offline/offline-store.test.ts::requires complete, scope-matched projection and GeoPackage checksums",
+        "apps/frontend/src/workbenches/features/offline/offline-store.test.ts::queues a stable group and prohibits intent mutation after attempted submission",
+        "apps/frontend/src/workbenches/features/offline/offline-store.test.ts::normalizes decimal precision without floating point coercion",
+        "apps/frontend/src/workbenches/features/offline/offline-store.test.ts::enforces type/nullability"
       ]
     },
     {
-      "file": "apps/web-next/src/workbenches/features/platform/editing-geometry.test.ts",
+      "file": "apps/frontend/src/workbenches/features/platform/editing-geometry.test.ts",
       "category": "unit",
       "test_count": 7,
       "test_ids": [
-        "apps/web-next/src/workbenches/features/platform/editing-geometry.test.ts::preserves original coordinate units through the viewport transform",
-        "apps/web-next/src/workbenches/features/platform/editing-geometry.test.ts::closes a simple ring only on explicit sketch completion and rejects degenerate drafts",
-        "apps/web-next/src/workbenches/features/platform/editing-geometry.test.ts::rejects unsupported dimensions, unclosed rings, and unsupported geometry",
-        "apps/web-next/src/workbenches/features/platform/editing-geometry.test.ts::refuses graphical modification of a polygon with holes rather than silently dropping rings",
-        "apps/web-next/src/workbenches/features/platform/editing-geometry.test.ts::snaps within explicit screen pixel tolerance to an exact vertex",
-        "apps/web-next/src/workbenches/features/platform/editing-geometry.test.ts::projects a segment candidate in screen space but returns native coordinates",
-        "apps/web-next/src/workbenches/features/platform/editing-geometry.test.ts::never snaps an offscreen vertex even within near-edge tolerance"
+        "apps/frontend/src/workbenches/features/platform/editing-geometry.test.ts::preserves original coordinate units through the viewport transform",
+        "apps/frontend/src/workbenches/features/platform/editing-geometry.test.ts::closes a simple ring only on explicit sketch completion and rejects degenerate drafts",
+        "apps/frontend/src/workbenches/features/platform/editing-geometry.test.ts::rejects unsupported dimensions, unclosed rings, and unsupported geometry",
+        "apps/frontend/src/workbenches/features/platform/editing-geometry.test.ts::refuses graphical modification of a polygon with holes rather than silently dropping rings",
+        "apps/frontend/src/workbenches/features/platform/editing-geometry.test.ts::snaps within explicit screen pixel tolerance to an exact vertex",
+        "apps/frontend/src/workbenches/features/platform/editing-geometry.test.ts::projects a segment candidate in screen space but returns native coordinates",
+        "apps/frontend/src/workbenches/features/platform/editing-geometry.test.ts::never snaps an offscreen vertex even within near-edge tolerance"
       ]
     },
     {
-      "file": "apps/web-next/src/workbenches/features/platform/platform-release-state.test.ts",
+      "file": "apps/frontend/src/workbenches/features/platform/platform-release-state.test.ts",
       "category": "unit",
       "test_count": 5,
       "test_ids": [
-        "apps/web-next/src/workbenches/features/platform/platform-release-state.test.ts::does not assert production acceptance for absent or unverified evidence",
-        "apps/web-next/src/workbenches/features/platform/platform-release-state.test.ts::rejects even optimistic enabled/status flags without a pinned verification",
-        "apps/web-next/src/workbenches/features/platform/platform-release-state.test.ts::distinguishes unsupported, scope-disabled and unverified capabilities",
-        "apps/web-next/src/workbenches/features/platform/platform-release-state.test.ts::does not advertise provider retrieval for configured or revoked connections",
-        "apps/web-next/src/workbenches/features/platform/platform-release-state.test.ts::localizes configured entitlement tiers without inventing a default"
+        "apps/frontend/src/workbenches/features/platform/platform-release-state.test.ts::does not assert production acceptance for absent or unverified evidence",
+        "apps/frontend/src/workbenches/features/platform/platform-release-state.test.ts::rejects even optimistic enabled/status flags without a pinned verification",
+        "apps/frontend/src/workbenches/features/platform/platform-release-state.test.ts::distinguishes unsupported, scope-disabled and unverified capabilities",
+        "apps/frontend/src/workbenches/features/platform/platform-release-state.test.ts::does not advertise provider retrieval for configured or revoked connections",
+        "apps/frontend/src/workbenches/features/platform/platform-release-state.test.ts::localizes configured entitlement tiers without inventing a default"
       ]
     },
     {
-      "file": "apps/web-next/src/workbenches/features/platform/query-filters.test.ts",
+      "file": "apps/frontend/src/workbenches/features/platform/query-filters.test.ts",
       "category": "unit",
       "test_count": 5,
       "test_ids": [
-        "apps/web-next/src/workbenches/features/platform/query-filters.test.ts::composes typed AND/NOT conditions without pagination or pin fields",
-        "apps/web-next/src/workbenches/features/platform/query-filters.test.ts::uses literal empty text, typed null, and OR",
-        "apps/web-next/src/workbenches/features/platform/query-filters.test.ts::canonicalizes exact decimals without conversion through Number",
-        "apps/web-next/src/workbenches/features/platform/query-filters.test.ts::supports an unfiltered query and a reference-layer relation",
-        "apps/web-next/src/workbenches/features/platform/query-filters.test.ts::rejects a partially specified group"
+        "apps/frontend/src/workbenches/features/platform/query-filters.test.ts::composes typed AND/NOT conditions without pagination or pin fields",
+        "apps/frontend/src/workbenches/features/platform/query-filters.test.ts::uses literal empty text, typed null, and OR",
+        "apps/frontend/src/workbenches/features/platform/query-filters.test.ts::canonicalizes exact decimals without conversion through Number",
+        "apps/frontend/src/workbenches/features/platform/query-filters.test.ts::supports an unfiltered query and a reference-layer relation",
+        "apps/frontend/src/workbenches/features/platform/query-filters.test.ts::rejects a partially specified group"
       ]
     },
     {
-      "file": "apps/web-next/style-io.test.mjs",
+      "file": "apps/frontend/style-io.test.mjs",
       "category": "unit",
       "test_count": 2,
       "test_ids": [
-        "apps/web-next/style-io.test.mjs::SLD: single, categorized and graduated rules with escaped values",
-        "apps/web-next/style-io.test.mjs::QML: renderer types and category / range lists"
+        "apps/frontend/style-io.test.mjs::SLD: single, categorized and graduated rules with escaped values",
+        "apps/frontend/style-io.test.mjs::QML: renderer types and category / range lists"
       ]
     },
     {
-      "file": "apps/web-next/survey-math-smoke.mjs",
+      "file": "apps/frontend/survey-math-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/survey-math-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/survey-math-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/survey-nav-smoke.mjs",
+      "file": "apps/frontend/survey-nav-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/survey-nav-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/survey-nav-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/survey-terrain-smoke.mjs",
+      "file": "apps/frontend/survey-terrain-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/survey-terrain-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/survey-terrain-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/team-collaboration-smoke.mjs",
+      "file": "apps/frontend/team-collaboration-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/team-collaboration-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/team-collaboration-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/terra-draft-validation-smoke.mjs",
+      "file": "apps/frontend/terra-draft-validation-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/terra-draft-validation-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/terra-draft-validation-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/terrain-engineering-smoke.mjs",
+      "file": "apps/frontend/terrain-engineering-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/terrain-engineering-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/terrain-engineering-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/terrain-model-smoke.mjs",
+      "file": "apps/frontend/terrain-model-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/terrain-model-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/terrain-model-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/unified-gis-smoke.mjs",
+      "file": "apps/frontend/unified-gis-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/unified-gis-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/unified-gis-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/workspace-access-smoke.mjs",
+      "file": "apps/frontend/workspace-access-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/workspace-access-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/workspace-access-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/workspace-flex-smoke.mjs",
+      "file": "apps/frontend/workspace-flex-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/workspace-flex-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/workspace-flex-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/workspace-latest-smoke.mjs",
+      "file": "apps/frontend/workspace-latest-smoke.mjs",
       "category": "smoke",
       "test_count": 1,
       "test_ids": [
-        "apps/web-next/workspace-latest-smoke.mjs::smoke_entrypoint"
+        "apps/frontend/workspace-latest-smoke.mjs::smoke_entrypoint"
       ]
     },
     {
-      "file": "apps/web-next/zip.test.mjs",
+      "file": "apps/frontend/zip.test.mjs",
       "category": "unit",
       "test_count": 2,
       "test_ids": [
-        "apps/web-next/zip.test.mjs::crc32 matches the standard check value",
-        "apps/web-next/zip.test.mjs::zip has readable entries with UTF-8 names and unique file names"
+        "apps/frontend/zip.test.mjs::crc32 matches the standard check value",
+        "apps/frontend/zip.test.mjs::zip has readable entries with UTF-8 names and unique file names"
       ]
     },
     {

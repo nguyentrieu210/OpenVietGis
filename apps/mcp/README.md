@@ -35,7 +35,7 @@ in memory; no log of payloads; single worker only.
 Run the bridge on loopback only with OVG_HOST_ORIGIN set to the test WebGIS origin and
 OVG_PARTNER_SDK_PATH set to the approved partner SDK 1.0 from the source checkout.
 `OVG_BRIDGE_PLUGIN_DIR=apps/mcp/plugin ovg-mcp-relay` (listens on loopback 127.0.0.1:9186 by default; OVG_RELAY_LISTEN overrides, loopback only)
-Run the web-next Vite fixture on 4198 with base /rewrite/, then
+Run the frontend Vite fixture on 4198 with base /rewrite/, then
 `node apps/mcp/live-browser-smoke.mjs` (OVG_SOURCE_ROOT defaults to /opt/openvietgis; OVG_MCP_BIN_DIR points at the built `ovg-mcp-*` binaries, default apps/mcp-rust/target/release).
 The smoke routes the example HTTPS partner host to the loopback relay and mocks GIS data;
 it runs the native `ovg-mcp-probe` (a real local stdio MCP client against `ovg-mcp-live`) and real MapLibre host consent/navigation.

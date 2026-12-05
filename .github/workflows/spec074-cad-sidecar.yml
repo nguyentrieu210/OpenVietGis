@@ -10,7 +10,7 @@ on:
       - '.github/workflows/spec074-cad-sidecar.yml'
       - 'infra/desktop/tooling/**'
       - 'apps/desktop/src-tauri/**'
-      - 'apps/web-next/src/desktop/**'
+      - 'apps/frontend/src/desktop/**'
       - 'crates/ovg-project-store/**'
 permissions:
   contents: read
@@ -62,7 +62,7 @@ jobs:
           cargo run --locked --manifest-path infra/desktop/tooling/Cargo.toml -- package-cad-sidecar --source "$RUNNER_TEMP/cad-source" --binary "$RUNNER_TEMP/cad-source/target/release/OpenCADStudio${{ matrix.suffix }}" --resource-root apps/desktop/src-tauri
       - name: Build common web UI
         run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @openvietgis/web-next build
+      - run: pnpm --filter @openvietgis/frontend build
         env:
           VITE_OVG_DESKTOP: '1'
       - name: Install exact bundler and generate candidate icons
@@ -70,7 +70,7 @@ jobs:
         run: |
           cargo install --locked tauri-cli --version 2.11.4
           cd apps/desktop
-          cargo tauri icon ../web-next/public/brand/ovg-icon-512.png --output src-tauri/icons
+          cargo tauri icon ../frontend/public/brand/ovg-icon-512.png --output src-tauri/icons
       - name: Native CAD contract smoke
         shell: bash
         run: |

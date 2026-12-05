@@ -1,11 +1,11 @@
-import {PluginWorkspace,PluginToolPalette} from "../../../apps/web-next/src/plugins/PluginWorkspace";
-import type {PluginAction} from "../../../apps/web-next/src/plugins/plugin-ui-registry";
-import {uiConfirm,uiPrompt} from "../../../apps/web-next/src/ui-dialog";
+import {PluginWorkspace,PluginToolPalette} from "../../../apps/frontend/src/plugins/PluginWorkspace";
+import type {PluginAction} from "../../../apps/frontend/src/plugins/plugin-ui-registry";
+import {uiConfirm,uiPrompt} from "../../../apps/frontend/src/ui-dialog";
 import React,{useCallback,useEffect,useMemo,useState,type ReactNode} from "react";
 import {ApiClient,ApiError,commitChangeset,loadCsrfToken} from "@openvietgis/client-sdk";
-import type {StudioFeatureCollection as FeatureCollection,StudioPosition as Position} from "../../../apps/web-next/src/studio-contract";
-import {featureKey,type StudioHost,type StudioPlugin,type StudioRow as Row,type StudioData,type StudioContribution} from "../../../apps/web-next/src/studio-contract";
-import {Modal,SimpleForm} from "../../../apps/web-next/src/studio-ui";
+import type {StudioFeatureCollection as FeatureCollection,StudioPosition as Position} from "../../../apps/frontend/src/studio-contract";
+import {featureKey,type StudioHost,type StudioPlugin,type StudioRow as Row,type StudioData,type StudioContribution} from "../../../apps/frontend/src/studio-contract";
+import {Modal,SimpleForm} from "../../../apps/frontend/src/studio-ui";
 import {Splitter} from "../../../packages/ui-react/src/workbench/splitter";
 import {listHouseNumberingAreas,listHouseNumberingRoutes,listHouseNumberingBuildings,listHouseNumberingRules,createHouseNumberingArea,createHouseNumberingRoute,createHouseNumberingBuilding,createHouseNumberingRule,inspectHouseNumberingLocation,previewHouseNumbering,applyHouseNumberingPreview,searchHouseNumbers,listSurveySignoffs,signSurveyScope,revokeSurveySignoff,type SurveySignoff,type HouseNumberingArea,type HouseNumberingRoute,type HouseNumberingBuilding,type HouseNumberingRule,type HouseNumberingPreview,type HouseNumberingInspection} from "./api";
 import {StudioWorkbench} from "./StudioWorkbench";

@@ -84,7 +84,7 @@
         "apps/api/tests/integration/m3/test_r013_snapshot_pin_race.py",
         "apps/api/tests/unit/transfers/test_offline_core_operation_namespace.py",
         "apps/api/tests/unit/transfers/test_offline_snapshot.py",
-        "apps/web-next/src/workbenches/features/offline/offline-store.test.ts",
+        "apps/frontend/src/workbenches/features/offline/offline-store.test.ts",
         "tests/e2e/r013-offline-real.spec.ts",
         "tests/offline-client/r013-client.spec.ts"
       ]
@@ -136,7 +136,7 @@
         "apps/api/tests/integration/m3/test_r013_snapshot_pin_race.py",
         "apps/api/tests/unit/transfers/test_offline_core_operation_namespace.py",
         "apps/api/tests/unit/transfers/test_offline_snapshot.py",
-        "apps/web-next/src/workbenches/features/offline/offline-store.test.ts",
+        "apps/frontend/src/workbenches/features/offline/offline-store.test.ts",
         "tests/e2e/r013-offline-real.spec.ts",
         "tests/offline-client/r013-client.spec.ts"
       ]
@@ -186,7 +186,7 @@
         "apps/api/tests/integration/m3/test_r013_snapshot_pin_race.py",
         "apps/api/tests/unit/transfers/test_offline_core_operation_namespace.py",
         "apps/api/tests/unit/transfers/test_offline_snapshot.py",
-        "apps/web-next/src/workbenches/features/offline/offline-store.test.ts",
+        "apps/frontend/src/workbenches/features/offline/offline-store.test.ts",
         "tests/e2e/r013-offline-real.spec.ts",
         "tests/offline-client/r013-client.spec.ts"
       ]
@@ -237,7 +237,7 @@
         "apps/api/tests/integration/m3/test_r013_snapshot_pin_race.py",
         "apps/api/tests/unit/transfers/test_offline_core_operation_namespace.py",
         "apps/api/tests/unit/transfers/test_offline_snapshot.py",
-        "apps/web-next/src/workbenches/features/offline/offline-store.test.ts",
+        "apps/frontend/src/workbenches/features/offline/offline-store.test.ts",
         "tests/e2e/r013-offline-real.spec.ts",
         "tests/offline-client/r013-client.spec.ts"
       ]
@@ -287,7 +287,7 @@
         "apps/api/tests/integration/m3/test_r013_snapshot_pin_race.py",
         "apps/api/tests/unit/transfers/test_offline_core_operation_namespace.py",
         "apps/api/tests/unit/transfers/test_offline_snapshot.py",
-        "apps/web-next/src/workbenches/features/offline/offline-store.test.ts",
+        "apps/frontend/src/workbenches/features/offline/offline-store.test.ts",
         "tests/e2e/r013-offline-real.spec.ts",
         "tests/offline-client/r013-client.spec.ts"
       ]
@@ -340,7 +340,7 @@
         "apps/api/tests/integration/m3/test_r013_snapshot_pin_race.py",
         "apps/api/tests/unit/transfers/test_offline_core_operation_namespace.py",
         "apps/api/tests/unit/transfers/test_offline_snapshot.py",
-        "apps/web-next/src/workbenches/features/offline/offline-store.test.ts",
+        "apps/frontend/src/workbenches/features/offline/offline-store.test.ts",
         "tests/e2e/r013-offline-real.spec.ts",
         "tests/offline-client/r013-client.spec.ts"
       ]
@@ -442,23 +442,23 @@
       "playwright_base_url": "http://127.0.0.1:5184",
       "files": [
         {
-          "file": "apps/web-next/src/workbenches/features/offline/OfflineFieldPage.tsx",
+          "file": "apps/frontend/src/workbenches/features/offline/OfflineFieldPage.tsx",
           "classification": "retain"
         },
         {
-          "file": "apps/web-next/src/workbenches/features/offline/OfflineMap.tsx",
+          "file": "apps/frontend/src/workbenches/features/offline/OfflineMap.tsx",
           "classification": "retain"
         },
         {
-          "file": "apps/web-next/src/workbenches/features/offline/offline-store.test.ts",
+          "file": "apps/frontend/src/workbenches/features/offline/offline-store.test.ts",
           "classification": "retain"
         },
         {
-          "file": "apps/web-next/src/workbenches/features/offline/offline-store.ts",
+          "file": "apps/frontend/src/workbenches/features/offline/offline-store.ts",
           "classification": "retain"
         },
         {
-          "file": "apps/web-next/src/workbenches/features/offline/offline.css",
+          "file": "apps/frontend/src/workbenches/features/offline/offline.css",
           "classification": "retain"
         },
         {
@@ -498,19 +498,19 @@
       "classification": "migrate"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/offline/OfflineFieldPage.tsx",
+      "path": "apps/frontend/src/workbenches/features/offline/OfflineFieldPage.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/offline/OfflineMap.tsx",
+      "path": "apps/frontend/src/workbenches/features/offline/OfflineMap.tsx",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/offline/offline-store.ts",
+      "path": "apps/frontend/src/workbenches/features/offline/offline-store.ts",
       "classification": "retain"
     },
     {
-      "path": "apps/web-next/src/workbenches/features/offline/offline.css",
+      "path": "apps/frontend/src/workbenches/features/offline/offline.css",
       "classification": "retain"
     },
     {
@@ -577,14 +577,14 @@
       ]
     },
     {
-      "file": "apps/web-next/src/workbenches/features/offline/offline-store.test.ts",
+      "file": "apps/frontend/src/workbenches/features/offline/offline-store.test.ts",
       "category": "unit",
       "test_count": 4,
       "test_ids": [
-        "apps/web-next/src/workbenches/features/offline/offline-store.test.ts::requires complete, scope-matched projection and GeoPackage checksums",
-        "apps/web-next/src/workbenches/features/offline/offline-store.test.ts::queues a stable group and prohibits intent mutation after attempted submission",
-        "apps/web-next/src/workbenches/features/offline/offline-store.test.ts::normalizes decimal precision without floating point coercion",
-        "apps/web-next/src/workbenches/features/offline/offline-store.test.ts::enforces type/nullability"
+        "apps/frontend/src/workbenches/features/offline/offline-store.test.ts::requires complete, scope-matched projection and GeoPackage checksums",
+        "apps/frontend/src/workbenches/features/offline/offline-store.test.ts::queues a stable group and prohibits intent mutation after attempted submission",
+        "apps/frontend/src/workbenches/features/offline/offline-store.test.ts::normalizes decimal precision without floating point coercion",
+        "apps/frontend/src/workbenches/features/offline/offline-store.test.ts::enforces type/nullability"
       ]
     },
     {

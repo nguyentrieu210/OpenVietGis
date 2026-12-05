@@ -1,4 +1,4 @@
-import {desktopAppCallback, grantNativeConsent, nativeConsentProfiles, type NativeConsent, type NativeConsentTarget} from "../../../../web-next/src/native-consent.ts";
+import {desktopAppCallback, grantNativeConsent, nativeConsentProfiles, type NativeConsent, type NativeConsentTarget} from "../../native-consent.ts";
 import type {ApiClient} from "../../../../../packages/client-sdk/src/http";
 import {requireActor} from "./session.ts";
 

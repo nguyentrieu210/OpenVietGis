@@ -1,4 +1,4 @@
-import {renderDiff} from "../../../apps/web-next/src/SpatialSyncCore.ts";
+import {renderDiff} from "../../../apps/frontend/src/SpatialSyncCore.ts";
 import {performance} from "node:perf_hooks";
 
 const geometry={type:"Point",coordinates:[106.7,10.8]};

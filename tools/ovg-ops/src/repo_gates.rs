@@ -106,52 +106,51 @@ const FORBIDDEN_MARKERS: [(&str, &str); 10] = [
     ("publicsharelink", "public/anonymous sharing"),
 ];
 const RENDERER_OWNERS: [&str; 13] = [
-    "apps/web-next/src/desktop/FrameProbePanel.tsx",
-    "apps/web-next/src/desktop/LocalWorkbench.tsx",
-    "apps/web-next/src/desktop/ManagedCandidateWorkbench.tsx",
-    "apps/web-next/src/desktop/UnifiedWorkbench.tsx",
-    "apps/web-next/src/desktop/mapLayout.ts",
-    "apps/web-next/src/desktop/nativeVectorMap.ts",
-    "apps/web-next/src/map-surface.ts",
-    "apps/web-next/src/LiveApp.tsx",
-    "apps/web-next/src/SurveyTerrain.tsx",
+    "apps/frontend/src/desktop/FrameProbePanel.tsx",
+    "apps/frontend/src/desktop/LocalWorkbench.tsx",
+    "apps/frontend/src/desktop/ManagedCandidateWorkbench.tsx",
+    "apps/frontend/src/desktop/UnifiedWorkbench.tsx",
+    "apps/frontend/src/desktop/mapLayout.ts",
+    "apps/frontend/src/desktop/nativeVectorMap.ts",
+    "apps/frontend/src/map-surface.ts",
+    "apps/frontend/src/LiveApp.tsx",
+    "apps/frontend/src/SurveyTerrain.tsx",
     "packages/spatial-workspace/src/maplibre3d.ts",
     "packages/spatial-workspace/src/renderer3d.ts",
     "packages/spatial-workspace/tests/browser/3d.ts",
     "packages/spatial-workspace/tests/browser/worker.ts",
 ];
-const RENDERER_MANIFESTS: [&str; 5] = [
-    "apps/frontend-lab/package.json",
-    "apps/web-next/vite.config.ts",
-    "apps/web-next/package.json",
-    "apps/web-next/tsconfig.json",
+const RENDERER_MANIFESTS: [&str; 4] = [
+    "apps/frontend/package.json",
+    "apps/frontend/vite.config.ts",
+    "apps/frontend/tsconfig.json",
     "packages/spatial-workspace/package.json",
 ];
 const RENDERER_MENTIONS: [&str; 11] = [
-    "apps/frontend-lab/src/ProtectedPages.tsx",
-    "apps/web-next/src/desktop/DesktopCesiumPanel.tsx",
-    "apps/web-next/src/desktop/LocalTilesPanel.tsx",
-    "apps/web-next/src/desktop/NativeMapPreview.tsx",
-    "apps/web-next/src/desktop/OfflineScenePanel.tsx",
-    "apps/web-next/src/desktop/PhotoTerrainPanel.tsx",
-    "apps/web-next/src/desktop/copcScene.ts",
-    "apps/web-next/src/desktop/localTiles.ts",
-    "apps/web-next/src/desktop/renderNativeMapPreview.ts",
-    "apps/web-next/src/navigation/navigation.ts",
+    "apps/frontend/src/compat/ProtectedPages.tsx",
+    "apps/frontend/src/desktop/DesktopCesiumPanel.tsx",
+    "apps/frontend/src/desktop/LocalTilesPanel.tsx",
+    "apps/frontend/src/desktop/NativeMapPreview.tsx",
+    "apps/frontend/src/desktop/OfflineScenePanel.tsx",
+    "apps/frontend/src/desktop/PhotoTerrainPanel.tsx",
+    "apps/frontend/src/desktop/copcScene.ts",
+    "apps/frontend/src/desktop/localTiles.ts",
+    "apps/frontend/src/desktop/renderNativeMapPreview.ts",
+    "apps/frontend/src/navigation/navigation.ts",
     "packages/spatial-workspace/src/cesium3d.ts",
 ];
 const EDITING_ENGINE_OWNERS: [&str; 2] = [
-    "apps/web-next/package.json",
-    "apps/web-next/src/TerraDraftValidation.ts",
+    "apps/frontend/package.json",
+    "apps/frontend/src/TerraDraftValidation.ts",
 ];
 
 /// Hybrid Spec 064 retained owners; path-specific so a marker elsewhere is still rejected.
 fn retained_marker_owners(marker: &str) -> &'static [&'static str] {
     match marker {
-        "geoserver" => &["apps/web-next/src/DsmPanes.tsx"],
+        "geoserver" => &["apps/frontend/src/DsmPanes.tsx"],
         "house-number" => &["apps/api-rust/Cargo.toml"],
         "house_number" => &[
-            "apps/web-next/src/AppMarket.tsx",
+            "apps/frontend/src/AppMarket.tsx",
             "apps/api-rust/src/house_numbering/file_codec/fixtures/geojson-expected.json",
             "apps/api-rust/src/house_numbering/file_codec/fixtures/geojson-request.json",
         ],
@@ -162,13 +161,13 @@ fn retained_marker_owners(marker: &str) -> &'static [&'static str] {
 /// Exact allowed non-renderer references (UI labels and type-only contracts), lowercase.
 fn renderer_non_api_references(relative: &str) -> &'static [&'static str] {
     match relative {
-        "apps/web-next/src/SpatialWorkspace.tsx" => &[
+        "apps/frontend/src/SpatialWorkspace.tsx" => &[
             "\"3d tiles · maplibre (tương thích)\"",
             "\"địa hình thực tế trên bản đồ gis (maplibre)\"",
             "import type {geographiccamera} from \"@openvietgis/spatial-workspace/maplibre3d\";",
         ],
-        "apps/web-next/src/TerrainEngineering.tsx" => &["import type {map as mlmap} from \"maplibre-gl\";"],
-        "apps/web-next/src/LiveApp.tsx" => &["\"cập nhật nguồn maplibre\""],
+        "apps/frontend/src/TerrainEngineering.tsx" => &["import type {map as mlmap} from \"maplibre-gl\";"],
+        "apps/frontend/src/LiveApp.tsx" => &["\"cập nhật nguồn maplibre\""],
         "packages/spatial-workspace/src/cesium3d.ts" => &[
             "import type {geographiccamera,namedmodel,selectablefootprintengine} from \"./maplibre3d\";",
             "import type {geographiccamera,namedmodel,selectablefootprintengine,sharedvector} from \"./maplibre3d\";",
@@ -267,8 +266,8 @@ const ARCH_SKIP_DIRS: [&str; 7] = [
 ];
 const ARCH_EXTENSIONS: [&str; 5] = [".ts", ".tsx", ".js", ".jsx", ".json"];
 const MODULE_GATEWAYS: [&str; 2] = [
-    "apps/web-next/src/official-module-registry.ts",
-    "apps/frontend-lab/src/official-module-manifests.ts",
+    "apps/frontend/src/official-module-registry.ts",
+    "apps/frontend/src/compat/official-module-manifests.ts",
 ];
 
 struct ArchRegexes {
@@ -347,8 +346,8 @@ fn frontend_boundary_violations(
         let imported = &capture[1];
         let target = if imported.starts_with('.') {
             resolve_relative_import(relative, imported).unwrap_or_default()
-        } else if imported.starts_with("@openvietgis/web-next") {
-            "apps/web-next/".to_owned()
+        } else if imported.starts_with("@openvietgis/frontend") {
+            "apps/frontend/".to_owned()
         } else if imported.starts_with("@openvietgis/web") {
             "apps/web/".to_owned()
         } else {
@@ -357,12 +356,12 @@ fn frontend_boundary_violations(
         if relative.starts_with("packages/") && target.starts_with("apps/") {
             errors.push(format!("{relative} imports app internals: {imported}"));
         }
-        if relative.starts_with("apps/web/src/") && target.starts_with("apps/web-next/") {
+        if relative.starts_with("apps/web/src/") && target.starts_with("apps/frontend/") {
             errors.push(format!(
                 "{relative} imports canonical app internals: {imported}"
             ));
         }
-        if relative.starts_with("apps/web-next/src/") && target.starts_with("apps/web/") {
+        if relative.starts_with("apps/frontend/src/") && target.starts_with("apps/web/") {
             errors.push(format!(
                 "{relative} imports retired frontend source: {imported}"
             ));
@@ -552,16 +551,16 @@ mod tests {
     #[test]
     fn relative_import_resolution_is_lexical_and_root_bound() {
         assert_eq!(
-            resolve_relative_import("packages/x/src/a.ts", "../../../apps/web-next/src/b"),
-            Some("apps/web-next/src/b".to_owned())
+            resolve_relative_import("packages/x/src/a.ts", "../../../apps/frontend/src/b"),
+            Some("apps/frontend/src/b".to_owned())
         );
         assert_eq!(resolve_relative_import("a.ts", "../../x"), None);
     }
 
     #[test]
     fn runtime_source_excludes_tests() {
-        assert!(runtime_source("apps/web-next/src/a.ts"));
-        assert!(!runtime_source("apps/web-next/src/a.test.ts"));
+        assert!(runtime_source("apps/frontend/src/a.ts"));
+        assert!(!runtime_source("apps/frontend/src/a.test.ts"));
         assert!(!runtime_source("packages/x/tests/src/a.ts"));
         assert!(!runtime_source("packages/x/a.ts"));
     }

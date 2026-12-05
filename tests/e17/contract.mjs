@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
-const source = resolve(process.env.E17_ROOT ?? '.', 'apps/web-next/src');
+const source = resolve(process.env.E17_ROOT ?? '.', 'apps/frontend/src');
 const load = name => import(pathToFileURL(resolve(source, name)).href);
 const {readWorkspaceRoute} = await load('route-compat.ts');
 const {findHotkey} = await load('hotkeys.ts');

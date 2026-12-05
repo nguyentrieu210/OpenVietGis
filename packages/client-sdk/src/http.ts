@@ -21,11 +21,13 @@ export function projectApiPath(organizationId: string, projectId: string): strin
 export class ApiError extends Error {
   private parsedPayload?: Promise<ApiErrorPayload>;
 
-  constructor(
-    public readonly status: number,
-    public readonly response: Response
-  ) {
+  readonly status: number;
+  readonly response: Response;
+
+  constructor(status: number, response: Response) {
     super(`OpenVietGIS API request failed: ${status}`);
+    this.status = status;
+    this.response = response;
     this.name = "ApiError";
   }
 

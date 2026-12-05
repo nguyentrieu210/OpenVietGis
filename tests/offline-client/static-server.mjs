@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join, extname, resolve, dirname, basename } from "node:path";
-const root = fileURLToPath(new URL("../../apps/web-next/dist/", import.meta.url));
+const root = fileURLToPath(new URL("../../apps/frontend/dist/", import.meta.url));
 const files = new Map([["/index.html","index.html"],["/offline-shell-sw.js","offline-shell-sw.js"]]);
 files.set("/brand/ovg-mark.png","brand/ovg-mark.png");
 for (const name of await readdir(join(root,"assets"))) files.set("/assets/"+name, join("assets",name));

@@ -51,7 +51,7 @@ fn scope_checker_accepts_product_neutral_runtime() {
 fn scope_checker_rejects_gis_or_vertical_runtime_markers() {
     let dir = scratch("scope-markers");
     write(
-        &dir.join("apps/web-next/src/bad.ts"),
+        &dir.join("apps/frontend/src/bad.ts"),
         "import \"maplibre-gl\"; // house-number\n",
     );
     let violations = scope(&dir);
@@ -67,7 +67,7 @@ fn scope_checker_rejects_gis_or_vertical_runtime_markers() {
 #[test]
 fn accepted_renderer_stays_inside_canonical_adapter() {
     let dir = scratch("scope-adapter");
-    let src = dir.join("apps/web-next/src");
+    let src = dir.join("apps/frontend/src");
     write(
         &src.join("map-surface.ts"),
         "export { Map } from \"maplibre-gl\";\n",
@@ -82,7 +82,7 @@ fn accepted_renderer_stays_inside_canonical_adapter() {
 #[test]
 fn business_map_ui_cannot_import_renderer_types_or_dynamic_api() {
     let dir = scratch("scope-business");
-    let source = dir.join("apps/web-next/src/MapWorkspace.tsx");
+    let source = dir.join("apps/frontend/src/MapWorkspace.tsx");
     for content in [
         "import type { Map } from \"maplibre-gl\";",
         "const renderer = await import(\"maplibre-gl\");",
@@ -98,7 +98,7 @@ fn business_map_ui_cannot_import_renderer_types_or_dynamic_api() {
 #[test]
 fn studio_renderer_adapter_is_narrowly_scoped() {
     let dir = scratch("scope-studio");
-    let src = dir.join("apps/web-next/src");
+    let src = dir.join("apps/frontend/src");
     write(
         &src.join("map-surface.ts"),
         "export { Map } from \"maplibre-gl\";",
@@ -137,7 +137,7 @@ fn three_d_adapter_does_not_grant_renderer_access_to_coordinator() {
 fn renderer_owner_still_rejects_vertical_dependencies() {
     let dir = scratch("scope-owner-vertical");
     write(
-        &dir.join("apps/web-next/src/map-surface.ts"),
+        &dir.join("apps/frontend/src/map-surface.ts"),
         "import \"maplibre-gl\"; import \"house-number\";",
     );
     let violations = scope(&dir);
@@ -148,7 +148,7 @@ fn renderer_owner_still_rejects_vertical_dependencies() {
 #[test]
 fn r031_adapter_allowlist_is_narrow() {
     let dir = scratch("scope-r031");
-    let web = dir.join("apps/web-next");
+    let web = dir.join("apps/frontend");
     write(
         &web.join("package.json"),
         "{\"dependencies\":{\"terra-draw\":\"1.40.0\"}}",
@@ -188,7 +188,7 @@ fn hybrid_retained_marker_allowlist_is_path_specific() {
         &dir.join("apps/api-rust/Cargo.toml"),
         "house-numbering = []",
     );
-    let web = dir.join("apps/web-next/src");
+    let web = dir.join("apps/frontend/src");
     write(
         &web.join("AppMarket.tsx"),
         "const module = \"house_numbering\";",

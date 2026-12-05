@@ -179,7 +179,7 @@ struct Inventory<'a> {
 fn inventory(root: &Path, rows: &[Value], out: &Path) -> Result<()> {
     let [commands, capability_references] = scan(
         root,
-        "apps/web-next/src",
+        "apps/frontend/src",
         "tsx",
         [
             r#"\balias\s*:\s*"([A-Z][A-Z_0-9]+)""#,

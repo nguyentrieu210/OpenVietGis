@@ -4,7 +4,7 @@ on:
   push:
     branches: ["064-**"]
     paths:
-      - 'apps/web-next/**'
+      - 'apps/frontend/**'
       - 'packages/**'
       - 'pnpm-lock.yaml'
       - 'package.json'
@@ -13,7 +13,7 @@ on:
       - '.github/workflows/e17-web-parity.yml'
   pull_request:
     paths:
-      - 'apps/web-next/**'
+      - 'apps/frontend/**'
       - 'packages/**'
       - 'pnpm-lock.yaml'
       - 'package.json'
@@ -61,7 +61,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist/e17
           git worktree add --detach "$RUNNER_TEMP/e17-baseline" 3e78ac142acfc050ec22d30da5c44ad0e6b8459a
-          git diff --stat 3e78ac142acfc050ec22d30da5c44ad0e6b8459a HEAD -- apps/web-next packages/client-sdk packages/spatial-workspace pnpm-lock.yaml > dist/e17/source-diff.txt
+          git diff --stat 3e78ac142acfc050ec22d30da5c44ad0e6b8459a HEAD -- apps/frontend packages/client-sdk packages/spatial-workspace pnpm-lock.yaml > dist/e17/source-diff.txt
           git rev-parse HEAD > dist/e17/candidate-sha.txt
           E17_ROOT="$RUNNER_TEMP/e17-baseline" node --test tests/e17/contract.mjs | tee dist/e17/baseline-contract.log
           node --test tests/e17/contract.mjs | tee dist/e17/candidate-contract.log
@@ -73,7 +73,7 @@ jobs:
         run: |
           pnpm --filter @openvietgis/client-sdk test
           pnpm --filter @openvietgis/spatial-workspace test
-          pnpm --filter @openvietgis/web-next test
+          pnpm --filter @openvietgis/frontend test
       - name: Build canonical frontend
         run: pnpm build:web
       - name: Chromium
@@ -87,7 +87,7 @@ jobs:
           set -euo pipefail
           candidate="$(git rev-parse HEAD)"
           mkdir -p dist/e17/spec066
-          node tools/benchmark/spec066/browser-runtime.mjs apps/web-next/dist candidate "$candidate" 30 3600 > dist/e17/spec066/browser-runtime.json
+          node tools/benchmark/spec066/browser-runtime.mjs apps/frontend/dist candidate "$candidate" 30 3600 > dist/e17/spec066/browser-runtime.json
           cargo run --locked -q -p ovg-ops -- spec066-qualification-gate dist/e17/spec066/browser-runtime.json --candidate "$candidate" --require-soak | tee dist/e17/spec066/qualification.json
       - name: Evidence
         if: always()

@@ -4,7 +4,7 @@ import {pathToFileURL, fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 import assert from 'node:assert/strict';
 const root=resolve(process.argv[2] ?? '.');
-const src=resolve(root,'apps/web-next/src');
+const src=resolve(root,'apps/frontend/src');
 const load=name=>import(pathToFileURL(resolve(src,name)).href);
 const t0=performance.now();
 const {readWorkspaceRoute}=await load('route-compat.ts');

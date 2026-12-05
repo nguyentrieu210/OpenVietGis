@@ -15,7 +15,7 @@ const root=realpathSync(fileURLToPath(new URL("..",import.meta.url)));
 const desktop=path.join(root,"apps","desktop","src-tauri");
 const hostManifest=path.join(root,"apps","desktop","managed-host","Cargo.toml");
 const tauriManifest=path.join(desktop,"Cargo.toml");
-const web=path.join(root,"apps","web-next");
+const web=path.join(root,"apps","frontend");
 const maxOutput=32*1024*1024;
 const env={...process.env};
 for(const key of Object.keys(env))if(key.startsWith("OVG_MANAGED_")||key==="TAURI_CONFIG")delete env[key];

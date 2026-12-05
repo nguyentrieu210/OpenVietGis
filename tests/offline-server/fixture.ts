@@ -1,7 +1,7 @@
 import {readFileSync, statSync} from "node:fs";
 import {resolve} from "node:path";
 import {expect, type APIRequestContext, type BrowserContext, type Page} from "@playwright/test";
-import type {PackageRecord} from "../../apps/web-next/src/workbenches/features/offline/offline-store";
+import type {PackageRecord} from "../../apps/frontend/src/workbenches/features/offline/offline-store";
 import type {OfflinePackage, SpatialFeaturePage, SpatialLayer} from "../../packages/client-sdk/src";
 
 export interface Actor { id:string; session_cookie:string; role?:string; grant_id?:string }

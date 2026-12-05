@@ -39,7 +39,7 @@ pub fn classify(paths: &[String]) -> BTreeSet<&'static str> {
             || path.starts_with("apps/api/migrations/")
         {
             scopes.insert("rust");
-        } else if path.starts_with("apps/web-next/") || path.starts_with("packages/") {
+        } else if path.starts_with("apps/frontend/") || path.starts_with("packages/") {
             scopes.insert("web");
         } else {
             // Shared manifests, module changes, infrastructure, CI and new application
@@ -121,7 +121,7 @@ pub fn rust_packages(paths: &[String], root: &Path) -> Vec<String> {
         let skipped = [
             "docs/",
             "specs/",
-            "apps/web-next/",
+            "apps/frontend/",
             "apps/mcp-rust/",
             "tests/e17/",
         ]
@@ -314,7 +314,7 @@ mod tests {
     fn known_trees_select_only_their_scope() {
         let scopes = classify(&paths(&[
             "crates/ovg-core/src/lib.rs",
-            "apps/web-next/src/a.tsx",
+            "apps/frontend/src/a.tsx",
             "apps/mcp-rust/src/m.rs",
         ]));
         assert_eq!(

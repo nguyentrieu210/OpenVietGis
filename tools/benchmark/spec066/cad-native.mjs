@@ -1,5 +1,5 @@
 import {performance} from "node:perf_hooks";
-import {visibleDxfShapes} from "../../../apps/web-next/src/cad/native-dxf.ts";
+import {visibleDxfShapes} from "../../../apps/frontend/src/cad/native-dxf.ts";
 import {findScreenSnap} from "../../../packages/spatial-workspace/src/snap-math.ts";
 
 function percentile(values,q){const a=[...values].sort((x,y)=>x-y);return a[Math.min(a.length-1,Math.ceil(q*a.length)-1)]}

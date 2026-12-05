@@ -5,7 +5,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const read=p=>fs.readFileSync(path.join(root,p),'utf8').replace(/\r\n/g,'\n');
-const content=JSON.parse(read('apps/web-next/src/public-site/content.json'));
+const content=JSON.parse(read('apps/frontend/src/public-site/content.json'));
 const check=process.argv.includes('--check');
 
 function validateCapabilityEvidence(evidence) {

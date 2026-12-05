@@ -57,7 +57,7 @@ async function input(){
  const url=new URL(value.url);
  if(url.origin!==ORIGIN||url.hostname!==HOST||url.protocol!=="https:"||url.port||url.username||url.password||
   url.pathname!=="/desktop/authorize"||url.hash||url.href!==value.url)throw Error();
- const {parseNativeConsent}=await import("../../apps/web-next/src/native-consent.ts");
+ const {parseNativeConsent}=await import("../../apps/frontend/src/native-consent.ts");
  return {url,actorIndex:value.actor_index,request:parseNativeConsent("desktop",url.search)};
 }
 function checkedCallback(raw,request){

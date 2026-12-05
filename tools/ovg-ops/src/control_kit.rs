@@ -502,7 +502,7 @@ fn audit(
             nonmerged.len()
         ),
     );
-    let canonical_web = repo.join("apps/web-next").is_dir();
+    let canonical_web = repo.join("apps/frontend").is_dir();
     let legacy_web = repo.join("apps/web").exists();
     record(
         "canonical_frontend",
@@ -512,7 +512,7 @@ fn audit(
             "FAIL"
         },
         if canonical_web && !legacy_web {
-            "apps/web-next only".to_owned()
+            "apps/frontend only".to_owned()
         } else {
             let py = |b: bool| if b { "True" } else { "False" };
             format!(
@@ -590,7 +590,7 @@ fn audit(
     let frontend = manifest.get("frontend");
     record(
         "release_frontend",
-        if frontend.and_then(J::as_str) == Some("apps/web-next") {
+        if frontend.and_then(J::as_str) == Some("apps/frontend") {
             "PASS"
         } else {
             "WARN"

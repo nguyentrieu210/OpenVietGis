@@ -1,12 +1,12 @@
 import {useState,useEffect,useRef} from "react";
 import {createRoot} from "react-dom/client";
 import {ApiClient,type SpatialLayer} from "../../../client-sdk/src/index";
-import {TilesetPanel,type TilesetRecord} from "../../../../apps/web-next/src/TilesetPanel";
+import {TilesetPanel,type TilesetRecord} from "../../../../apps/frontend/src/TilesetPanel";
 import {configureBrowserTestWorker} from "./worker";
 import {parseTileset} from "../../src/tileset";
 import {prepareTiles3d} from "../../src/tiles3d";
 import type {SelectableTileEngine} from "../../src/tiles3d";
-import {TileFeaturePanel,parseTileFeature,type TileFeature} from "../../../../apps/web-next/src/TileFeaturePanel";
+import {TileFeaturePanel,parseTileFeature,type TileFeature} from "../../../../apps/frontend/src/TileFeaturePanel";
 configureBrowserTestWorker();
 const client=new ApiClient({baseUrl:"/fixture"});
 function Fixture(){
