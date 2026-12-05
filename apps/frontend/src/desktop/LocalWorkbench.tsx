@@ -32,6 +32,8 @@ import type {SpatialLayer} from "@openvietgis/client-sdk";
 import type {StudioRow} from "../studio-contract";
 import {LayerLabels,type LayerView} from "../LayerProperties";
 import {COLOR_PROPERTY,styleFields,styleViewport} from "./local-symbology";
+import LocalAttributeTools from "./LocalAttributeTools";
+import type {AttributeUpdate} from "./local-attribute-tools";
 // shortcut: the style document colors the GeoJSON viewport only; MVT tiles and overlays carry no attributes and stay single-symbol, upgrade when tiles encode style fields.
 type Kind="point"|"line"|"polygon";
 const empty=():GeoJSON.FeatureCollection=>({type:"FeatureCollection",features:[]});
@@ -192,6 +194,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     displayedGenerations.current.set(handle,rev);
     applyLayerOrder(m);setNotice("MVT · Tile theo revision "+rev);
   };
+  const writeAttributes=async(updates:AttributeUpdate[])=>{let ok=false;await run(async()=>{const n=await desktop.updateAttributesBatch(handle,updates);await afterMutation();setNotice(`Đã ghi thuộc tính ${n} đối tượng; mỗi nhóm 32 đối tượng là một bước Hoàn tác.`);ok=true});return ok};
   const afterMutation=async()=>{setAttrEditor(undefined);snapFeatures.current=[];setSnapAvailable(false);clearDraft();setVertexMode(false);setSelected(undefined);setAttrs("{}");resetGeometryText("");tablePage.refresh();if(tileMode.current)await setVectorTiles(true);else invalidate()};
   useEffect(()=>{
     alive.current=true;styleReady.current=false;
@@ -550,6 +553,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
         summary={tablePage.loading?"Đang tải trang thuộc tính…":tablePage.error?"":tablePage.rows.length+" đối tượng trên trang"}>
         <AttributeEditAction disabledReason={selected&&!busy&&(kind||vertexMode||geometryText!==JSON.stringify(selected.geometry,null,2))?"Hoàn tất bản nháp hình học trước khi mở biểu mẫu thuộc tính.":undefined} open={canEditAttributes?()=>{setAttrError("");setAttrEditor({id:selected.id,revision:selected.revision,original:attributeDraft})}:undefined}/>
       </AttributeTableToolbar>
+      <LocalAttributeTools handle={handle} disabled={busy||!!kind||vertexMode} write={writeAttributes}/>
       {tablePage.error&&<div role="alert">{tablePage.error} <button type="button" onClick={tablePage.refresh}>Thử lại</button></div>}
       <AttributeGrid rows={tablePage.rows} rowKey={r=>r.id} columnCount={2+columns.length} identityColumn={1}
         selected={r=>r.id===selected?.id} canOpen={()=>!busy&&!kind}
