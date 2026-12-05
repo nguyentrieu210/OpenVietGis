@@ -245,7 +245,7 @@ async function prepare() {
   const ids = await createPointLayer(owner, uuid(old.organization_id), uuid(old.project_id), 'Desktop native core', 'point_a');
   fixture = {
     origin, tls_port: 19443, api_base_url: api.origin,
-    web_dist: resolve(repo, 'apps/web-next/dist'), evidence_dir: resolve(dirname(fixturePath), 'validation'),
+    web_dist: resolve(repo, 'apps/frontend/dist'), evidence_dir: resolve(dirname(fixturePath), 'validation'),
     organization_id: old.organization_id, project_id: old.project_id, actors,
     outsider: old.outsider, editor_grant_id: actors[1].grant_id,
     device_a: randomUUID(), device_b: randomUUID(),

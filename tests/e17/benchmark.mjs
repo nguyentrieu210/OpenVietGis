@@ -1,10 +1,11 @@
+import {existsSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {performance} from 'node:perf_hooks';
 import {pathToFileURL, fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 import assert from 'node:assert/strict';
 const root=resolve(process.argv[2] ?? '.');
-const src=resolve(root,'apps/web-next/src');
+const src=existsSync(resolve(root,'apps/frontend/src/route-compat.ts'))?resolve(root,'apps/frontend/src'):resolve(root,'apps/web-next/src');
 const load=name=>import(pathToFileURL(resolve(src,name)).href);
 const t0=performance.now();
 const {readWorkspaceRoute}=await load('route-compat.ts');

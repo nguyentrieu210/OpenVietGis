@@ -103,12 +103,12 @@ jobs:
         run: pnpm -r typecheck
       - name: Fast consumer unit tests (browser E2E is a separate gate)
         run: |
-          pnpm --filter @openvietgis/client-sdk --filter @openvietgis/spatial-workspace --filter @openvietgis/web-next test
+          pnpm --filter @openvietgis/client-sdk --filter @openvietgis/spatial-workspace --filter @openvietgis/frontend test
       - name: Component browser tests
         run: |
           pnpm exec playwright install --with-deps chromium
           pnpm --filter @openvietgis/ui-react test
-          pnpm --filter @openvietgis/web-next exec node spec083-cad-snap-smoke.mjs
+          pnpm --filter @openvietgis/frontend exec node spec083-cad-snap-smoke.mjs
   development-summary:
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft)
     needs: [scope, rust, mcp, web]

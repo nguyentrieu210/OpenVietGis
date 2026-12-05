@@ -58,7 +58,7 @@ jobs:
         with:
           node-version: '26'
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @openvietgis/web-next build
+      - run: pnpm --filter @openvietgis/frontend build
   shared-native-graph:
     runs-on: ubuntu-latest
     strategy:

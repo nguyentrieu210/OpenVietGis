@@ -134,20 +134,20 @@ fn backend_ci_is_independent_of_javascript_dependency_install() {
 #[test]
 fn ci_validation_builds_canonical_production_frontend() {
     let script = npm_script("package.json", "validate:ts");
-    assert!(script.contains("pnpm --filter @openvietgis/web-next build"));
+    assert!(script.contains("pnpm --filter @openvietgis/frontend build"));
     let docker = read("infra/prod/Dockerfile.web");
-    assert!(docker.contains("pnpm --filter @openvietgis/web-next build"));
-    assert!(docker.contains("/app/apps/web-next/dist"));
+    assert!(docker.contains("pnpm --filter @openvietgis/frontend build"));
+    assert!(docker.contains("/app/apps/frontend/dist"));
 }
 
 #[test]
 fn canonical_frontend_has_build_script() {
-    let package = support::json("apps/web-next/package.json");
+    let package = support::json("apps/frontend/package.json");
     assert_eq!(
         package.get("name").and_then(ovg_pyjson::J::as_str),
-        Some("@openvietgis/web-next")
+        Some("@openvietgis/frontend")
     );
-    assert!(npm_script("apps/web-next/package.json", "build").contains("vite build"));
+    assert!(npm_script("apps/frontend/package.json", "build").contains("vite build"));
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn ci_runs_built_workspace_and_mcp_regression() {
     assert!(
         npm_script("package.json", "validate:canonical-smoke").contains("run-canonical-smoke.mjs")
     );
-    let smoke = read("apps/web-next/run-canonical-smoke.mjs");
+    let smoke = read("apps/frontend/run-canonical-smoke.mjs");
     assert!(smoke.contains("host:\"127.0.0.1\""));
     assert!(smoke.contains("spatial-mode-smoke.mjs"));
     assert!(smoke.contains("core-toolkit-smoke.mjs"));

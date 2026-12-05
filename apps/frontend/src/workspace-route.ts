@@ -1,4 +1,4 @@
-import {parseNativeConsent, type NativeConsent} from "../../web-next/src/native-consent.ts";
+import {parseNativeConsent, type NativeConsent} from "./native-consent.ts";
 
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const projectRoute = new RegExp("^/app/organizations/(" + uuid + ")/projects/(" + uuid + ")(?:/(?:spatial|map|catalog|transfers|editing|queries|processing|cartography|platform-hub|cad|external|collab))?/?$", "i");

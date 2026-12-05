@@ -10,8 +10,8 @@ on:
       - 'apps/desktop/**'
       - 'crates/ovg-project-store/**'
       - 'crates/ovg-native-providers/**'
-      - 'apps/web-next/src/desktop/**'
-      - 'apps/web-next/src/main.tsx'
+      - 'apps/frontend/src/desktop/**'
+      - 'apps/frontend/src/main.tsx'
       - '.github/workflows/spec074-wave1.yml'
       - 'infra/desktop/wave0/**'
       - 'infra/desktop/tooling/**'
@@ -38,9 +38,9 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @openvietgis/web-next exec vitest run src/desktop/transport.test.ts src/desktop/vertices.test.ts src/desktop/resourceScheduler.test.ts src/desktop/canonicalSnap.test.ts src/desktop/pointStream.test.ts src/desktop/localTiles.test.ts src/desktop/layoutMetrics.test.ts src/desktop/frameProbe.test.ts
-      - run: pnpm --filter @openvietgis/web-next build
-      - run: pnpm --filter @openvietgis/web-next build
+      - run: pnpm --filter @openvietgis/frontend exec vitest run src/desktop/transport.test.ts src/desktop/vertices.test.ts src/desktop/resourceScheduler.test.ts src/desktop/canonicalSnap.test.ts src/desktop/pointStream.test.ts src/desktop/localTiles.test.ts src/desktop/layoutMetrics.test.ts src/desktop/frameProbe.test.ts
+      - run: pnpm --filter @openvietgis/frontend build
+      - run: pnpm --filter @openvietgis/frontend build
         env:
           VITE_OVG_DESKTOP: '1'
       - run: cargo run --locked --manifest-path infra/desktop/tooling/Cargo.toml -- generate-icons "${{ github.workspace }}"
@@ -131,7 +131,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libgdal-dev libproj-dev
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @openvietgis/web-next build
+      - run: pnpm --filter @openvietgis/frontend build
         env:
           VITE_OVG_DESKTOP: '1'
       - run: cargo run --locked --manifest-path infra/desktop/tooling/Cargo.toml -- generate-icons "${{ github.workspace }}"

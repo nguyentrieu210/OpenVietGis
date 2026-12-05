@@ -86,7 +86,7 @@ fn commands(root: &Path, exe: &Path) -> Vec<Step> {
                 "apps/mcp-rust/Cargo.toml",
             ]),
         ),
-        step("web_build", pnpm("@openvietgis/web-next", "build")),
+        step("web_build", pnpm("@openvietgis/frontend", "build")),
         step("browser", strings(&["pnpm", "validate:canonical-smoke"])),
     ]
 }
@@ -189,11 +189,11 @@ fn run_step(commands: &[Vec<String>], cwd: &Path, log: &File) -> i32 {
 
 fn artifact_step(root: &Path, log: &Path) -> i32 {
     let checked = (|| -> Result<String, String> {
-        let files = artifact_hashes(&root.join("apps/web-next/dist"))?;
+        let files = artifact_hashes(&root.join("apps/frontend/dist"))?;
         for suffix in ["", ".sha256"] {
             let relative = format!("{PLUGIN}{suffix}");
             let built = files.iter().find(|(k, _)| *k == relative).map(|(_, v)| v);
-            let tracked = hash_file(&root.join("apps/web-next/public").join(&relative))?;
+            let tracked = hash_file(&root.join("apps/frontend/public").join(&relative))?;
             if built != Some(&tracked) {
                 return Err("Built connector differs from tracked source artifact".to_owned());
             }

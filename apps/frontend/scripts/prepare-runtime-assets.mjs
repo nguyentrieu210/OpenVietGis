@@ -1,7 +1,7 @@
 import {cpSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
-import {cspCompatibleCesium,CESIUM_RUNTIME_VERSION} from '../../web-next/scripts/cesium-csp-runtime.mjs';
+import {cspCompatibleCesium,CESIUM_RUNTIME_VERSION} from './cesium-csp-runtime.mjs';
 const pkg=fileURLToPath(new URL('../../../packages/spatial-workspace/node_modules/cesium/',import.meta.url));
 const version=JSON.parse(readFileSync(join(pkg,'package.json'),'utf8')).version;
 if(version!==CESIUM_RUNTIME_VERSION)throw Error('Update the reviewed Cesium version and runtime path together.');

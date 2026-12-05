@@ -1,7 +1,7 @@
 // Usage: node tools/benchmark/spec066/bundle-comparison.mjs BASE_DIST CANDIDATE_DIST
 import fs from "node:fs";
 import zlib from "node:zlib";
-import {offlineAssets} from "../../../apps/web-next/scripts/offline-assets.mjs";
+import {offlineAssets} from "../../../apps/frontend/scripts/offline-assets.mjs";
 function measure(root,mode) {
  const m=JSON.parse(fs.readFileSync(root+"/.vite/manifest.json"));
  const entries=Object.keys(m).filter(k=>m[k].isEntry);

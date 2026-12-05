@@ -18,7 +18,7 @@ export function Dialog({open,onOpenChange,title,description,children,footer,size
 }
 export type MenuItem={id:string;label:string;disabled?:boolean;onSelect:()=>void};
 export function Menu({label,items}:{label:string;items:readonly MenuItem[]}){
- const menu=<ArcoMenu onClickMenuItem={id=>{const item=items.find(i=>i.id===id);if(item&&!item.disabled)item.onSelect()}}>{items.map(i=><ArcoMenu.Item key={i.id} disabled={i.disabled} aria-disabled={i.disabled||undefined}>{i.label}</ArcoMenu.Item>)}</ArcoMenu>;
+ const menu=<ArcoMenu onClickMenuItem={id=>{const item=items.find(i=>i.id===id);if(item&&!item.disabled)item.onSelect()}}>{items.map(i=><ArcoMenu.Item key={i.id} disabled={!!i.disabled} aria-disabled={i.disabled||undefined}>{i.label}</ArcoMenu.Item>)}</ArcoMenu>;
  return <Dropdown trigger="click" droplist={menu} position="bl"><Button aria-haspopup="menu">{label}</Button></Dropdown>;
 }
 export function Popover({label,title,children}:{label:string;title:string;children:ReactNode}){

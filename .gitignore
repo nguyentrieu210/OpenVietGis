@@ -20,10 +20,10 @@ test-results/
 *.tsbuildinfo
 !.env.example
 
-# Generated from the pinned Cesium npm distribution by web-next Vite config
-/apps/web-next/public/cesium/
-/apps/web-next/public/licenses/h5wasm.txt
-/apps/web-next/public/native-maplibre/
+# Generated from the pinned Cesium npm distribution by frontend Vite config
+/apps/frontend/public/cesium/
+/apps/frontend/public/licenses/h5wasm.txt
+/apps/frontend/public/native-maplibre/
 
 # Rust workspace build output
 /target/

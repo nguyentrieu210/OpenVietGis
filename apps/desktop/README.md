@@ -1,9 +1,9 @@
 # OpenVietGIS Studio
-OpenVietGIS Studio embeds the SPEC 084 React application from `apps/frontend-lab/src/main.tsx`. The compatibility build writes `apps/web-next/dist`, which Tauri loads locally. Studio uses the shared project frame, command palette, rail and Dockview components with the native project and IPC adapters.
+OpenVietGIS Studio embeds the SPEC 084 React application from `apps/frontend/src/main.tsx`. The canonical build writes `apps/frontend/dist`, which Tauri loads locally. Studio uses the shared project frame, command palette, rail and Dockview components with the native project and IPC adapters.
 
 Build from repository root with the project Node/pnpm versions:
 - pnpm install --frozen-lockfile
-- Set VITE_OVG_DESKTOP=1 in your shell, then pnpm --filter @openvietgis/web-next build
+- Set VITE_OVG_DESKTOP=1 in your shell, then pnpm --filter @openvietgis/frontend build
 - `cargo run --locked --manifest-path infra/desktop/tooling/Cargo.toml -- generate-icons "$PWD"`
 - cargo generate-lockfile --manifest-path apps/desktop/src-tauri/Cargo.toml
 - cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml

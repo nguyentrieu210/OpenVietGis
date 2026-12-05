@@ -1,1126 +1,1126 @@
 [
   {
-    "file": "apps/web-next/src/brand.css",
+    "file": "apps/frontend/src/brand.css",
     "selector": ":root",
     "property": "--ovg-brand-ink",
     "value": "#10212a",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/brand.css",
+    "file": "apps/frontend/src/brand.css",
     "selector": ":root",
     "property": "--ovg-brand-cobalt",
     "value": "#1565a9",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/brand.css",
+    "file": "apps/frontend/src/brand.css",
     "selector": ":root",
     "property": "--ovg-brand-teal",
     "value": "#21a7a3",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/brand.css",
+    "file": "apps/frontend/src/brand.css",
     "selector": ":root",
     "property": "--ovg-brand-gold",
     "value": "#f5d478",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/brand.css",
+    "file": "apps/frontend/src/brand.css",
     "selector": ".brand .brand-wordmark small",
     "property": "color",
     "value": "#9bd4d0",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/brand.css",
+    "file": "apps/frontend/src/brand.css",
     "selector": ".studio>.top",
     "property": "background",
     "value": "linear-gradient(110deg,#10212a,#153344 70%,#174050)",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/brand.css",
+    "file": "apps/frontend/src/brand.css",
     "selector": ".live-login .login-visual",
     "property": "background",
     "value": "radial-gradient(ellipse at 94% 76%,#176b7170 0%,transparent 54%),linear-gradient(132deg,#10212a,#173746)",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/brand.css",
+    "file": "apps/frontend/src/brand.css",
     "selector": ".auth-complete",
     "property": "color",
     "value": "#10212a",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/brand.css",
+    "file": "apps/frontend/src/brand.css",
     "selector": ".auth-complete",
     "property": "background",
     "value": "#fff",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/brand.css",
+    "file": "apps/frontend/src/brand.css",
     "selector": ".auth-complete .brand-wordmark small",
     "property": "color",
     "value": "#168680",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/brand.css",
+    "file": "apps/frontend/src/brand.css",
     "selector": ".auth-complete a",
     "property": "color",
     "value": "#168680",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/cartography/layout-designer.css",
+    "file": "apps/frontend/src/cartography/layout-designer.css",
     "selector": ".layout-print-sheet",
     "property": "box-shadow",
     "value": "0 5px 18px #183e2b55",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/collaboration/org-chat.css",
+    "file": "apps/frontend/src/collaboration/org-chat.css",
     "selector": ".org-chat-avatar",
     "property": "background",
     "value": "#315a87",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/collaboration/team-collaboration.css",
+    "file": "apps/frontend/src/collaboration/team-collaboration.css",
     "selector": ".feature-comment-pin",
     "property": "background",
     "value": "#1565a9",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/collaboration/team-collaboration.css",
+    "file": "apps/frontend/src/collaboration/team-collaboration.css",
     "selector": ".feature-comment-pin",
     "property": "box-shadow",
     "value": "0 2px 7px #17203366",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/desktop/photo-cloud-view.css",
+    "file": "apps/frontend/src/desktop/photo-cloud-view.css",
     "selector": ".studio-cloud-viewport",
     "property": "background",
     "value": "#111827",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/desktop/studio.css",
+    "file": "apps/frontend/src/desktop/studio.css",
     "selector": ".studio-survey-canvas",
     "property": "background",
     "value": "#171d25",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/desktop/studio.css",
+    "file": "apps/frontend/src/desktop/studio.css",
     "selector": ".studio-survey-canvas>p",
     "property": "color",
     "value": "#d1d5db",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/georeference/image-marker.css",
+    "file": "apps/frontend/src/georeference/image-marker.css",
     "selector": "button.ovg-image-marker",
     "property": "text-shadow",
     "value": "0 0 2px #172a35,1px 1px #172a35",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/georeference/image-marker.css",
+    "file": "apps/frontend/src/georeference/image-marker.css",
     "selector": "button.ovg-image-marker",
     "property": "box-shadow",
     "value": "0 0 0 1px #172a35",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/georeference/image-marker.css",
+    "file": "apps/frontend/src/georeference/image-marker.css",
     "selector": "button.ovg-image-marker[aria-pressed=true]",
     "property": "color",
     "value": "#ffd55b",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/georeference/image-marker.css",
+    "file": "apps/frontend/src/georeference/image-marker.css",
     "selector": "button.ovg-image-marker[aria-pressed=true]",
     "property": "border",
     "value": "2px solid #ffd55b",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/georeference/image-marker.css",
+    "file": "apps/frontend/src/georeference/image-marker.css",
     "selector": "button.ovg-image-marker:focus-visible",
     "property": "box-shadow",
     "value": "0 0 0 5px #1765ad",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/georeference/image-marker.css",
+    "file": "apps/frontend/src/georeference/image-marker.css",
     "selector": ".ovg-image-marker b",
     "property": "background",
     "value": "#172a35",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/georeference/image-marker.css",
+    "file": "apps/frontend/src/georeference/image-marker.css",
     "selector": ".ovg-image-marker[aria-pressed=true] b",
     "property": "color",
     "value": "#182b37",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/georeference/image-marker.css",
+    "file": "apps/frontend/src/georeference/image-marker.css",
     "selector": ".ovg-image-marker[aria-pressed=true] b",
     "property": "background",
     "value": "#ffd55b",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/integration-catalog.css",
+    "file": "apps/frontend/src/integration-catalog.css",
     "selector": ".integration-logo",
     "property": "background",
     "value": "#f8fafc",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/integration-catalog.css",
+    "file": "apps/frontend/src/integration-catalog.css",
     "selector": ".integration-logo",
     "property": "border",
     "value": "1px solid #e2e8f0",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/integration-catalog.css",
+    "file": "apps/frontend/src/integration-catalog.css",
     "selector": ".integration-logo.is-qgis",
     "property": "background",
     "value": "#f0fdf4",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/integration-catalog.css",
+    "file": "apps/frontend/src/integration-catalog.css",
     "selector": ".integration-logo.is-qgis",
     "property": "border-color",
     "value": "#bbf7d0",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/integration-catalog.css",
+    "file": "apps/frontend/src/integration-catalog.css",
     "selector": ".integration-logo.is-postgis",
     "property": "background",
     "value": "#e7f0f8",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/integration-catalog.css",
+    "file": "apps/frontend/src/integration-catalog.css",
     "selector": ".integration-logo.is-postgis",
     "property": "border-color",
     "value": "#b9cfe4",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/integration-catalog.css",
+    "file": "apps/frontend/src/integration-catalog.css",
     "selector": ".integration-logo.is-autocad",
     "property": "background",
     "value": "#fef2f2",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/integration-catalog.css",
+    "file": "apps/frontend/src/integration-catalog.css",
     "selector": ".integration-logo.is-autocad",
     "property": "border-color",
     "value": "#fecaca",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/integration-catalog.css",
+    "file": "apps/frontend/src/integration-catalog.css",
     "selector": ".integration-logo.is-ogc",
     "property": "background",
     "value": "#f0fdfa",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/integration-catalog.css",
+    "file": "apps/frontend/src/integration-catalog.css",
     "selector": ".integration-logo.is-ogc",
     "property": "border-color",
     "value": "#99f6e4",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/integration-catalog.css",
+    "file": "apps/frontend/src/integration-catalog.css",
     "selector": ".integration-logo.is-v8i",
     "property": "background",
     "value": "#f0f9ff",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/integration-catalog.css",
+    "file": "apps/frontend/src/integration-catalog.css",
     "selector": ".integration-logo.is-v8i",
     "property": "border-color",
     "value": "#bae6fd",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/integration-catalog.css",
+    "file": "apps/frontend/src/integration-catalog.css",
     "selector": ".integration-logo.is-excel",
     "property": "background",
     "value": "#f0fdf4",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/integration-catalog.css",
+    "file": "apps/frontend/src/integration-catalog.css",
     "selector": ".integration-logo.is-excel",
     "property": "border-color",
     "value": "#bbf7d0",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/live.css",
+    "file": "apps/frontend/src/live.css",
     "selector": ".live-login",
     "property": "background",
     "value": "#fff",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/live.css",
+    "file": "apps/frontend/src/live.css",
     "selector": ".login-visual",
     "property": "background",
     "value": "radial-gradient(ellipse at 100% 70%,#53a4dd 0%,transparent 45%),#172a50",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/live.css",
+    "file": "apps/frontend/src/live.css",
     "selector": ".login-visual:before",
     "property": "background",
     "value": "repeating-linear-gradient(35deg,transparent 0 42px,#ffffff17 43px 45px),repeating-linear-gradient(110deg,transparent 0 82px,#ffffff13 83px 85px)",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/live.css",
+    "file": "apps/frontend/src/live.css",
     "selector": ".login-visual p",
     "property": "color",
     "value": "#d4e5ff",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/live.css",
+    "file": "apps/frontend/src/live.css",
     "selector": ".login-eyebrow",
     "property": "color",
     "value": "#6590dc",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/live.css",
+    "file": "apps/frontend/src/live.css",
     "selector": ".login-visual .login-eyebrow",
     "property": "color",
     "value": "#b4d2ff",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/live.css",
+    "file": "apps/frontend/src/live.css",
     "selector": ".login-card p",
     "property": "color",
     "value": "#687b95",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/live.css",
+    "file": "apps/frontend/src/live.css",
     "selector": ".sample-map-label",
     "property": "border",
     "value": "1px solid #d0ddeb",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/live.css",
+    "file": "apps/frontend/src/live.css",
     "selector": ".sample-map-label",
     "property": "color",
     "value": "#172a50",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/live.css",
+    "file": "apps/frontend/src/live.css",
     "selector": ".sample-map-label",
     "property": "background",
     "value": "#fff",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/live.css",
+    "file": "apps/frontend/src/live.css",
     "selector": ".sample-map-label",
     "property": "box-shadow",
     "value": "0 2px 6px #172a5022",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/professional.css",
+    "file": "apps/frontend/src/professional.css",
     "selector": ".pro-print-page",
     "property": "background",
     "value": "#fff",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/professional.css",
+    "file": "apps/frontend/src/professional.css",
     "selector": ".pro-print-page",
     "property": "color",
     "value": "#163340",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/professional.css",
+    "file": "apps/frontend/src/professional.css",
     "selector": ".pro-print-page",
     "property": "box-shadow",
     "value": "0 4px 18px #0f293345",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/professional.css",
+    "file": "apps/frontend/src/professional.css",
     "selector": ".pro-print-page",
     "property": "border",
     "value": "1px solid #babfc4",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/professional.css",
+    "file": "apps/frontend/src/professional.css",
     "selector": ".print-element:active",
     "property": "outline",
     "value": "1px dashed #0d9488",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/professional.css",
+    "file": "apps/frontend/src/professional.css",
     "selector": ".print-map",
     "property": "border",
     "value": "1px solid #325464",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/professional.css",
+    "file": "apps/frontend/src/professional.css",
     "selector": ".print-map",
     "property": "background",
     "value": "#eef2f3",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/professional.css",
+    "file": "apps/frontend/src/professional.css",
     "selector": ".print-legend",
     "property": "border",
     "value": "1px solid #b7c6cc",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/professional.css",
+    "file": "apps/frontend/src/professional.css",
     "selector": ".print-legend",
     "property": "background",
     "value": "#ffffffef",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/professional.css",
+    "file": "apps/frontend/src/professional.css",
     "selector": ".print-legend i",
     "property": "border",
     "value": "1px solid #34505c",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/professional.css",
+    "file": "apps/frontend/src/professional.css",
     "selector": ".print-page-frame",
     "property": "border",
     "value": "1.5px solid #28424a",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/professional.css",
+    "file": "apps/frontend/src/professional.css",
     "selector": ".print-info-box",
     "property": "border",
     "value": "1px solid #3e5961",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/professional.css",
+    "file": "apps/frontend/src/professional.css",
     "selector": ".print-info-box",
     "property": "background",
     "value": "#fff",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/professional.css",
+    "file": "apps/frontend/src/professional.css",
     "selector": ".print-info-box span",
     "property": "border-top",
     "value": "1px solid #d5dfe1",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/raster/raster-workbench.css",
+    "file": "apps/frontend/src/raster/raster-workbench.css",
     "selector": ".raster-ramp",
     "property": "background",
     "value": "#000",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/raster/raster-workbench.css",
+    "file": "apps/frontend/src/raster/raster-workbench.css",
     "selector": ".raster-ramp.ndvi",
     "property": "background",
     "value": "#a52a2a",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/raster/raster-workbench.css",
+    "file": "apps/frontend/src/raster/raster-workbench.css",
     "selector": ".raster-ramp.ndwi,.raster-ramp.ndbi",
     "property": "background",
     "value": "#c14c31",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/raster/raster-workbench.css",
+    "file": "apps/frontend/src/raster/raster-workbench.css",
     "selector": ".qgis-raster-swatch",
     "property": "background",
     "value": "#435c63",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/raster/raster-workbench.css",
+    "file": "apps/frontend/src/raster/raster-workbench.css",
     "selector": ".qgis-raster-swatch",
     "property": "border",
     "value": "1px solid #81968f",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/raster/raster-workbench.css",
+    "file": "apps/frontend/src/raster/raster-workbench.css",
     "selector": ".qgis-raster-swatch.ndvi",
     "property": "background",
     "value": "#a52a2a",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/raster/raster-workbench.css",
+    "file": "apps/frontend/src/raster/raster-workbench.css",
     "selector": ".qgis-raster-swatch.ndwi,.qgis-raster-swatch.ndbi",
     "property": "background",
     "value": "#c14c31",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/raster/raster-workbench.css",
+    "file": "apps/frontend/src/raster/raster-workbench.css",
     "selector": ".raster-ramp.change,.qgis-raster-swatch.change",
     "property": "background",
     "value": "#b92d37",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/raster/raster-workbench.css",
+    "file": "apps/frontend/src/raster/raster-workbench.css",
     "selector": ".raster-ramp.rgb,.qgis-raster-swatch.rgb",
     "property": "background",
     "value": "#eb5254",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/spatial-workspace.css",
+    "file": "apps/frontend/src/spatial-workspace.css",
     "selector": ".ovg-cad-editor",
     "property": "background",
     "value": "#1e1e1e",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/spatial-workspace.css",
+    "file": "apps/frontend/src/spatial-workspace.css",
     "selector": ".ovg-map-3d-host",
     "property": "background",
     "value": "#dce6e8",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/style.css",
+    "file": "apps/frontend/src/style.css",
     "selector": ".logo",
     "property": "background",
     "value": "linear-gradient(140deg,#4cc5f3,#3972f2)",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/style.css",
+    "file": "apps/frontend/src/style.css",
     "selector": ".mini-map",
     "property": "border",
     "value": "1px solid #aec7bc",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/style.css",
+    "file": "apps/frontend/src/style.css",
     "selector": ".mini-map",
     "property": "background",
     "value": "repeating-linear-gradient(135deg,#c8e7a6 0 8px,#f7e4bc 8px 15px,#fff 15px 18px,#79c7ed 18px 21px)",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/style.css",
+    "file": "apps/frontend/src/style.css",
     "selector": ".drag-marker",
     "property": "background",
     "value": "#f07824",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/style.css",
+    "file": "apps/frontend/src/style.css",
     "selector": ".drag-marker",
     "property": "box-shadow",
     "value": "0 0 0 7px #ffbb7455,0 4px 12px #9f6129aa",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/style.css",
+    "file": "apps/frontend/src/style.css",
     "selector": ".map-label,.road-label",
     "property": "color",
     "value": "#344d75",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/style.css",
+    "file": "apps/frontend/src/style.css",
     "selector": ".map-label.selected-label",
     "property": "color",
     "value": "#b9500d",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/style.css",
+    "file": "apps/frontend/src/style.css",
     "selector": ".road-label",
     "property": "color",
     "value": "#7d5a33",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/style.css",
+    "file": "apps/frontend/src/style.css",
     "selector": ".road-label",
     "property": "background",
     "value": "#fff9e8b0",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/style.css",
+    "file": "apps/frontend/src/style.css",
     "selector": ".maplibregl-ctrl-scale",
     "property": "border",
     "value": "1px solid #8495ac",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/style.css",
+    "file": "apps/frontend/src/style.css",
     "selector": ".maplibregl-ctrl-scale",
     "property": "background",
     "value": "#fff",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page",
     "property": "--atlas-ink",
     "value": "#102d32",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page",
     "property": "--atlas-dark",
     "value": "#102a30",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page",
     "property": "--atlas-paper",
     "value": "#f5f8f4",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page",
     "property": "--atlas-mint",
     "value": "#b8f0d7",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page",
     "property": "--atlas-teal",
     "value": "#227e69",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page",
     "property": "--atlas-line",
     "value": "#d6e3db",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-header",
     "property": "background",
     "value": "#f9fbf8",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-header",
     "property": "border-bottom",
     "value": "1px solid #d1dfd6",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-nav nav a",
     "property": "color",
     "value": "#385a54",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-primary",
     "property": "background",
     "value": "#176c5c",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-primary",
     "property": "border-color",
     "value": "#176c5c",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-primary:hover",
     "property": "background",
     "value": "#22564e",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-primary:hover",
     "property": "border-color",
     "value": "#22564e",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-hero",
     "property": "background",
     "value": "#102b31",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-hero",
     "property": "color",
     "value": "#edf8f0",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-hero::before",
     "property": "background-image",
     "value": "linear-gradient(#a2dbc80a 1px,transparent 1px),linear-gradient(90deg,#a2dbc80a 1px,transparent 1px)",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-kicker",
     "property": "color",
     "value": "#abcfc6",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-kicker>span:first-child",
     "property": "border",
     "value": "1px solid #507d6c",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-kicker>span:first-child",
     "property": "background",
     "value": "#23483e",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-kicker>span:first-child",
     "property": "color",
     "value": "#d3f8e6",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-kicker i",
     "property": "background",
     "value": "#82e9b9",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-kicker i",
     "property": "box-shadow",
     "value": "0 0 0 4px #82e9b91a",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .kicker-separator",
     "property": "background",
     "value": "#53766d",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-hero h1",
     "property": "color",
     "value": "#f2f8ed",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-hero h1 span",
     "property": "color",
     "value": "#9be5c5",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-hero p",
     "property": "color",
     "value": "#bed3cd",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .hero-actions .landing-primary",
     "property": "background",
     "value": "#b9f1d8",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .hero-actions .landing-primary",
     "property": "color",
     "value": "#123a32",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .hero-actions .landing-primary",
     "property": "border-color",
     "value": "#b9f1d8",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .hero-actions .landing-primary",
     "property": "box-shadow",
     "value": "0 5px 18px #0002",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .hero-actions .landing-primary:hover",
     "property": "background",
     "value": "#e0ffec",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .hero-actions .landing-primary:hover",
     "property": "color",
     "value": "#102d32",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .hero-actions .landing-primary:hover",
     "property": "border-color",
     "value": "#e0ffec",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-secondary",
     "property": "color",
     "value": "#e3f1e9",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-secondary span",
     "property": "color",
     "value": "#a3e4cb",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .hero-proof",
     "property": "color",
     "value": "#9dbdb5",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .hero-proof i",
     "property": "background",
     "value": "#2d5248",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .hero-proof i",
     "property": "color",
     "value": "#b1f6cf",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .map-showcase::after",
     "property": "color",
     "value": "#a5c2b7",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .showcase-window",
     "property": "border",
     "value": "1px solid #557870",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .showcase-window",
     "property": "box-shadow",
     "value": "0 30px 65px #020f1450,0 0 0 5px #233e40aa",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .showcase-header",
     "property": "background",
     "value": "#132b32",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .showcase-header",
     "property": "border-bottom-color",
     "value": "#46615d",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .showcase-sidebar",
     "property": "background",
     "value": "#17343b",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .showcase-status",
     "property": "background",
     "value": "#132b32",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .showcase-float",
     "property": "background",
     "value": "#e2f4e9",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .showcase-float",
     "property": "color",
     "value": "#173d36",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .showcase-float",
     "property": "border-color",
     "value": "#c3e3d3",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .showcase-float>span",
     "property": "background",
     "value": "#badfca",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .showcase-float small",
     "property": "color",
     "value": "#486e61",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .hero-bottom",
     "property": "color",
     "value": "#9abab0",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .hero-bottom-line",
     "property": "background",
     "value": "#46685f",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".atlas-live-dot",
     "property": "background",
     "value": "#a6f1cc",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".atlas-live-dot",
     "property": "box-shadow",
     "value": "0 0 0 4px #a6f1cc14",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-section-kicker",
     "property": "color",
     "value": "#2b7b64",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .section-copy p",
     "property": "color",
     "value": "#526b62",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-feature:hover",
     "property": "background",
     "value": "#eaf2eb",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-feature p",
     "property": "color",
     "value": "#526b62",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-workflow",
     "property": "background",
     "value": "#dceae0",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .workflow-card",
     "property": "border-color",
     "value": "#b6ccbf",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .workflow-card",
     "property": "background",
     "value": "#f6faf4",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .workflow-copy p",
     "property": "color",
     "value": "#4b665b",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .cta-shell",
     "property": "background",
     "value": "#102b31",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .cta-shell h2",
     "property": "color",
     "value": "#eff7eb",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .cta-actions .landing-primary",
     "property": "background",
     "value": "#b9f1d8",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .cta-actions .landing-primary",
     "property": "color",
     "value": "#123a32",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .cta-actions .landing-primary",
     "property": "border-color",
     "value": "#b9f1d8",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .landing-footer",
     "property": "background",
     "value": "#102b31",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .swarm-skip",
     "property": "background",
     "value": "#102b31d9",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .swarm-skip",
     "property": "color",
     "value": "#ecf8f0",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .swarm-skip",
     "property": "border",
     "value": "1px solid #73978a",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .swarm-skip",
     "property": "box-shadow",
     "value": "0 4px 14px #071c2522",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .swarm-skip:hover",
     "property": "background",
     "value": "#254e45",
     "reason": "Retained existing public artwork, data/rendering, print or identity color"
   },
   {
-    "file": "apps/web-next/src/swarm-landing.css",
+    "file": "apps/frontend/src/swarm-landing.css",
     "selector": ".landing-page .showcase-window",
     "property": "box-shadow",
     "value": "0 15px 36px #071a2344,0 0 0 3px #375951",

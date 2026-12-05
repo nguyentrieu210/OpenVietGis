@@ -1,7 +1,7 @@
 import {useEffect, useState} from "react";
 import {Button} from "@openvietgis/ui-react/arco";
 import type {useAccountDialog} from "./AccountDialog";
-import {useSession} from "../../frontend-lab/src/session";
+import {useSession} from "./compat/session";
 import {GoogleLink} from "./GoogleLink";
 import {signedInProfile, type SignedInProfile} from "./account-api";
 

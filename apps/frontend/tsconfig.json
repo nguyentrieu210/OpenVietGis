@@ -1,27 +1,36 @@
 {
   "compilerOptions": {
     "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "customConditions": [
+      "browser"
+    ],
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
     "lib": [
       "ES2022",
       "DOM",
       "DOM.Iterable"
     ],
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "customConditions": ["browser"],
-    "jsx": "react-jsx",
-    "strict": true,
-    "allowJs": true,
     "noEmit": true,
-    "isolatedModules": true,
-    "allowImportingTsExtensions": true,
-    "skipLibCheck": true,
+    "allowSyntheticDefaultImports": true,
+    "paths": {
+      "geojson": [
+        "./node_modules/maplibre-gl/../@types/geojson/index.d.ts",
+        "../../node_modules/.pnpm/@types+geojson@7946.0.16/node_modules/@types/geojson/index.d.ts"
+      ]
+    },
     "types": [
-      "vite/client"
-    ]
+      "vite/client",
+      "geojson"
+    ],
+    "allowImportingTsExtensions": true,
+    "allowJs": true,
+    "isolatedModules": true
   },
   "include": [
-    "src",
-    "vite.config.ts"
+    "src"
   ]
 }

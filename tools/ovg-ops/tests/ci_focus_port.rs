@@ -77,7 +77,7 @@ fn focus(changed: &[&str]) -> BTreeSet<String> {
 #[test]
 fn single_module() {
     assert_eq!(focus(&["crates/ovg-core/src/lib.rs"]), set(&["rust"]));
-    assert_eq!(focus(&["apps/web-next/src/main.tsx"]), set(&["web"]));
+    assert_eq!(focus(&["apps/frontend/src/main.tsx"]), set(&["web"]));
     assert_eq!(focus(&["apps/mcp-rust/src/main.rs"]), set(&["mcp"]));
 }
 
@@ -99,7 +99,7 @@ fn mixed_and_docs() {
     assert_eq!(
         focus(&[
             "apps/api/migrations/sql/x.sql",
-            "apps/web-next/x.ts",
+            "apps/frontend/x.ts",
             "docs/x.md"
         ]),
         set(&["rust", "web"])

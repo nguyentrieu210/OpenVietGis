@@ -1,4 +1,4 @@
-import {uiPrompt} from "../../../apps/web-next/src/ui-dialog";
+import {uiPrompt} from "../../../apps/frontend/src/ui-dialog";
 import {
   createHouseNumberingArea,
   createHouseNumberingBuilding,

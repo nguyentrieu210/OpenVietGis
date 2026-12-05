@@ -6,4 +6,6 @@ report is available at that revision, not as active acceptance evidence.
 The canonical Web/Desktop entry is `apps/frontend/src/main.tsx` and uses
 the established LiveApp and native host with shared Workbench, platform
 adapters and spatial-workspace contracts. Independent canonical acceptance
-tests remain in apps/web-next, packages/ui-react and packages/spatial-workspace.
+tests remain in apps/frontend, packages/ui-react and packages/spatial-workspace.
+
+Canonical source package: `apps/frontend`. Web, Desktop and Docker use its build; retained compatibility feature modules live in `src/compat` and are not a separate application. Native packaged acceptance remains independent of browser build validation.

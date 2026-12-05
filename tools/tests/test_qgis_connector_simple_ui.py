@@ -7,7 +7,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = REPO_ROOT / "integrations/qgis_plugin/openvietgis_connector/plugin.py"
-WEB = REPO_ROOT / "apps/web-next/src/QgisBindingManager.tsx"
+WEB = REPO_ROOT / "apps/frontend/src/QgisBindingManager.tsx"
 
 
 def test_simple_plugin_has_one_primary_open_save_flow() -> None:

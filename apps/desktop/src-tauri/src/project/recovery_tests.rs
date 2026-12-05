@@ -134,7 +134,7 @@ fn verify_studio_print(host: &Host, active: Uuid, dir: &std::path::Path) {
         layers: Vec<(Uuid, String)>,
         jpeg: Vec<u8>,
     }
-    let web = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web-next");
+    let web = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../frontend");
     let result = std::process::Command::new("node").current_dir(web)
         .arg("spec083-studio-print.mjs").arg(dir).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));

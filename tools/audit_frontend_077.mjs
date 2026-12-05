@@ -37,7 +37,8 @@ export function main(args){
  for(const scope of scopes){
   try{
    const ref=verify?scope.commit:'HEAD';
-   const tree=git(['rev-parse',ref+':'+scope.path]).trim();
+   const sourcePath=!verify&&scope.name==='web'?'apps/frontend/src':scope.path;
+   const tree=git(['rev-parse',ref+':'+sourcePath]).trim();
    const observed=summarize(parseTree(git(['ls-tree','-r','-z',tree])));
    const errors=differences(scope,observed);
    if(verify&&tree!==scope.tree)errors.push('Tree SHA mismatch');

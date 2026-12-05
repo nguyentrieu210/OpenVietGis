@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "identifier": "cloud.openvietgis.desktop",
   "build": {
-    "frontendDist": "../../web-next/dist"
+    "frontendDist": "../../frontend/dist"
   },
   "app": {
     "withGlobalTauri": true,

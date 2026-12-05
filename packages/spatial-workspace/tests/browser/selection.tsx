@@ -1,9 +1,9 @@
 import {useState,useEffect} from "react";
 import {createRoot} from "react-dom/client";
 import {ApiClient,type SpatialLayer,type SpatialFeatureDetail} from "../../../client-sdk/src/index";
-import {SpatialWorkspace} from "../../../../apps/web-next/src/SpatialWorkspace";
-import {featureKey,type StudioRow} from "../../../../apps/web-next/src/studio-contract";
-import type {SourceFeatureRef} from "../../../../apps/web-next/src/TileFeaturePanel";
+import {SpatialWorkspace} from "../../../../apps/frontend/src/SpatialWorkspace";
+import {featureKey,type StudioRow} from "../../../../apps/frontend/src/studio-contract";
+import type {SourceFeatureRef} from "../../../../apps/frontend/src/TileFeaturePanel";
 import {configureBrowserTestWorker,type BrowserTestMap as MLMap} from "./worker";
 configureBrowserTestWorker();
 const client=new ApiClient({baseUrl:"/fixture"}),camera={resize(){}} as MLMap;

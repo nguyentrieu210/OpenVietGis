@@ -1,7 +1,7 @@
 import {useEffect,useState} from "react";
 import {createRoot} from "react-dom/client";
 import {ApiClient} from "../../../client-sdk/src/index";
-import {CadEditorPanel,type CadFileVersion} from "../../../../apps/web-next/src/cad/CadEditorPanel";
+import {CadEditorPanel,type CadFileVersion} from "../../../../apps/frontend/src/cad/CadEditorPanel";
 const client=new ApiClient({baseUrl:"/fixture"}),payload=new TextEncoder().encode("0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n");
 function Fixture(){
  const [doc,setDoc]=useState<CadFileVersion|null>(null),[closed,setClosed]=useState(false),[action,setAction]=useState(""),[canEdit,setCanEdit]=useState(true);

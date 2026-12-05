@@ -1,6 +1,6 @@
 import {test,expect} from "@playwright/test";
 import {readFileSync} from "node:fs";
-const buildManifest=JSON.parse(readFileSync("apps/web-next/dist/.vite/manifest.json","utf8")) as Record<string,{file:string}>;
+const buildManifest=JSON.parse(readFileSync("apps/frontend/dist/.vite/manifest.json","utf8")) as Record<string,{file:string}>;
 const prefix="/api/v1", project=prefix+"/organizations/10000000-0000-4000-8000-000000000001/projects/20000000-0000-4000-8000-000000000001";
 async function setup(page:import("@playwright/test").Page,restricted=false,resumeCad=true,state?:{denyMe:boolean}){
  const requests:string[]=[];

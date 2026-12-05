@@ -2,9 +2,10 @@ use png::{BitDepth, ColorType, Compression, Encoder};
 use std::{fs, io::Write, path::Path};
 
 const SIZE: usize = 128;
-// The Desktop and Web use one canonical product mark. Keep the source
-// pinned to the repository and generate deterministic development icons.
-const BRAND: &[u8] = include_bytes!("../../../../apps/web-next/public/brand/ovg-icon-512.png");
+// The Desktop icon preserves the approved opaque native product mark.
+// Its web/PWA counterpart may be transparent. Both live in the canonical
+// frontend public brand directory; generate deterministic development icons.
+const BRAND: &[u8] = include_bytes!("../../../../apps/frontend/public/brand/ovg-desktop-icon-512.png");
 
 fn rgba_icon() -> Result<Vec<u8>, String> {
     let decoder = png::Decoder::new(std::io::Cursor::new(BRAND));

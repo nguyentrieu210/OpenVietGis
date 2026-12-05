@@ -235,8 +235,8 @@ mod tests{
   for n in [2u32,0,1,2]{let b=cloud.chunk(n).unwrap();for(i,p)in b.chunks_exact(24).enumerate(){assert_eq!(f64::from_le_bytes(p[..8].try_into().unwrap()),(u64::from(n)*POINTS+i as u64)as f64);}}
  }
  fn copc_fixture_path()->std::path::PathBuf{
-  let path=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web-next/src/fixtures/point-cloud/ellipsoid.copc.laz");
-  if path.exists(){path}else{Path::new(env!("CARGO_MANIFEST_DIR")).join("apps/web-next/src/fixtures/point-cloud/ellipsoid.copc.laz")}
+  let path=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/src/fixtures/point-cloud/ellipsoid.copc.laz");
+  if path.exists(){path}else{Path::new(env!("CARGO_MANIFEST_DIR")).join("apps/frontend/src/fixtures/point-cloud/ellipsoid.copc.laz")}
  }
  #[test]fn malformed_copc_page_cycle_and_chunk_mismatch_refused(){
   let path=copc_fixture_path();let original=fs::read(&path).unwrap();

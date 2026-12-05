@@ -1,12 +1,12 @@
 # OpenVietGIS
 
-![OpenVietGIS logo](apps/web-next/public/brand/ovg-mark.png)
+![OpenVietGIS logo](apps/frontend/public/brand/ovg-mark.png)
 
 **Open-source geospatial platform.**
 
 One platform. Every spatial dimension.
 
-![OpenVietGIS Studio — actual GIS workspace](apps/web-next/public/brand/product/gis-clean.webp)
+![OpenVietGIS Studio — actual GIS workspace](apps/frontend/public/brand/product/gis-clean.webp)
 
 Actual OpenVietGIS workspace capture using public Natural Earth geographic data via a test API. [View actual product screenshots](https://openvietgis.cloud/#workflow).
 
@@ -14,7 +14,7 @@ Actual OpenVietGIS workspace capture using public Natural Earth geographic data 
 
 > Public development candidate, not production certified. Use authorized test data only; do not upload personal, official cadastral or confidential data to the demo.
 
-![OpenVietGIS attribute table — public data](apps/web-next/public/brand/product/attributes-clean.webp)
+![OpenVietGIS attribute table — public data](apps/frontend/public/brand/product/attributes-clean.webp)
 
 Actual attribute table using Natural Earth public data; test API, not a production client project.
 

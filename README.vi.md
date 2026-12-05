@@ -1,12 +1,12 @@
 # OpenVietGIS
 
-![OpenVietGIS logo](apps/web-next/public/brand/ovg-mark.png)
+![OpenVietGIS logo](apps/frontend/public/brand/ovg-mark.png)
 
 **Nền tảng GIS mã nguồn mở đa nền tảng.**
 
 One platform. Every spatial dimension.
 
-![OpenVietGIS Studio — actual GIS workspace](apps/web-next/public/brand/product/gis-clean.webp)
+![OpenVietGIS Studio — actual GIS workspace](apps/frontend/public/brand/product/gis-clean.webp)
 
 Ảnh chụp giao diện OpenVietGIS thật với dữ liệu địa lý công khai Natural Earth qua API kiểm thử. [Xem ảnh chụp sản phẩm](https://openvietgis.cloud/#workflow).
 
@@ -14,7 +14,7 @@ One platform. Every spatial dimension.
 
 > Bản phát triển công khai, chưa chứng nhận production. Chỉ sử dụng dữ liệu thử nghiệm được phép; không tải dữ liệu cá nhân, địa chính chính thức hoặc bí mật lên demo.
 
-![OpenVietGIS attribute table — public data](apps/web-next/public/brand/product/attributes-clean.webp)
+![OpenVietGIS attribute table — public data](apps/frontend/public/brand/product/attributes-clean.webp)
 
 Bảng thuộc tính thật với dữ liệu Natural Earth; API kiểm thử, không phải dự án khách hàng.
 
@@ -44,7 +44,7 @@ Các artifact Preview chưa ký không phải bản Stable. Xem checksum, nguồ
 
 | Môi trường | Điểm vào trong mã nguồn |
 | --- | --- |
-| Web và Desktop Studio | Lệnh phát triển Web dùng [`apps/web-next`](apps/web-next). [Cấu hình Tauri](apps/desktop/src-tauri/tauri.conf.json) dùng bundle từ cùng ứng dụng. [`apps/frontend-lab`](apps/frontend-lab/README.md) là ứng viên DEV của SPEC 084. |
+| Web và Desktop Studio | Lệnh phát triển Web dùng [`apps/frontend`](apps/frontend). [Cấu hình Tauri](apps/desktop/src-tauri/tauri.conf.json) dùng bundle từ cùng ứng dụng. [`apps/frontend`](apps/frontend/FEATURE-PARITY.md) là package React duy nhất theo SPEC 084. |
 | Mobile | [Ứng dụng Flutter](apps/mobile-flutter/README.md) dùng các hợp đồng dùng chung và kết nối Rust qua [FFI](crates/ovg-mobile-ffi). |
 | Server | [Rust API](apps/api-rust) phục vụ HTTP với PostgreSQL/PostGIS. [MCP Rust](apps/mcp-rust) là tiến trình riêng. OpenAPI và các hợp đồng công khai nằm trong [`contracts`](contracts). |
 

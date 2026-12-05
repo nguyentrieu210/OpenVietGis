@@ -1,13 +1,13 @@
 import {test,expect} from "@playwright/test";
 import {readFileSync} from "node:fs";
-const manifest=JSON.parse(readFileSync("apps/web-next/dist/.vite/manifest.json","utf8"));
+const manifest=JSON.parse(readFileSync("apps/frontend/dist/.vite/manifest.json","utf8"));
 test("public landing does not request the protected GIS workspace or optional engines",async({page,context})=>{
  const loaded=new Set<string>();
  context.on("request",r=>loaded.add(new URL(r.url()).pathname));
  await page.goto("/");
  await expect(page.locator("main").getByRole("heading",{level:1})).toContainText(/Một nền tảng\.|One platform\./);
  await page.evaluate(async()=>{await navigator.serviceWorker.ready});
- const prohibited=["../frontend-lab/src/UnifiedWorkspace.tsx","../web-next/src/LiveApp.tsx","../web-next/src/TerrainEngineering.tsx","../web-next/src/processing/ProcessingModeler.tsx","../web-next/src/raster/RasterWorkbench.tsx"];
+ const prohibited=["src/compat/UnifiedWorkspace.tsx","src/LiveApp.tsx","src/TerrainEngineering.tsx","src/processing/ProcessingModeler.tsx","src/raster/RasterWorkbench.tsx"];
  for(const key of prohibited)expect(manifest[key]?.file,key+" must exist in build manifest").toBeTruthy();
  for(const k of prohibited) expect(loaded.has("/"+manifest[k].file),k).toBe(false);
  const cached=await page.evaluate(async()=>{
@@ -60,7 +60,7 @@ test("service-worker upgrade deletes only prior shell caches and preserves unrel
 
 test("special entry routes do not bootstrap the authenticated workspace",async({browser})=>{
  const m=manifest as Record<string,{file:string}>;
- const workspaceFiles=["../frontend-lab/src/UnifiedWorkspace.tsx","../web-next/src/LiveApp.tsx"].map(k=>m[k]?.file).filter(Boolean);
+ const workspaceFiles=["src/compat/UnifiedWorkspace.tsx","src/LiveApp.tsx"].map(k=>m[k]?.file).filter(Boolean);
  expect(workspaceFiles).toHaveLength(2);
  for(const query of ["?qgis_connect=1","?auth_complete=1","?marketplace=1","?developer=1"]){
    const context=await browser.newContext({baseURL:"https://127.0.0.1:5184",serviceWorkers:"block",ignoreHTTPSErrors:true}),loaded=new Set<string>();

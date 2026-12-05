@@ -4,7 +4,7 @@ import {createHash} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import {fileURLToPath} from "node:url";
 import assert from "node:assert/strict";
-import {blankDxf} from "../../../../apps/web-next/src/cad/native-dxf.ts";
+import {blankDxf} from "../../../../apps/frontend/src/cad/native-dxf.ts";
 const origin="http://127.0.0.1:5298",root=fileURLToPath(new URL("./",import.meta.url));
 const server=await createServer({root,server:{host:"127.0.0.1",port:5298,strictPort:true},configFile:false});
 await server.listen();

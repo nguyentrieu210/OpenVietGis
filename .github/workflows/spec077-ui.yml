@@ -2,7 +2,7 @@ name: SPEC 077 UI qualification
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ["packages/ui-react/**", "packages/ui-flutter/**", "packages/design-tokens/**", "apps/web-next/**", "specs/084-product-architecture/**", "pnpm-lock.yaml", ".github/workflows/spec077-ui.yml"]
+    paths: ["packages/ui-react/**", "packages/ui-flutter/**", "packages/design-tokens/**", "apps/frontend/**", "specs/084-product-architecture/**", "pnpm-lock.yaml", ".github/workflows/spec077-ui.yml"]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
@@ -29,12 +29,12 @@ jobs:
       - run: node packages/design-tokens/generate.mjs --check && node --test packages/design-tokens/test/tokens.test.mjs tools/tests/audit_frontend_077.test.mjs
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm --filter @openvietgis/ui-react typecheck && pnpm --filter @openvietgis/ui-react build && pnpm --filter @openvietgis/ui-react test
-      - run: pnpm --filter @openvietgis/web-next build && pnpm --filter @openvietgis/web-next test
+      - run: pnpm --filter @openvietgis/frontend build && pnpm --filter @openvietgis/frontend test
       - name: Web fixture screenshots and smoke
         shell: bash
         run: |
           set -euo pipefail
-          cd apps/web-next
+          cd apps/frontend
           pnpm exec vite preview --host 127.0.0.1 --port 4198 --strictPort > "$RUNNER_TEMP/spec077-server.log" 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
@@ -45,7 +45,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cd apps/web-next
+          cd apps/frontend
           pnpm exec vite . --host 127.0.0.1 --port 4199 --strictPort > "$RUNNER_TEMP/spec077-map.log" 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT

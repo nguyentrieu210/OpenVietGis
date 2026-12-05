@@ -1,7 +1,7 @@
 import {lazy, StrictMode, Suspense, useEffect, useState, type ReactNode} from "react";
 import {createBrowserRouter,RouterProvider,useLocation,Routes,Route} from "react-router-dom";
-import {SessionProvider} from "../../frontend-lab/src/session";
-import {desktopEntry,detachedEntry,entryRoute,registerOfflineShell} from "../../web-next/src/entry-route";
+import {SessionProvider} from "./compat/session";
+import {desktopEntry,detachedEntry,entryRoute,registerOfflineShell} from "./entry-route";
 import {createRoot} from "react-dom/client";
 import {ConfigProvider} from "@openvietgis/ui-react/arco";
 import {WorkbenchPanelBoundary} from "@openvietgis/ui-react/panel-boundary";
@@ -18,13 +18,13 @@ import {bindApplicationNavigation, handoffReturn, handoffRoute, isInvitationFrag
 import {captureQgisRequest} from "./features/collaboration/connectors/handoff-protocol";
 import type {Preferences} from "@openvietgis/ui-react/preferences/model";
 
-const Compat=lazy(()=>import("../../frontend-lab/src/CompatibilityRoutes").then(m=>({default:m.CompatibilityWebApplication})));
-const NativeApp=lazy(()=>import("../../frontend-lab/src/CompatibilityRoutes").then(m=>({default:m.NativeApplication})));
-const LegacyWorkspace=lazy(()=>import("../../frontend-lab/src/LegacyRestoreWorkspace"));
+const Compat=lazy(()=>import("./compat/CompatibilityRoutes").then(m=>({default:m.CompatibilityWebApplication})));
+const NativeApp=lazy(()=>import("./compat/CompatibilityRoutes").then(m=>({default:m.NativeApplication})));
+const LegacyWorkspace=lazy(()=>import("./compat/LegacyRestoreWorkspace"));
 const Invitation = lazy(() => import("./features/collaboration/handoffs").then(m => ({default: m.InvitationEntry})));
 const Native = lazy(() => import("./features/collaboration/handoffs").then(m => ({default: m.NativeEntry})));
 const Qgis = lazy(() => import("./features/collaboration/connectors").then(m => ({default: m.QgisHandoff})));
-const Offline = lazy(() => import("../../web-next/src/offline-entry"));
+const Offline = lazy(() => import("./offline-entry"));
 
 function QgisEntry({accountId, lang}: {accountId: string; lang: "vi" | "en"}) {
   const [request] = useState(captureQgisRequest);
@@ -113,7 +113,7 @@ async function start() {
     const params = new URLSearchParams(location.hash.slice(1));
     let valid = false;
     try {
-      const {readInvitation, clearInvitation} = await import("../../web-next/src/InviteFlow");
+      const {readInvitation, clearInvitation} = await import("./InviteFlow");
       if (window.top === window.self && window.isSecureContext && location.protocol === "https:" &&
           params.size === 3 && ["organization_id","invitation_id","secret"].every(k => params.getAll(k).length === 1)) valid = !!readInvitation();
       else clearInvitation();

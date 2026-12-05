@@ -1,8 +1,8 @@
 import {useEffect, useRef, useState} from "react";
 import {Button} from "@openvietgis/ui-react/arco";
 import {acceptInvitation} from "../../../../../packages/client-sdk/src/invitations";
-import {clearInvitation, readInvitation} from "../../../../web-next/src/InviteFlow";
-import {nativeConsentProfiles, type NativeConsent} from "../../../../web-next/src/native-consent";
+import {clearInvitation, readInvitation} from "../../InviteFlow";
+import {nativeConsentProfiles, type NativeConsent} from "../../native-consent";
 import {workspaceClient} from "../../project-data";
 import {openPath, projectPath} from "../../workspace-route";
 import {grantForActor, nativeGrantRouteAvailable} from "./native-handoff";

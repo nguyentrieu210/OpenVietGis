@@ -31,7 +31,7 @@ const compatibility=()=>({
  commandCatalogSha256:sha256(resolve(root,'packages/spatial-workspace/commands.json'))
 });
 const identity=(target,artifacts,release)=>{const pkg=JSON.parse(readFileSync(resolve(root,'package.json'),'utf8'));const commit=output('git',['rev-parse','HEAD']);const dirty=output('git',['status','--porcelain','--untracked-files=no']);const receipt={schema:4,product:'OpenVietGIS',target,release,host:{platform:platform(),arch:arch()},source:{commit,dirty:!!dirty},versions:{repository:pkg.version??'workspace',...compatibility()},artifacts:artifacts.map(digestPath),generatedAt:new Date().toISOString()};mkdirSync(resolve(root,'dist/artifact-identity'),{recursive:true});writeFileSync(resolve(root,`dist/artifact-identity/${target}.json`),JSON.stringify(receipt,null,2)+'\n');return receipt};
-const web=()=>{run('pnpm',['--filter','@openvietgis/web-next','build'],{VITE_OVG_DESKTOP:'0'});const version=JSON.parse(readFileSync(resolve(root,'apps/web-next/package.json'),'utf8')).version;const dest='dist/web';rmSync(resolve(root,dest),{recursive:true,force:true});cpSync(resolve(root,'apps/web-next/dist'),resolve(root,dest),{recursive:true});return identity('web',[dest],{productVersion:version,releaseClass:'deployment-assets',signing:'not-applicable'})};
+const web=()=>{run('pnpm',['--filter','@openvietgis/frontend','build'],{VITE_OVG_DESKTOP:'0'});const version=JSON.parse(readFileSync(resolve(root,'apps/frontend/package.json'),'utf8')).version;const dest='dist/web';rmSync(resolve(root,dest),{recursive:true,force:true});cpSync(resolve(root,'apps/frontend/dist'),resolve(root,dest),{recursive:true});return identity('web',[dest],{productVersion:version,releaseClass:'deployment-assets',signing:'not-applicable'})};
 const desktop=()=>{
  const tauriDir=resolve(root,'apps/desktop/src-tauri');
  const env={RUSTUP_TOOLCHAIN:'1.100.1'};
@@ -47,8 +47,8 @@ const desktop=()=>{
  const configs=['--config','tauri.package.conf.json'];
  if(features.length)configs.push('--features',features.join(','));
  if(nativeWebGpu)configs.push('--config','tauri.native-webgpu.conf.json');
- run('pnpm',['--filter','@openvietgis/web-next','build'],{VITE_OVG_DESKTOP:'1',VITE_OVG_NATIVE_WEBGPU:nativeWebGpu?'1':'0'});
- run('cargo',['tauri','icon',resolve(root,'apps/web-next/public/brand/ovg-icon-512.png'),'--output',resolve(tauriDir,'icons')],env,tauriDir);
+ run('pnpm',['--filter','@openvietgis/frontend','build'],{VITE_OVG_DESKTOP:'1',VITE_OVG_NATIVE_WEBGPU:nativeWebGpu?'1':'0'});
+ run('cargo',['tauri','icon',resolve(root,'apps/frontend/public/brand/ovg-desktop-icon-512.png'),'--output',resolve(tauriDir,'icons')],env,tauriDir);
  run('cargo',['tauri','build','--ci','--bundles',bundle,...configs],env,tauriDir);
  const cargo=readFileSync(resolve(tauriDir,'Cargo.toml'),'utf8');
  const version=cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1]??'unknown';

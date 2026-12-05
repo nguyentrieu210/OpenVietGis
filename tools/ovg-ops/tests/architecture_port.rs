@@ -64,7 +64,7 @@ fn rejects_package_to_app_import() {
     let dir = scratch("arch-pkg-app");
     write(
         &dir.join("packages/spatial-workspace/src/bad.ts"),
-        "import {X} from \"../../../apps/web-next/src/X\";",
+        "import {X} from \"../../../apps/frontend/src/X\";",
     );
     assert!(violations(&dir)
         .iter()
@@ -76,7 +76,7 @@ fn canonical_frontend_rejects_all_legacy_imports() {
     let dir = scratch("arch-legacy");
     let source = "const X = import(\"../../web/src/features/X\");";
     write(
-        &dir.join("apps/web-next/src/legacy-workbench-bridge.ts"),
+        &dir.join("apps/frontend/src/legacy-workbench-bridge.ts"),
         source,
     );
     let retired = |dir: &Path| {
@@ -86,7 +86,7 @@ fn canonical_frontend_rejects_all_legacy_imports() {
             .count()
     };
     assert_eq!(retired(&dir), 1);
-    write(&dir.join("apps/web-next/src/bad.ts"), source);
+    write(&dir.join("apps/frontend/src/bad.ts"), source);
     assert_eq!(retired(&dir), 2);
 }
 
@@ -95,7 +95,7 @@ fn reverse_frontend_dependency_rejected() {
     let dir = scratch("arch-reverse");
     write(
         &dir.join("apps/web/src/bad.ts"),
-        "import \"@openvietgis/web-next/src/X\";",
+        "import \"@openvietgis/frontend/src/X\";",
     );
     assert!(violations(&dir)
         .iter()
@@ -106,12 +106,12 @@ fn reverse_frontend_dependency_rejected() {
 fn public_sdk_and_test_fixture_allowed() {
     let dir = scratch("arch-sdk");
     write(
-        &dir.join("apps/web-next/src/valid.ts"),
+        &dir.join("apps/frontend/src/valid.ts"),
         "import {ApiClient} from \"@openvietgis/client-sdk\";",
     );
     write(
         &dir.join("packages/spatial-workspace/tests/browser/valid.ts"),
-        "import {X} from \"../../../../apps/web-next/src/X\";",
+        "import {X} from \"../../../../apps/frontend/src/X\";",
     );
     assert!(violations(&dir).is_empty());
 }
@@ -121,11 +121,11 @@ fn generic_module_glob_requires_discovery_gateway() {
     let dir = scratch("arch-glob");
     let source = "const x = import.meta.glob<Manifest>(\"../../../modules/*/manifest.json\");";
     write(
-        &dir.join("apps/web-next/src/official-module-registry.ts"),
+        &dir.join("apps/frontend/src/official-module-registry.ts"),
         source,
     );
     assert!(violations(&dir).is_empty());
-    write(&dir.join("apps/web-next/src/bad.ts"), source);
+    write(&dir.join("apps/frontend/src/bad.ts"), source);
     assert!(violations(&dir)
         .iter()
         .any(|v| v.contains("references vertical module code")));

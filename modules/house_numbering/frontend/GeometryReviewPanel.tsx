@@ -1,4 +1,4 @@
-import {uiConfirm} from "../../../apps/web-next/src/ui-dialog";
+import {uiConfirm} from "../../../apps/frontend/src/ui-dialog";
 import {useEffect,useState} from "react";
 import {AddressVerificationPanel} from "./AddressVerificationPanel";
 import {VerifiedLinkPanel} from "./VerifiedLinkPanel";

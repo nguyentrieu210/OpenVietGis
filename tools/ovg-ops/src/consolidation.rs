@@ -303,7 +303,7 @@ pub fn candidate_manifest_with(
     }
     Ok(J::obj(vec![
         ("source_sha", J::s(&source)),
-        ("frontend", J::s("apps/web-next")),
+        ("frontend", J::s("apps/frontend")),
         ("backend", J::s("apps/api-rust")),
         ("mcp", J::s("apps/mcp-rust")),
         ("migration_graph_head", J::s(migration_head)),

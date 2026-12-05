@@ -1,5 +1,5 @@
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
-import type {PackageRecord} from "../../apps/web-next/src/workbenches/features/offline/offline-store";
+import type {PackageRecord} from "../../apps/frontend/src/workbenches/features/offline/offline-store";
 
 export const offlineEntry = "/offline-field/10000000-0000-4000-8000-000000000001/20000000-0000-4000-8000-000000000001#package=p1";
 export async function configure(request:APIRequestContext,patch:Record<string,unknown>){

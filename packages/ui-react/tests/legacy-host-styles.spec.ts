@@ -10,12 +10,12 @@ async function styles(page:import('@playwright/test').Page){
   'packages/ui-react/node_modules/@arco-design/web-react/dist/css/arco.css',
   'packages/design-tokens/generated/arco-foundations.css',
   'packages/design-tokens/workbench.css',
-  'apps/web-next/src/style.css',
+  'apps/frontend/src/style.css',
   'packages/ui-react/src/preferences/styles.css',
   'packages/ui-react/src/styles.css',
   'packages/ui-react/src/workbench/styles/qgis-theme.css',
   'packages/ui-react/src/workbench/styles/ui-density.css',
-  'apps/web-next/src/desktop/desktop.css'
+  'apps/frontend/src/desktop/desktop.css'
  ])await page.addStyleTag({content:read(path)});
 }
 for(const theme of ['light','dark'] as const)test(`legacy hosts retain shared component ownership in ${theme}`,async({page})=>{
