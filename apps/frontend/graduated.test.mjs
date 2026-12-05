@@ -35,3 +35,22 @@ test("custom class colors persist, invalid keys ignored and legend uses same col
  assert.equal(gradColor(3,ramp),"#bdbdbd");
  assert.equal(gradLegend([],ramp)[1].color,"#00ff00");
 });
+
+import {isGradMode,validBreaks as validEdges} from "./src/symbology/graduated.ts";
+test("SPEC 093: natural breaks, standard deviation and pretty classes",()=>{
+ assert.deepEqual(computeBreaks([22,1,2,3,10,11,12,20,21],3,"jenks"),[1,3,12,22]);
+ // Large inputs are sampled (min and max kept) and still separate clusters.
+ const big=Array.from({length:5000},(_,i)=>[i/100,100+i/100,500+i/100][i%3]);
+ const j=computeBreaks(big,3,"jenks");assert.equal(j.length,4);assert.equal(j[0],0);assert.equal(j[3],549.97);
+ assert.ok(j[1]<100&&j[2]>=100&&j[2]<500,"one break per gap: "+j);
+ const s=computeBreaks([1,2,3,4,5,6,7,8,9,10],5,"stddev");
+ assert.equal(s[0],1);assert.equal(s.at(-1),10);assert.ok(s.length<=6&&s.includes(5.5),"mean is a break: "+s);
+ assert.deepEqual(computeBreaks([3,47,88,120],5,"pretty"),[0,50,100,150]);
+ assert.deepEqual(computeBreaks([0.013,0.27],4,"pretty"),[0,0.1,0.2,0.3]);
+ for(const mode of ["equal","quantile","jenks","stddev","pretty"]){
+  assert.ok(isGradMode(mode));
+  const b=computeBreaks(Array.from({length:300},(_,i)=>Math.sin(i)*1000+i),9,mode);
+  assert.ok(validEdges(b)&&b.length<=10,mode+" gives at most 9 increasing classes: "+b);
+ }
+ assert.equal(isGradMode("natural"),false);
+});

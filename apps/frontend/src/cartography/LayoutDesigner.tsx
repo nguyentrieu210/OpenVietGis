@@ -6,6 +6,7 @@ import {ApiClient,ApiError,loadCsrfToken,getCurrentUser,getEffectivePermissions,
 import {captureFrame,currentCamera,svgCanvas,layoutSvgBlob,pngFromCanvas,pdfFromCanvas,pdfImagePage,pdfFromPages,type PdfImagePage,saveBlob,type Camera,type Shot} from "./LayoutRender";
 import "./layout-designer.css";
 import {layoutLegend} from "./layout-legend";
+import {SymbolGlyph} from "../symbology/SymbolGlyph";
 import type {StudioRow} from "../studio-contract";
 import type {LayerView} from "../LayerProperties";
 import {ATLAS_LIMIT,atlasLayer,atlasReadable,atlasFeatures,atlasCamera,atlasText,layerPin} from "./layout-atlas";
@@ -137,7 +138,7 @@ export function LayoutDesigner({rows,views,map,layers,styleFor,close,client,org,
    const entries=layoutLegend(layers,rows,views,l=>styleFor(l).color,(atlasDoc?.items??doc.items).find(m=>m.kind==="map")?.camera?.zoom);
    let y=i.font_size+2,overflow=false;const groups=[];
    for(const e of entries){const txt=fitText(e.text,i.w-(e.color?10:4),i.font_size),need=Math.max(5,txt.length*i.font_size*1.2+1);if(y+need>i.h-5){overflow=true;break}const pos=y;y+=need;
-    groups.push(<g key={e.id}>{e.color&&(e.family==="Point"?<circle cx={4.5} cy={pos+2.5} r={1.6} fill={e.color}/>:e.family==="LineString"?<path d={`M2 ${pos+3} L7 ${pos+1}`} stroke={e.color} strokeWidth=".8"/>:<rect x={2} y={pos+1} width={5} height={3.5} fill={e.color} stroke="#415a55" strokeWidth=".2"/>)}{txt.map((t,j)=><text key={j} x={e.color?9:2} y={pos+i.font_size+j*i.font_size*1.2} fontSize={i.font_size} fontWeight={e.heading?"bold":"normal"} fill={i.color}>{t}</text>)}</g>)
+    groups.push(<g key={e.id}>{e.color&&(e.symbols?<SymbolGlyph family={e.family} color={e.color} x={2} y={pos+.5} w={5} h={4} width={.8} {...e.symbols}/>:e.family==="Point"?<circle cx={4.5} cy={pos+2.5} r={1.6} fill={e.color}/>:e.family==="LineString"?<path d={`M2 ${pos+3} L7 ${pos+1}`} stroke={e.color} strokeWidth=".8"/>:<rect x={2} y={pos+1} width={5} height={3.5} fill={e.color} stroke="#415a55" strokeWidth=".2"/>)}{txt.map((t,j)=><text key={j} x={e.color?9:2} y={pos+i.font_size+j*i.font_size*1.2} fontSize={i.font_size} fontWeight={e.heading?"bold":"normal"} fill={i.color}>{t}</text>)}</g>)
    }return <>{textBox({...i,h:i.font_size+3},i.text||"CHÚ GIẢI")}{groups}{overflow&&<text x={2} y={i.h-1.5} fontSize={2.5} fill={i.color}>… Còn ký hiệu</text>}</>
   }
   if(i.kind==="north"){const t=Math.min(i.w,i.h)*.6;return <g transform={`translate(${i.w/2} ${i.h/2}) rotate(${-(s?.bearing??linked?.camera?.bearing??0)})`}><text y={-t*.7} textAnchor="middle" fontSize={Math.min(5,t*.32)} fontWeight="bold" fill={i.color}>N</text><path d={`M0 ${-t*.5} L${t*.28} ${t*.45} L0 ${t*.22} L${-t*.28} ${t*.45} Z`} fill={i.color}/></g>}
