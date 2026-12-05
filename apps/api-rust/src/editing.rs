@@ -70,6 +70,10 @@ pub(crate) fn router() -> Router<AppState> {
             &format!("{PROJECT}/sources/{{source_id}}/field-calculation"),
             post(calculate_field),
         )
+        .route(
+            &format!("{PROJECT}/sources/{{source_id}}/topology-errors"),
+            get(topology_errors),
+        )
         .route(&format!("{PROJECT}/editing/snap"), post(compute_snap))
         .route(
             &format!("{PROJECT}/editing/capabilities"),
@@ -413,6 +417,23 @@ async fn rule_violations(
     };
     let source = Uuid::parse_str(&source).map_err(|_| EditError::InvalidRequest)?;
     let result = scope.rule_violations(source).await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+/// SPEC 092 on-demand check of a layer's saved topology rules, with safe fix proposals.
+async fn topology_errors(
+    State(state): State<AppState>,
+    Path((organization, project, source)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let (mut parts, _) = request.into_parts();
+    let actor = authenticate_actor(&state, &mut parts, &organization).await?;
+    let Some(mut scope) = open(&state, &actor, &organization, &project, Guard::Read).await? else {
+        return Err(EditError::InvalidRequest.into());
+    };
+    let source = Uuid::parse_str(&source).map_err(|_| EditError::InvalidRequest)?;
+    let result = scope.topology_errors(source).await?;
     scope.commit().await?;
     Ok(Json(result))
 }

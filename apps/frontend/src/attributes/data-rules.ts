@@ -72,3 +72,12 @@ export function fieldChoices(doc:RulesDocument|null|undefined,source:string,fiel
  const domain=fieldDomain(doc,source,fields,values,fieldId);
  return domain?.kind==="coded"?pick(domain.codes??[]):undefined;
 }
+
+export const TOPOLOGY_KINDS=[
+ {kind:"must_not_overlap",label:"Không chồng lấn nhau",families:["Polygon"]},
+ {kind:"must_not_have_gaps",label:"Không để khe hở trong lớp tham chiếu",families:["Polygon"]},
+ {kind:"must_be_covered_by",label:"Nằm trong lớp tham chiếu",families:["Polygon","LineString","Point"]},
+ {kind:"endpoints_must_be_snapped",label:"Đầu mút phải bắt dính",families:["LineString"]},
+] as const;
+export type TopologyFix={feature_id:string;geometry:Record<string,unknown>};
+export type TopologyReport={source_id:string;content_revision:string;rules:{id:string;kind:string;at_commit:boolean;count:number;truncated:boolean}[];items:{rule:string;kind:string;feature_id:string|null;other:string|null;message:string;geometry:unknown;fix:TopologyFix|null}[]};

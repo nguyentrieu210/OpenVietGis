@@ -206,6 +206,10 @@ impl Fixture {
     }
 
     async fn commit(&self, operations: Vec<Value>) -> Result<Value, EditError> {
+        self.commit_to(self.source, operations).await
+    }
+
+    async fn commit_to(&self, source: Uuid, operations: Vec<Value>) -> Result<Value, EditError> {
         let mut scope = self.scope(Guard::ScopedAllowed).await;
         let (content, schema): (String, String) = sqlx::query_as(
             "SELECT content_revision, schema_revision FROM spatial.data_sources
@@ -213,7 +217,7 @@ impl Fixture {
         )
         .bind(self.org)
         .bind(self.project)
-        .bind(self.source)
+        .bind(source)
         .fetch_one(&mut **scope.tx_mut())
         .await
         .unwrap();
@@ -223,7 +227,7 @@ impl Fixture {
             "operations": operations,
         }))
         .unwrap();
-        match scope.commit_changeset(self.source, request).await {
+        match scope.commit_changeset(source, request).await {
             Ok(value) => {
                 scope.commit().await.unwrap();
                 Ok(value)
@@ -538,4 +542,110 @@ async fn field_calculation_runs_on_the_server_in_chunked_changesets() {
         .unwrap_err();
     assert_eq!(code(&error), "DATA_RULE_VIOLATION");
     assert_eq!(f.stored("t00005").await.unwrap().0["so_to"], 6);
+}
+
+impl Fixture {
+    /// A second manual Polygon layer in the same project (a commune boundary).
+    async fn boundary_layer(&self) -> Uuid {
+        let mut read =
+            ProjectRead::begin_edit(&self.pool, self.org, self.project, self.actor, self.session)
+                .await
+                .unwrap();
+        let created = read
+            .create_manual_layer(Uuid::new_v4(), "Ranh giới xã", "Polygon", &[], "SPEC092")
+            .await
+            .unwrap();
+        read.commit().await.unwrap();
+        created["source_id"].as_str().unwrap().parse().unwrap()
+    }
+
+    async fn topology(&self) -> Value {
+        let mut scope = self.scope(Guard::Read).await;
+        let report = scope.topology_errors(self.source).await.unwrap();
+        scope.commit().await.unwrap();
+        report
+    }
+}
+
+fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Value {
+    json!({"type": "Polygon", "coordinates": [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]})
+}
+
+fn parcel(feature: &str, geometry: Value) -> Value {
+    json!({"op_type": "create", "feature_id": feature, "geometry": geometry, "properties": {}})
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated migrated PostgreSQL database"]
+async fn topology_rules_check_on_demand_and_at_commit_with_safe_fixes() {
+    let f = fixture().await;
+    let boundary = f.boundary_layer().await;
+    f.commit_to(
+        boundary,
+        vec![parcel("xa", rect(105.8, 21.0, 105.801, 21.001))],
+    )
+    .await
+    .unwrap();
+    // p2 overlaps p1 by a strip and leaves a gap in the boundary's top-right corner.
+    f.commit(vec![
+        parcel("p1", rect(105.8, 21.0, 105.8006, 21.001)),
+        parcel("p2", rect(105.8005, 21.0, 105.801, 21.0008)),
+    ])
+    .await
+    .unwrap();
+    let document = json!({"sources": {f.source.to_string(): {"topology_rules": [
+        {"id": "khong_chong", "kind": "must_not_overlap", "at_commit": true},
+        {"id": "trong_ranh", "kind": "must_be_covered_by", "reference_source_id": boundary,
+         "at_commit": true},
+        {"id": "khong_ho", "kind": "must_not_have_gaps", "reference_source_id": boundary}
+    ]}}});
+    let mut gaps_at_commit = document.clone();
+    gaps_at_commit["sources"][f.source.to_string()]["topology_rules"][2]["at_commit"] = json!(true);
+    assert_eq!(
+        code(&f.put_rules(0, gaps_at_commit).await.unwrap_err()),
+        "INVALID_DATA_RULES"
+    );
+    f.put_rules(0, document).await.unwrap();
+
+    let report = f.topology().await;
+    let items = report["items"].as_array().unwrap();
+    let overlap = items.iter().find(|i| i["rule"] == "khong_chong").unwrap();
+    assert_eq!(
+        (&overlap["feature_id"], &overlap["other"]),
+        (&json!("p1"), &json!("p2"))
+    );
+    assert_eq!(overlap["fix"]["feature_id"], "p2");
+    assert_eq!(overlap["fix"]["geometry"]["type"], "Polygon");
+    let gap = items.iter().find(|i| i["rule"] == "khong_ho").unwrap();
+    assert_eq!(gap["fix"]["feature_id"], "p2", "{report}");
+    assert!(!items.iter().any(|i| i["rule"] == "trong_ranh"), "{report}");
+
+    // At commit: a new overlap and a parcel outside the boundary are refused.
+    let error = f
+        .commit(vec![parcel(
+            "p3",
+            rect(105.8001, 21.0001, 105.8002, 21.0002),
+        )])
+        .await
+        .unwrap_err();
+    assert_eq!(violated(&error), ["topology:khong_chong"]);
+    let error = f
+        .commit(vec![parcel("p4", rect(105.802, 21.0, 105.8021, 21.0001))])
+        .await
+        .unwrap_err();
+    assert_eq!(violated(&error), ["topology:trong_ranh"]);
+
+    // The proposed fixes go through the ordinary commit path and clear both errors.
+    let update = |fix: &Value| json!({"op_type": "update", "feature_id": fix["feature_id"], "geometry": fix["geometry"]});
+    f.commit(vec![update(&overlap["fix"])]).await.unwrap();
+    let report = f.topology().await;
+    let items = report["items"].as_array().unwrap();
+    assert!(
+        !items.iter().any(|i| i["rule"] == "khong_chong"),
+        "{report}"
+    );
+    let gap = items.iter().find(|i| i["rule"] == "khong_ho").unwrap();
+    f.commit(vec![update(&gap["fix"])]).await.unwrap();
+    let report = f.topology().await;
+    assert_eq!(report["items"], json!([]), "{report}");
 }

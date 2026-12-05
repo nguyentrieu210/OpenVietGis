@@ -503,6 +503,13 @@ fn compile_source(
                 rule.id
             ));
         }
+        if rule.at_commit && rule.kind == "must_not_have_gaps" {
+            // A gap is a property of the whole layer, not of the features one changeset touches.
+            return Err(format!(
+                "quy tắc topology '{}': kiểm tra khe hở chỉ chạy theo yêu cầu, không khi lưu",
+                rule.id
+            ));
+        }
     }
     Ok(Compiled {
         domains,
@@ -673,7 +680,7 @@ impl Compiled {
     }
 }
 
-fn violation_error(violations: Vec<Violation>) -> EditError {
+pub(super) fn violation_error(violations: Vec<Violation>) -> EditError {
     let summary: Vec<String> = violations
         .iter()
         .take(3)
@@ -925,19 +932,22 @@ impl EditScope<'_> {
                 }
                 if let Some(reference) = rule.reference_source_id {
                     let ok: bool = sqlx::query_scalar(
-                        "SELECT EXISTS (SELECT 1 FROM spatial.data_sources
-                          WHERE organization_id=$1 AND project_id=$2 AND id=$3
-                            AND lifecycle='active' AND geometry_family='Polygon')",
+                        "SELECT EXISTS (SELECT 1 FROM spatial.data_sources r
+                          WHERE r.organization_id=$1 AND r.project_id=$2 AND r.id=$3
+                            AND r.lifecycle='active' AND r.geometry_family='Polygon'
+                            AND r.stored_crs=(SELECT s.stored_crs FROM spatial.data_sources s
+                              WHERE s.organization_id=$1 AND s.project_id=$2 AND s.id=$4))",
                     )
                     .bind(self.organization_id())
                     .bind(self.project_id())
                     .bind(reference)
+                    .bind(source)
                     .fetch_one(&mut **self.tx_mut())
                     .await
                     .map_err(db_error)?;
                     if !ok || reference == *source {
                         return Err(invalid(format!(
-                            "quy tắc topology '{}': lớp tham chiếu phải là lớp vùng khác trong dự án",
+                            "quy tắc topology '{}': lớp tham chiếu phải là lớp vùng khác trong dự án, cùng CRS lưu trữ",
                             rule.id
                         )));
                     }

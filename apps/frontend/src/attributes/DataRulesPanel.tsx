@@ -1,6 +1,8 @@
 import {useEffect,useState} from "react";
 import {ApiError,loadCsrfToken,projectApiPath,type ApiClient,type SpatialLayer} from "@openvietgis/client-sdk";
-import {expressionProblem,type AttributeRule,type RuleDomain,type RulesDocument,type RuleViolation,type Scalar,type SourceRules} from "./data-rules";
+import {expressionProblem,TOPOLOGY_KINDS,type AttributeRule,type RuleDomain,type RulesDocument,type RuleViolation,type Scalar,type SourceRules,type TopologyReport,type TopologyRule} from "./data-rules";
+import {commitVerifiedEdit} from "../platform/web";
+import {serverReasons} from "../api-error-message";
 
 const rulesPath=(org:string,pid:string)=>projectApiPath(org,pid)+"/editing/rules";
 type Loaded={key:string;revision:number;document:RulesDocument|null;error:string};
@@ -26,7 +28,7 @@ async function serverMessage(e:unknown){
 function typed(fieldType:string,raw:string):Scalar{const s=raw.trim();return fieldType==="integer"?Number(s):s}
 const lines=(text:string)=>text.split("\n").map(l=>l.trim()).filter(Boolean).map(l=>{const [code,...label]=l.split("|");return {code:code!.trim(),label:label.join("|").trim()}});
 
-export function DataRulesPanel({client,org,pid,layer,canManage}:{client:ApiClient;org:string;pid:string;layer:SpatialLayer;canManage:boolean}){
+export function DataRulesPanel({client,org,pid,layer,layers,canManage,canEdit,changed}:{client:ApiClient;org:string;pid:string;layer:SpatialLayer;layers:SpatialLayer[];canManage:boolean;canEdit:boolean;changed:()=>void}){
  const [reload,setReload]=useState(0),loaded=useDataRules(client,org,pid,true,reload);
  const [draft,setDraft]=useState<RulesDocument|null>(null),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false);
  const [violations,setViolations]=useState<{items:RuleViolation[];scanned:number;truncated:boolean}|null>(null);
@@ -36,6 +38,31 @@ export function DataRulesPanel({client,org,pid,layer,canManage}:{client:ApiClien
  const [domain,setDomain]=useState({id:"",name:"",field_type:"text",kind:"coded" as RuleDomain["kind"],codes:"",min:"",max:""});
  const [rule,setRule]=useState({id:"",name:"",kind:"constraint" as AttributeRule["kind"],field:"",expression:"",message:""});
  const [json,setJson]=useState<string|null>(null);
+ const [topoRule,setTopoRule]=useState({id:"",kind:"must_not_overlap",reference:"",at_commit:true});
+ const [topology,setTopology]=useState<{pin:string;report:TopologyReport}|null>(null);
+ const needsReference=topoRule.kind==="must_not_have_gaps"||topoRule.kind==="must_be_covered_by",family=layer.source.schema.geometry_family;
+ const kinds=TOPOLOGY_KINDS.filter(k=>(k.families as readonly string[]).includes(family??""));
+ function addTopology(){
+  if(!topoRule.id.trim()||needsReference&&!topoRule.reference){setNotice("Nhập mã quy tắc topology và chọn lớp tham chiếu nếu cần.");return}
+  const next:TopologyRule={id:topoRule.id.trim(),kind:topoRule.kind,...(needsReference?{reference_source_id:topoRule.reference}:{}),at_commit:topoRule.kind!=="must_not_have_gaps"&&topoRule.at_commit};
+  setSection({...section,topology_rules:[...(section.topology_rules??[]).filter(r=>r.id!==next.id),next]});
+ }
+ async function checkTopology(){
+  setBusy(true);setNotice("");
+  try{setTopology({pin:layer.source.content_revision,report:await client.request<TopologyReport>(projectApiPath(org,pid)+"/sources/"+encodeURIComponent(src)+"/topology-errors")})}
+  catch(e){setNotice(await serverMessage(e))}finally{setBusy(false)}
+ }
+ const report=topology?.pin===layer.source.content_revision?topology.report:null;
+ // One fix per feature: proposals are computed from the current geometry, so the second fix of a feature waits for a new check.
+ const fixes=[...new Map((report?.items??[]).filter(i=>i.fix).map(i=>[i.fix!.feature_id,i.fix!] as const)).values()];
+ async function applyFixes(){
+  setBusy(true);setNotice("");
+  try{
+   const csrf=await loadCsrfToken(client);
+   await commitVerifiedEdit(client,org,pid,src,{operation_id:crypto.randomUUID(),base_content_revision:layer.source.content_revision,base_schema_revision:layer.source.schema_revision,summary:"Sửa topology tự động ("+fixes.length+" đối tượng)",operations:fixes.map(x=>({op_type:"update" as const,feature_id:x.feature_id,geometry:x.geometry}))},csrf);
+   setTopology(null);setNotice("Đã áp dụng "+fixes.length+" sửa topology. Kiểm tra lại để xem lỗi còn lại.");changed();
+  }catch(e){setNotice(e instanceof ApiError?serverReasons.get(e)??await serverMessage(e):await serverMessage(e))}finally{setBusy(false)}
+ }
  const ids=fields.map(f=>f.field_id),ruleError=rule.expression?expressionProblem(rule.expression,ids):"";
  function addDomain(){
   if(!domain.id.trim()||!domain.name.trim()){setNotice("Nhập mã và tên miền.");return}
@@ -101,14 +128,25 @@ export function DataRulesPanel({client,org,pid,layer,canManage}:{client:ApiClien
    <small>$area, $length, $perimeter (m/m² trên ellipsoid với EPSG:4326, đơn vị CRS với lớp khác), $x, $y, $centroid_x, $centroid_y, $area_ellipsoid… do máy chủ tính bằng PostGIS.</small>
    <button type="button" onClick={addRule}>Thêm / thay quy tắc</button>
   </fieldset>
+  <fieldset disabled={!canManage||busy}><legend>Quy tắc topology</legend>
+   {(section.topology_rules??[]).map(r=><div key={r.id}><span>{TOPOLOGY_KINDS.find(k=>k.kind===r.kind)?.label??r.kind}{r.reference_source_id?" · "+(layers.find(l=>l.source_id===r.reference_source_id)?.name??r.reference_source_id):""}{r.at_commit?" · kiểm tra khi lưu":" · theo yêu cầu"} ({r.id})</span> <button type="button" onClick={()=>setSection({...section,topology_rules:(section.topology_rules??[]).filter(x=>x.id!==r.id)})}>Bỏ</button></div>)}
+   <label>Mã quy tắc<input value={topoRule.id} maxLength={64} placeholder="khong_chong_lan" onChange={e=>setTopoRule({...topoRule,id:e.target.value})}/></label>
+   <label>Loại<select value={topoRule.kind} onChange={e=>setTopoRule({...topoRule,kind:e.target.value})}>{kinds.map(k=><option key={k.kind} value={k.kind}>{k.label}</option>)}</select></label>
+   {needsReference&&<label>Lớp tham chiếu (vùng)<select value={topoRule.reference} onChange={e=>setTopoRule({...topoRule,reference:e.target.value})}><option value="">Chọn lớp</option>{layers.filter(l=>l.source_id!==src&&l.source.schema.geometry_family==="Polygon").map(l=><option key={l.source_id} value={l.source_id}>{l.name}</option>)}</select></label>}
+   <label><input type="checkbox" checked={topoRule.kind!=="must_not_have_gaps"&&topoRule.at_commit} disabled={topoRule.kind==="must_not_have_gaps"} onChange={e=>setTopoRule({...topoRule,at_commit:e.target.checked})}/> Kiểm tra khi lưu (khe hở chỉ kiểm tra theo yêu cầu)</label>
+   <button type="button" disabled={!kinds.some(k=>k.kind===topoRule.kind)} onClick={addTopology}>Thêm / thay quy tắc topology</button>
+  </fieldset>
   <details><summary>JSON nâng cao của lớp (defaults, miền theo phân loại, topology)</summary>
    <textarea rows={8} aria-label="JSON quy tắc của lớp" disabled={!canManage||busy} value={json??JSON.stringify(section,null,1)} onChange={e=>setJson(e.target.value)}/>
    <button type="button" disabled={!canManage||busy||json===null} onClick={()=>{try{const v=JSON.parse(json??"{}");if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Cần một đối tượng JSON.");setSection(v as SourceRules);setJson(null)}catch(e){setNotice(e instanceof Error?e.message:String(e))}}}>Áp dụng JSON vào bản nháp</button>
   </details>
-  <div><button type="button" className="primary" disabled={!canManage||busy||!draft} onClick={()=>void save()}>Lưu quy tắc</button> <button type="button" disabled={busy||!draft} onClick={()=>{setDraft(null);setJson(null);setNotice("")}}>Bỏ bản nháp</button> <button type="button" disabled={busy} onClick={()=>void audit()}>Kiểm tra dữ liệu hiện có</button></div>
+  <div><button type="button" className="primary" disabled={!canManage||busy||!draft} onClick={()=>void save()}>Lưu quy tắc</button> <button type="button" disabled={busy||!draft} onClick={()=>{setDraft(null);setJson(null);setNotice("")}}>Bỏ bản nháp</button> <button type="button" disabled={busy} onClick={()=>void audit()}>Kiểm tra dữ liệu hiện có</button> <button type="button" disabled={busy||!section.topology_rules?.length} onClick={()=>void checkTopology()}>Kiểm tra topology</button></div>
   {!canManage&&<small>Cần quyền quản lý dự án để sửa quy tắc.</small>}
   {notice&&<p role="status">{notice}</p>}
   {violations&&<div role="region" aria-label="Vi phạm quy tắc dữ liệu"><p>Đã quét {violations.scanned} đối tượng · {violations.items.length} vi phạm{violations.truncated?" (danh sách bị cắt bớt)":""}.</p>
    {!!violations.items.length&&<table className="lp-fields"><thead><tr><th>Đối tượng</th><th>Quy tắc</th><th>Trường</th><th>Chi tiết</th></tr></thead><tbody>{violations.items.map((v,i)=><tr key={i}><td>{v.feature_id}</td><td>{v.rule}</td><td>{v.field??"—"}</td><td>{v.message}</td></tr>)}</tbody></table>}</div>}
+  {report&&<div role="region" aria-label="Lỗi topology"><p>{report.rules.map(r=>(TOPOLOGY_KINDS.find(k=>k.kind===r.kind)?.label??r.kind)+": "+r.count+(r.truncated?"+":"")).join(" · ")||"Chưa có quy tắc topology."}</p>
+   {!!report.items.length&&<table className="lp-fields"><thead><tr><th>Quy tắc</th><th>Đối tượng</th><th>Chi tiết</th><th>Sửa an toàn</th></tr></thead><tbody>{report.items.slice(0,200).map((v,i)=><tr key={i}><td>{v.rule}</td><td>{v.feature_id??"—"}{v.other?" · "+v.other:""}</td><td>{v.message}</td><td>{v.fix?"Sửa "+v.fix.feature_id:"—"}</td></tr>)}</tbody></table>}
+   {!!fixes.length&&(layer.source.stored_crs?.code===4326?<button type="button" disabled={busy||!canEdit} onClick={()=>void applyFixes()}>Áp dụng {fixes.length} sửa an toàn (một changeset, có thể hoàn tác)</button>:<small>Sửa tự động hiện chỉ hỗ trợ lớp lưu EPSG:4326.</small>)}</div>}
  </details>;
 }
