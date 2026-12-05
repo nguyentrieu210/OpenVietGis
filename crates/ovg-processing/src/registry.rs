@@ -23,6 +23,76 @@ pub enum AlgorithmId {
     Union,
     Reproject,
     SpatialJoin,
+    SymmetricDifference,
+    MergeLayers,
+    Centroids,
+    ConvexHull,
+    Simplify,
+    Smooth,
+    Densify,
+    LineIntersections,
+    CountPointsInPolygon,
+    NearestNeighbour,
+    PointsAlongLines,
+    LocatePointsOnLines,
+    Dbscan,
+    Kmeans,
+}
+
+const ANY: &[&str] = &["Point", "LineString", "Polygon"];
+const SHAPES: &[&str] = &["LineString", "Polygon"];
+
+impl AlgorithmId {
+    /// Whether the job takes a second layer as `overlay_layer_id`.
+    #[must_use]
+    pub const fn requires_overlay(self) -> bool {
+        self.families().1.is_some()
+    }
+
+    /// Accepted input and overlay families; an empty overlay list means "same as input".
+    const fn families(self) -> (&'static [&'static str], Option<&'static [&'static str]>) {
+        match self {
+            Self::Buffer | Self::Dissolve | Self::Reproject | Self::Centroids => (ANY, None),
+            Self::Clip | Self::Difference | Self::Intersection => (ANY, Some(&["Polygon"])),
+            Self::Union | Self::SymmetricDifference => (&["Polygon"], Some(&["Polygon"])),
+            Self::SpatialJoin | Self::NearestNeighbour => (ANY, Some(ANY)),
+            Self::MergeLayers => (ANY, Some(&[])),
+            Self::ConvexHull | Self::Simplify | Self::Smooth | Self::Densify => (SHAPES, None),
+            Self::LineIntersections => (&["LineString"], Some(&["LineString"])),
+            Self::CountPointsInPolygon => (&["Polygon"], Some(&["Point"])),
+            Self::PointsAlongLines => (&["LineString"], None),
+            Self::LocatePointsOnLines => (&["Point"], Some(&["LineString"])),
+            Self::Dbscan | Self::Kmeans => (&["Point"], None),
+        }
+    }
+
+    /// Boundary check on single-part families (`Point`, `LineString`, `Polygon`) for both hosts.
+    #[must_use]
+    pub fn accepts_families(self, input: &str, overlay: Option<&str>) -> bool {
+        let (inputs, overlays) = self.families();
+        inputs.contains(&input)
+            && match (overlays, overlay) {
+                (None, None) => true,
+                (Some([]), Some(family)) => family == input,
+                (Some(allowed), Some(family)) => allowed.contains(&family),
+                _ => false,
+            }
+    }
+
+    /// Output family; `None` keeps the input family.
+    #[must_use]
+    pub const fn output_family(self) -> Option<&'static str> {
+        match self {
+            Self::Buffer | Self::Union | Self::SymmetricDifference | Self::ConvexHull => {
+                Some("Polygon")
+            }
+            Self::Centroids
+            | Self::LineIntersections
+            | Self::PointsAlongLines
+            | Self::LocatePointsOnLines => Some("Point"),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -38,10 +108,36 @@ pub struct AlgorithmDescriptor {
     pub parameters_schema: Value,
 }
 
-/// Descriptors in the order returned by the existing processing catalog.
+fn analysis(
+    id: AlgorithmId,
+    capabilities: &'static [&'static str],
+    name: &'static str,
+    description: &'static str,
+    parameters_schema: Value,
+) -> AlgorithmDescriptor {
+    AlgorithmDescriptor {
+        id,
+        provider_id: "openvietgis",
+        provider_name: "OpenVietGIS Core",
+        category: "vector",
+        capabilities,
+        name,
+        description,
+        required_inputs: if id.requires_overlay() {
+            &["input_layer_id", "overlay_layer_id"]
+        } else {
+            &["input_layer_id"]
+        },
+        parameters_schema,
+    }
+}
+
+const CRS_LENGTH: f64 = 1_000_000.0;
+
+/// Descriptors in the order returned by the existing processing catalog; SPEC 089 tools follow.
 #[must_use]
-pub fn algorithm_registry() -> [AlgorithmDescriptor; 8] {
-    [
+pub fn algorithm_registry() -> Vec<AlgorithmDescriptor> {
+    vec![
         AlgorithmDescriptor {
             id: AlgorithmId::Buffer,
             provider_id: "openvietgis",
@@ -148,6 +244,107 @@ pub fn algorithm_registry() -> [AlgorithmDescriptor; 8] {
                 "match_mode":{"type":"string","enum":["all","first"],"default":"all"}
             }),
         },
+        analysis(
+            AlgorithmId::SymmetricDifference,
+            &["vector.read", "geometry.symmetric_difference", "vector.overlay"],
+            "Symmetric Difference",
+            "Polygon parts covered by exactly one of the two layers, with both schemas and feature lineage.",
+            json!({}),
+        ),
+        analysis(
+            AlgorithmId::MergeLayers,
+            &["vector.read", "vector.merge", "vector.overlay"],
+            "Merge Vector Layers",
+            "Appends two layers of the same geometry family; the second layer is reprojected to the input CRS. Keeps both schemas.",
+            json!({}),
+        ),
+        analysis(
+            AlgorithmId::Centroids,
+            &["vector.read", "geometry.centroid"],
+            "Centroids",
+            "One planar centroid point per feature; keeps feature ids and attributes. A concave polygon's centroid can fall outside it.",
+            json!({}),
+        ),
+        analysis(
+            AlgorithmId::ConvexHull,
+            &["vector.read", "geometry.convex_hull"],
+            "Convex Hull",
+            "Convex hull polygon of each line or polygon feature; keeps feature ids and attributes and drops collinear hulls.",
+            json!({}),
+        ),
+        analysis(
+            AlgorithmId::Simplify,
+            &["vector.read", "geometry.simplify"],
+            "Simplify",
+            "Douglas-Peucker simplification with a tolerance in layer CRS units; a feature whose result would be invalid is kept unchanged.",
+            json!({"tolerance": {"type": "number", "min": 0.000_001, "max": CRS_LENGTH}}),
+        ),
+        analysis(
+            AlgorithmId::Smooth,
+            &["vector.read", "geometry.smooth"],
+            "Smooth",
+            "Chaikin corner cutting; line end points are kept. A feature whose result would be invalid is kept unchanged.",
+            json!({"iterations": {"type": "integer", "min": 1, "max": 5, "default": 1}}),
+        ),
+        analysis(
+            AlgorithmId::Densify,
+            &["vector.read", "geometry.densify"],
+            "Densify by Interval",
+            "Adds evenly spaced vertices so no segment is longer than the interval in layer CRS units; at most 4096 vertices per feature.",
+            json!({"max_segment_length": {"type": "number", "min": 0.000_001, "max": CRS_LENGTH}}),
+        ),
+        analysis(
+            AlgorithmId::LineIntersections,
+            &["vector.read", "geometry.line_intersections", "vector.overlay"],
+            "Line Intersections",
+            "Crossing points of input and overlay lines with both feature ids and schemas; collinear overlaps are not points.",
+            json!({}),
+        ),
+        analysis(
+            AlgorithmId::CountPointsInPolygon,
+            &["vector.read", "geometry.count_points", "vector.overlay"],
+            "Count Points in Polygon",
+            "Counts overlay points intersecting each polygon (boundary included) into point_count; keeps the polygon schema.",
+            json!({}),
+        ),
+        analysis(
+            AlgorithmId::NearestNeighbour,
+            &["vector.read", "geometry.nearest", "vector.overlay"],
+            "Join Attributes by Nearest",
+            "Joins the nearest overlay feature (ties broken by feature id) with its planar distance in layer CRS units.",
+            json!({}),
+        ),
+        analysis(
+            AlgorithmId::PointsAlongLines,
+            &["vector.read", "geometry.points_along_lines", "linear_referencing"],
+            "Points Along Lines",
+            "A point every interval (layer CRS units) from the start of each line, with distance_along; at most 4096 points per line.",
+            json!({"distance": {"type": "number", "min": 0.000_001, "max": CRS_LENGTH}}),
+        ),
+        analysis(
+            AlgorithmId::LocatePointsOnLines,
+            &["vector.read", "geometry.locate_along", "linear_referencing", "vector.overlay"],
+            "Locate Points Along Lines",
+            "For each point: the nearest overlay line, the measure along it and the offset distance, in layer CRS units.",
+            json!({}),
+        ),
+        analysis(
+            AlgorithmId::Dbscan,
+            &["vector.read", "analysis.cluster", "analysis.dbscan"],
+            "DBSCAN Clustering",
+            "Density clusters of points within eps (layer CRS units); min_points counts the point itself. Noise has no cluster_id.",
+            json!({
+                "eps": {"type": "number", "min": 0.000_001, "max": CRS_LENGTH},
+                "min_points": {"type": "integer", "min": 1, "max": 1000, "default": 5}
+            }),
+        ),
+        analysis(
+            AlgorithmId::Kmeans,
+            &["vector.read", "analysis.cluster", "analysis.kmeans"],
+            "K-means Clustering",
+            "Partitions points into at most k clusters by planar distance; cluster ids follow the smallest member feature id.",
+            json!({"clusters": {"type": "integer", "min": 1, "max": 100, "default": 5}}),
+        ),
     ]
 }
 
@@ -217,7 +414,74 @@ pub fn validate_algorithm_parameters(
                 "match_mode":pick("match_mode","all",&["all","first"])?
             }))
         }
+        _ => {
+            let descriptor = algorithm_registry()
+                .into_iter()
+                .find(|descriptor| descriptor.id == algorithm_id)
+                .ok_or_else(|| AppError::validation("INVALID_ALGORITHM", "unknown algorithm"))?;
+            validate_schema(&descriptor.parameters_schema, parameters)
+        }
     }
+}
+
+/// Flat registry schema check without coercion: unknown keys, wrong JSON types, values outside
+/// `min..=max` or `enum`, and missing values without `default` are rejected.
+fn validate_schema(schema: &Value, parameters: &Map<String, Value>) -> Result<Value, AppError> {
+    let invalid = |message: String| AppError::validation("INVALID_PARAMETERS", message);
+    let rules = schema
+        .as_object()
+        .ok_or_else(|| invalid("invalid schema".into()))?;
+    if let Some(key) = parameters.keys().find(|key| !rules.contains_key(*key)) {
+        return Err(invalid(format!("unknown parameter {key}")));
+    }
+    let mut clean = Map::new();
+    for (key, rule) in rules {
+        let Some(value) = parameters.get(key).or_else(|| rule.get("default")) else {
+            return Err(invalid(format!("{key} is required")));
+        };
+        let within = |v: f64| {
+            rule.get("min")
+                .and_then(Value::as_f64)
+                .is_none_or(|min| v >= min)
+                && rule
+                    .get("max")
+                    .and_then(Value::as_f64)
+                    .is_none_or(|max| v <= max)
+        };
+        let normalized = match rule["type"].as_str() {
+            Some("number") => value
+                .as_f64()
+                .filter(|v| v.is_finite() && within(*v))
+                .map(Value::from),
+            Some("integer") => value
+                .as_i64()
+                .filter(|v| within(*v as f64))
+                .map(Value::from),
+            Some("string") => value
+                .as_str()
+                .filter(|v| {
+                    rule.get("enum")
+                        .and_then(Value::as_array)
+                        .is_none_or(|allowed| allowed.iter().any(|a| a == v))
+                })
+                .map(Value::from),
+            _ => None,
+        };
+        let normalized = normalized.ok_or_else(|| {
+            let bounds = match (rule.get("min"), rule.get("max")) {
+                (Some(min), Some(max)) => format!(" between {min} and {max}"),
+                _ => String::new(),
+            };
+            let kind = match rule["type"].as_str() {
+                Some("integer") => "an integer",
+                Some("string") => "a supported string",
+                _ => "a number",
+            };
+            invalid(format!("{key} must be {kind}{bounds}"))
+        })?;
+        clean.insert(key.clone(), normalized);
+    }
+    Ok(Value::Object(clean))
 }
 
 fn validate_buffer(parameters: &Map<String, Value>) -> Result<Value, AppError> {
@@ -358,7 +622,22 @@ mod tests {
 
     #[test]
     fn validates_new_vector_algorithms() {
-        assert_eq!(algorithm_registry().len(), 8);
+        assert_eq!(
+            algorithm_registry()[..8]
+                .iter()
+                .map(|d| d.id)
+                .collect::<Vec<_>>(),
+            [
+                AlgorithmId::Buffer,
+                AlgorithmId::Clip,
+                AlgorithmId::Dissolve,
+                AlgorithmId::Difference,
+                AlgorithmId::Intersection,
+                AlgorithmId::Union,
+                AlgorithmId::Reproject,
+                AlgorithmId::SpatialJoin
+            ]
+        );
         assert_eq!(validate(AlgorithmId::Union, json!({})).unwrap(), json!({}));
         assert_eq!(
             validate(AlgorithmId::Reproject, json!({"target_srid":3857})).unwrap(),
@@ -501,5 +780,109 @@ mod tests {
             assert_eq!(error.code(), "INVALID_PARAMETERS");
             assert_eq!(error.to_string(), message);
         }
+    }
+
+    #[test]
+    fn spec089_catalog_is_unique_and_round_trips_ids() {
+        let catalog = algorithm_registry();
+        assert_eq!(catalog.len(), 22);
+        for (i, descriptor) in catalog.iter().enumerate() {
+            assert!(catalog[..i].iter().all(|other| other.id != descriptor.id));
+            let wire = serde_json::to_value(descriptor).unwrap();
+            assert_eq!(
+                serde_json::from_value::<AlgorithmId>(wire["id"].clone()).unwrap(),
+                descriptor.id
+            );
+            assert_eq!(
+                descriptor.required_inputs.contains(&"overlay_layer_id"),
+                descriptor.id.requires_overlay()
+            );
+            assert!(descriptor.capabilities.contains(&"vector.read"));
+        }
+        assert_eq!(
+            serde_json::to_value(AlgorithmId::CountPointsInPolygon).unwrap(),
+            json!("count_points_in_polygon")
+        );
+    }
+
+    #[test]
+    fn spec089_schema_validation_applies_defaults_and_rejects_coercion() {
+        assert_eq!(
+            validate(AlgorithmId::Centroids, json!({})).unwrap(),
+            json!({})
+        );
+        assert_eq!(
+            validate(AlgorithmId::Smooth, json!({})).unwrap(),
+            json!({"iterations": 1})
+        );
+        assert_eq!(
+            validate(AlgorithmId::Simplify, json!({"tolerance": 2})).unwrap(),
+            json!({"tolerance": 2.0})
+        );
+        assert_eq!(
+            validate(AlgorithmId::Dbscan, json!({"eps": 1.5})).unwrap(),
+            json!({"eps": 1.5, "min_points": 5})
+        );
+        let cases = [
+            (
+                AlgorithmId::Centroids,
+                json!({"x": 1}),
+                "unknown parameter x",
+            ),
+            (AlgorithmId::Simplify, json!({}), "tolerance is required"),
+            (
+                AlgorithmId::Simplify,
+                json!({"tolerance": "2"}),
+                "tolerance must be a number between 1e-6 and 1000000.0",
+            ),
+            (
+                AlgorithmId::Densify,
+                json!({"max_segment_length": 0}),
+                "max_segment_length must be a number between 1e-6 and 1000000.0",
+            ),
+            (
+                AlgorithmId::Smooth,
+                json!({"iterations": 2.0}),
+                "iterations must be an integer between 1 and 5",
+            ),
+            (
+                AlgorithmId::Smooth,
+                json!({"iterations": 6}),
+                "iterations must be an integer between 1 and 5",
+            ),
+            (
+                AlgorithmId::Kmeans,
+                json!({"clusters": null}),
+                "clusters must be an integer between 1 and 100",
+            ),
+        ];
+        for (algorithm, parameters, message) in cases {
+            let error = validate(algorithm, parameters).unwrap_err();
+            assert_eq!(error.code(), "INVALID_PARAMETERS");
+            assert_eq!(error.to_string(), message);
+        }
+    }
+
+    #[test]
+    fn spec089_geometry_families_are_checked_for_both_inputs() {
+        use AlgorithmId as A;
+        assert!(A::Centroids.accepts_families("Point", None));
+        assert!(!A::Centroids.accepts_families("Point", Some("Point")));
+        assert!(A::ConvexHull.accepts_families("LineString", None));
+        assert!(!A::ConvexHull.accepts_families("Point", None));
+        assert!(A::MergeLayers.accepts_families("LineString", Some("LineString")));
+        assert!(!A::MergeLayers.accepts_families("LineString", Some("Polygon")));
+        assert!(A::CountPointsInPolygon.accepts_families("Polygon", Some("Point")));
+        assert!(!A::CountPointsInPolygon.accepts_families("Point", Some("Polygon")));
+        assert!(A::LocatePointsOnLines.accepts_families("Point", Some("LineString")));
+        assert!(!A::Dbscan.accepts_families("Polygon", None));
+        assert!(!A::LineIntersections.accepts_families("LineString", None));
+        // Existing algorithms keep their R008 rules.
+        assert!(A::Clip.accepts_families("Point", Some("Polygon")));
+        assert!(!A::Clip.accepts_families("Point", Some("Point")));
+        assert!(A::SpatialJoin.accepts_families("Point", Some("LineString")));
+        assert!(!A::Union.accepts_families("LineString", Some("Polygon")));
+        assert_eq!(A::Centroids.output_family(), Some("Point"));
+        assert_eq!(A::Simplify.output_family(), None);
     }
 }
