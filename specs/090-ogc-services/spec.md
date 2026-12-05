@@ -52,6 +52,9 @@ tenant data.
 - **SEC-002** A credential works only in its own organization; another tenant's project, a revoked
   or expired token or a missing grant answers 401/403/404 before any data is read.
 - **SEC-003** No anonymous access in this slice. Public layers are out of scope.
+- **SEC-003a** The shared HTTP trace span logs the request URI with every `access_token` query
+  value replaced by `REDACTED` (key matched decoded and case-insensitively), so URL credentials never
+  reach application logs. Reverse-proxy access logs are a deployment concern.
 - **SEC-004** Bounds: `limit`/`COUNT` ≤ 1000, `offset`/`STARTINDEX` ≤ 1 000 000, WMS
   `WIDTH`/`HEIGHT` ≤ 2048, ≤ 10 layers per GetMap, ≤ 2500 features per layer per map (a denser
   view is refused, never drawn partially), ≤ 200 published layers per project, finite and ordered
