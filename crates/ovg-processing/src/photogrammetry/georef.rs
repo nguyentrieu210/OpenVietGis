@@ -296,11 +296,12 @@ pub struct Output {
 fn valid_settings(s: &Settings) -> Result<(), Error> {
     s.gcp_crs.kind()?;
     s.output_crs.kind()?;
-    if !(s.tie_sigma_px.is_finite() && (0.05..=20.).contains(&s.tie_sigma_px))
-        || !(1..=100).contains(&s.max_iterations)
-        || !(1000..=2_000_000).contains(&s.max_points)
-        || !s.output_crs.projected()?
-    {
+    // Ranges reject NaN and infinities.
+    let ok = (0.05..=20.).contains(&s.tie_sigma_px)
+        && (1..=100).contains(&s.max_iterations)
+        && (1000..=2_000_000).contains(&s.max_points)
+        && s.output_crs.projected()?;
+    if !ok {
         return Err(Error::Invalid);
     }
     Ok(())
@@ -921,7 +922,7 @@ pub fn run(
         };
         cameras_txt.push_str(&line);
     }
-    // Products read undistorted PINHOLE models; estimated distortion needs re-undistortion.
+    // Pinhole consumers (`colmap_model::parse`) refuse this model; `parse_distorted` reads it.
     if intr.iter().any(|k| k.k != [0.; 3] || k.p != [0.; 2]) {
         warnings.push("MODEL_DISTORTION_OPENCV".to_owned());
     }
@@ -1223,6 +1224,73 @@ mod tests {
             )
             .err(),
             Some(Error::Cancelled)
+        );
+    }
+    #[test]
+    fn estimated_distortion_model_round_trips_through_colmap_text() {
+        let (views, tracks, gcps, _, _) = colmap_case(5);
+        let mut s = settings();
+        s.free = [false, false, false, true, true, true, true, true];
+        let out = run(&views, &tracks, &gcps, &[], &s, None, 1 << 30, || false).unwrap();
+        let r = &out.report;
+        assert!(r.warnings.contains(&"MODEL_DISTORTION_OPENCV".to_owned()));
+        assert!(out.cameras_txt.contains(" FULL_OPENCV "));
+        assert_eq!(
+            colmap_model::parse(&out.cameras_txt, &out.images_txt, 100).err(),
+            Some(colmap_model::Error::Unsupported)
+        );
+        let parsed = colmap_model::parse_distorted(&out.cameras_txt, &out.images_txt, 100).unwrap();
+        let k = r.intrinsics[0].intrinsics;
+        assert_eq!(
+            (parsed[0].1.k, parsed[0].1.p),
+            ([k.k[0], k.k[1], k.k[2], 0., 0., 0.], k.p)
+        );
+        let v: Vec<View> = parsed.iter().map(|p| p.0.clone()).collect();
+        let t = parse_tracks(&v, &out.images_txt, &out.points_txt, 1_000_000).unwrap();
+        assert_eq!(t.obs.len(), r.tie_observations);
+        let e: Vec<f64> = t
+            .obs
+            .iter()
+            .map(|o| {
+                let (view, d) = &parsed[o.view];
+                let uv = d.project(&view.camera, t.points[o.point].xyz).unwrap();
+                (uv[0] - o.pixel[0]).hypot(uv[1] - o.pixel[1])
+            })
+            .collect();
+        let rmse = (e.iter().map(|x| x * x).sum::<f64>() / e.len() as f64).sqrt();
+        // Per point: the solver's own mean pixel error, written in points3D.txt.
+        let written: HashMap<[u64; 3], f64> = out
+            .points_txt
+            .lines()
+            .map(|l| {
+                let f: Vec<f64> = l
+                    .split_whitespace()
+                    .take(8)
+                    .map(|x| x.parse().unwrap())
+                    .collect();
+                ([f[1].to_bits(), f[2].to_bits(), f[3].to_bits()], f[7])
+            })
+            .collect();
+        let mut sum = vec![(0., 0.); t.points.len()];
+        for (o, e) in t.obs.iter().zip(&e) {
+            sum[o.point].0 += e;
+            sum[o.point].1 += 1.;
+        }
+        let worst = t
+            .points
+            .iter()
+            .zip(&sum)
+            .map(|(p, (s, n))| (s / n - written[&p.xyz.map(f64::to_bits)]).abs())
+            .fold(0f64, f64::max);
+        eprintln!(
+            "distortion {:?} {:?}: rmse {rmse} vs {}, worst point {worst:e} px",
+            k.k, k.p, r.reprojection_rmse_px
+        );
+        assert!(worst < 1e-6, "{worst}");
+        assert!(
+            (rmse - r.reprojection_rmse_px).abs() < 1e-6,
+            "{rmse} {}",
+            r.reprojection_rmse_px
         );
     }
     #[test]

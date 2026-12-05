@@ -227,10 +227,11 @@ pub fn ppk_priors(
     refs: &[CameraRef],
     o: PpkOptions,
 ) -> Result<PpkPriors, Error> {
-    if !(o.offset_s.is_finite() && o.offset_s.abs() <= 172_800.)
-        || !(o.max_gap_s.is_finite() && (0.01..=60.).contains(&o.max_gap_s))
-        || o.mrk != mrk.is_some()
-    {
+    // NaN and infinities fail both range checks.
+    let ok = o.offset_s.abs() <= 172_800.
+        && (0.01..=60.).contains(&o.max_gap_s)
+        && o.mrk == mrk.is_some();
+    if !ok {
         return Err(Error::Invalid);
     }
     let policy = gnss_ppk::Policy {
