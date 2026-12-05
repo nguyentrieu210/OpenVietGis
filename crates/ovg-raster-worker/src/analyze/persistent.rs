@@ -1,15 +1,16 @@
 //! Stored raster computation and COG/XYZ artifact generation for E09.
 //! Bounded blocks, existing CRS/band readers, no interpreter or network inputs.
 use super::{
-    reference, warp_grid,
+    grid_input, reference, terrain, vector, warp_grid,
     zonal::{clip_window, pairwise_sum},
     Input, Result, NODATA,
 };
 use gdal::{
     raster::{Buffer, ColorInterpretation, RasterCreationOptions},
-    spatial_ref::CoordTransform,
+    spatial_ref::{AxisMappingStrategy, CoordTransform},
     Dataset, DriverManager,
 };
+use ovg_terrain::volume::Volume;
 use serde_json::{json, Value};
 use std::{
     ffi::CString,
@@ -25,13 +26,23 @@ const MIB: usize = 1024 * 1024;
 const WORLD: f64 = crate::WORLD;
 const TILE: usize = 256;
 const BLOCK: usize = 512;
-const MAX_TILES: usize = 192;
+// A 20 million pixel raster needs about 400-600 tiles up to its native zoom.
+const MAX_TILES: usize = 1024;
+const RESAMPLING: [&str; 7] = [
+    "near",
+    "bilinear",
+    "cubic",
+    "cubicspline",
+    "lanczos",
+    "average",
+    "mode",
+];
 
 fn open(path: &Path) -> Result<Input> {
     Input::open_with_limits(path, 64 * MIB as u64, MAX_PIXELS, "20,000,000")
 }
 
-fn physical(input: &Input, index: usize) -> Result<Dataset> {
+pub(super) fn physical(input: &Input, index: usize) -> Result<Dataset> {
     let (w, h) = input.ds.raster_size();
     let mut out =
         DriverManager::get_driver_by_name("MEM")?.create_with_band_type::<f32, _>("", w, h, 1)?;
@@ -76,7 +87,47 @@ fn prepare(
     let geo = input.geo;
     let (mut left, mut top) = (geo[0], geo[3]);
     let (mut right, mut bottom) = (left + ow as f64 * geo[1], top + oh as f64 * geo[5]);
-    let (w, h, alg, other) = if method == "resample" {
+    let (mut target, mut epsg) = (input.srs.clone(), input.epsg);
+    let (w, h, alg, other) = if method == "reproject" {
+        let params = &cfg["params"];
+        let alg = params["resampling"]
+            .as_str()
+            .filter(|v| RESAMPLING.contains(v))
+            .ok_or("Unsupported resampling method")?;
+        let code = params["epsg"]
+            .as_u64()
+            .and_then(|c| u32::try_from(c).ok())
+            .ok_or("Choose a target EPSG code")?;
+        target = reference(code).map_err(|_| "Unknown EPSG code")?;
+        if !(target.is_projected() || target.is_geographic()) {
+            return Err("Target must be a projected or geographic CRS".into());
+        }
+        epsg = code as i32;
+        // GDAL suggests the target extent and a square resolution that keeps the detail.
+        let wkt = CString::new(target.to_wkt()?)?;
+        let raw = unsafe {
+            gdal_sys::GDALAutoCreateWarpedVRT(
+                input.ds.c_dataset(),
+                ptr::null(),
+                wkt.as_ptr(),
+                gdal_sys::GDALResampleAlg::GRA_NearestNeighbour,
+                0.,
+                ptr::null(),
+            )
+        };
+        if raw.is_null() {
+            return Err("Raster cannot be projected to the target CRS".into());
+        }
+        let vrt = unsafe { Dataset::from_c_dataset(raw) };
+        let g = vrt.geo_transform()?;
+        let (w, h) = vrt.raster_size();
+        (left, top) = (g[0], g[3]);
+        (right, bottom) = (left + w as f64 * g[1], top + h as f64 * g[5]);
+        if ![left, top, right, bottom].iter().all(|v| v.is_finite()) || g[2] != 0. || g[4] != 0. {
+            return Err("Raster cannot be projected to the target CRS".into());
+        }
+        (w, h, alg, None)
+    } else if method == "resample" {
         let factor = cfg["factor"]
             .as_f64()
             .filter(|v| (0.1..=10.).contains(v))
@@ -136,21 +187,17 @@ fn prepare(
         &sources,
         [left, bottom, right, top],
         (w, h),
-        &input.srs.to_wkt()?,
+        &target.to_wkt()?,
         alg,
     )?;
     let geo = ds.geo_transform()?;
     let mut srs = ds.spatial_ref()?;
-    srs.set_axis_mapping_strategy(gdal::spatial_ref::AxisMappingStrategy::TraditionalGisOrder);
-    if srs != input.srs {
+    srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    target.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    if srs != target {
         return Err("Raster grid processing failed".into());
     }
-    Ok(Input {
-        ds,
-        geo,
-        srs,
-        epsg: input.epsg,
-    })
+    Ok(Input { ds, geo, srs, epsg })
 }
 
 fn read(
@@ -176,6 +223,9 @@ fn aligned(input: &Input, other: Option<&Path>) -> Result<Option<Input>> {
     Ok(other)
 }
 
+/// Horn derivative or curvature of one block, read with a one-cell halo so block edges match
+/// a whole-raster calculation. Raster edges are NoData.
+#[allow(clippy::too_many_arguments)]
 fn terrain(
     input: &Input,
     index: usize,
@@ -183,51 +233,54 @@ fn terrain(
     x: usize,
     y: usize,
     size: (usize, usize),
+    cell: (f64, f64),
+    sun: (f64, f64),
 ) -> Result<(Vec<f64>, Vec<bool>)> {
     let (w, h) = input.ds.raster_size();
     let (x0, y0) = (x.saturating_sub(1), y.saturating_sub(1));
     let (x1, y1) = ((x + size.0 + 1).min(w), (y + size.1 + 1).min(h));
-    let (ww, hh) = (x1 - x0, y1 - y0);
-    let (v, good) = read(input, index, x0, y0, (ww, hh))?;
+    let ww = x1 - x0;
+    let (v, good) = read(input, index, x0, y0, (ww, y1 - y0))?;
+    let z: Vec<f32> = v
+        .into_iter()
+        .zip(good)
+        .map(|(v, ok)| {
+            if ok && v.abs() <= f32::MAX as f64 {
+                v as f32
+            } else {
+                f32::NAN
+            }
+        })
+        .collect();
+    let q = terrain::derivative(method, &z, ww, cell, sun)?;
     let mut values = Vec::with_capacity(size.0 * size.1);
-    let mut mask = Vec::with_capacity(values.capacity());
     for row in y - y0..y - y0 + size.1 {
-        for col in x - x0..x - x0 + size.0 {
-            let i = row * ww + col;
-            let left = if col > 0 { i - 1 } else { i };
-            let right = if col + 1 < ww { i + 1 } else { i };
-            let top = if row > 0 { i - ww } else { i };
-            let bottom = if row + 1 < hh { i + ww } else { i };
-            let dx = (v[right] - v[left]) / (input.geo[1] * (right - left) as f64);
-            let dy = (v[bottom] - v[top]) / (input.geo[5].abs() * ((bottom - top) / ww) as f64);
-            let slope = dx.hypot(dy).atan();
-            let aspect = (-dx).atan2(dy);
-            let valid = good[i]
-                && good[left]
-                && good[right]
-                && good[top]
-                && good[bottom]
-                && (method != "aspect" || slope > 1e-12);
-            let q = match method {
-                "slope" => slope.to_degrees(),
-                "aspect" => aspect.to_degrees().rem_euclid(360.),
-                _ => {
-                    let z = 45f64.to_radians();
-                    let q = 255.
-                        * (z.cos() * slope.cos()
-                            + z.sin() * slope.sin() * (315f64.to_radians() - aspect).cos());
-                    if q.is_finite() {
-                        q.max(0.)
-                    } else {
-                        q
-                    }
-                }
-            };
-            values.push(q);
-            mask.push(valid);
-        }
+        let start = row * ww + x - x0;
+        values.extend(q[start..start + size.0].iter().map(|&v| f64::from(v)));
     }
+    let mask = values.iter().map(|v| v.is_finite()).collect();
     Ok((values, mask))
+}
+
+/// Reclassification table: `[min, max, value]` rows, `min <= x < max`, first match wins.
+fn classes(params: &Value) -> Result<Vec<[f64; 3]>> {
+    params
+        .get("classes")
+        .and_then(Value::as_array)
+        .filter(|rows| (1..=64).contains(&rows.len()))
+        .ok_or("Provide 1–64 reclassification rows")?
+        .iter()
+        .map(|row| {
+            let r = row.as_array().filter(|r| r.len() == 3);
+            let n = |i: usize| r.and_then(|r| r[i].as_f64());
+            match (n(0), n(1), n(2)) {
+                (Some(lo), Some(hi), Some(v)) if lo < hi && v.abs() <= f32::MAX as f64 => {
+                    Ok([lo, hi, v])
+                }
+                _ => Err("Each row needs min < max and a new value".into()),
+            }
+        })
+        .collect()
 }
 
 struct Stats {
@@ -326,12 +379,14 @@ fn legend(method: &str, stats: &Stats) -> [f64; 2] {
     let mut v = match method {
         "ndvi" | "ndwi" | "ndbi" => [-1., 1.],
         "hillshade" | "rgb" => [0., 255.],
-        "change" => {
+        "change" | "cut_fill" | "curvature" => {
             let m = lo.abs().max(hi.abs()).max(1e-9);
             [-m, m]
         }
         "slope" => [0., 90.],
         "aspect" => [0., 360.],
+        "viewshed" => [0., 1.],
+        "flow_direction" => [0., 128.],
         _ => [lo, hi],
     };
     if v[1] <= v[0] {
@@ -360,7 +415,9 @@ fn colorize(grid: &Dataset, method: &str, range: [f64; 2], stats: &Stats) -> Res
     let ramp = match method {
         "ndvi" => Some([[165., 42., 42.], [252., 242., 161.], [24., 134., 65.]]),
         "ndwi" | "ndbi" => Some([[193., 76., 49.], [244., 244., 232.], [30., 102., 174.]]),
-        "change" => Some([[185., 45., 55.], [246., 245., 237.], [26., 128., 75.]]),
+        "change" | "cut_fill" | "curvature" => {
+            Some([[185., 45., 55.], [246., 245., 237.], [26., 128., 75.]])
+        }
         _ => None,
     };
     for i in 0..n {
@@ -452,6 +509,8 @@ fn pyramid(
     if size > 64 * MIB {
         return Err("Output GeoTIFF exceeds 64 MiB".into());
     }
+    // Tiles read the COG so low zooms use its overviews instead of every source pixel.
+    let overviews = Dataset::open(&cog)?;
     let mut files = Vec::with_capacity(count);
     let mem = DriverManager::get_driver_by_name("MEM")?;
     let png = DriverManager::get_driver_by_name("PNG")?;
@@ -465,7 +524,7 @@ fn pyramid(
                     -WORLD + (x + 1) as f64 * step,
                     WORLD - y as f64 * step,
                 ];
-                let grid = warp_grid(&[source], b, (TILE, TILE), "EPSG:3857", "near")?;
+                let grid = warp_grid(&[&overviews], b, (TILE, TILE), "EPSG:3857", "near")?;
                 let rgba = colorize(&grid, method, range, stats)?;
                 let image = mem.create_with_band_type::<u8, _>("", TILE, TILE, 4)?;
                 for (i, (data, interp)) in rgba
@@ -517,7 +576,8 @@ pub(crate) fn store(
         return Err("Invalid raster workspace".into());
     }
     let cfg_meta = std::fs::symlink_metadata(config)?;
-    if !cfg_meta.is_file() || cfg_meta.len() > MIB as u64 {
+    // Point clouds and vector layers for interpolate/rasterize travel in the parameters.
+    if !cfg_meta.is_file() || cfg_meta.len() > 16 * MIB as u64 {
         return Err("Invalid raster parameters".into());
     }
     let cfg: Value =
@@ -535,21 +595,83 @@ pub(crate) fn store(
             | "clip"
             | "slope"
             | "aspect"
+            | "curvature"
             | "mosaic"
             | "resample"
+            | "reproject"
+            | "viewshed"
+            | "flow_direction"
+            | "flow_accumulation"
+            | "watershed"
+            | "cut_fill"
+            | "interpolate"
+            | "rasterize"
+            | "reclassify"
     ) {
         return Err("Unsupported operation".into());
     }
-    let mut input = open(source)?;
+    let params = &cfg["params"];
+    let mut details = json!({});
+    let mut input = match method {
+        "interpolate" => vector::interpolate(params)?,
+        "rasterize" => vector::rasterize(params)?,
+        _ => open(source)?,
+    };
+    if matches!(method, "interpolate" | "rasterize") {
+        a = 1;
+    }
     let mut second = second;
-    if matches!(method, "mosaic" | "resample") {
+    if matches!(method, "mosaic" | "resample" | "reproject") {
+        if method == "reproject" {
+            details = json!({"source_epsg":input.epsg,"resampling":params["resampling"]});
+        }
         input = prepare(input, second, method, a, b, &cfg)?;
         a = 1;
         second = None;
     }
+    if matches!(
+        method,
+        "viewshed" | "flow_direction" | "flow_accumulation" | "watershed"
+    ) {
+        let (geo, size, values) = if method == "viewshed" {
+            details = json!({"observer":params["observer"],"observer_height":params["observer_height"],
+                "target_height":params["target_height"],"max_distance":params["max_distance"]});
+            terrain::viewshed(&input, a, &physical(&input, a)?, params)?
+        } else {
+            details = json!({"pour_point":params["pour_point"]});
+            let values = terrain::flow(&input, a, method, params)?;
+            (input.geo, input.ds.raster_size(), values)
+        };
+        input = grid_input(input.srs.clone(), input.epsg, geo, size, values)?;
+        a = 1;
+    }
     let index = matches!(method, "ndvi" | "ndwi" | "ndbi");
     let rgb = method == "rgb";
-    let terrain_method = matches!(method, "hillshade" | "slope" | "aspect");
+    let terrain_method = matches!(method, "hillshade" | "slope" | "aspect" | "curvature");
+    let mut sun = (315., 45.);
+    if method == "hillshade" {
+        sun = terrain::sun(params)?;
+        details = json!({"azimuth":sun.0,"altitude":sun.1});
+    }
+    let cut_fill = method == "cut_fill";
+    let level = if cut_fill && second.is_none() {
+        Some(super::param(params, "level", -12_000.0..=12_000.0, None)?)
+    } else {
+        None
+    };
+    let deadband = super::param(params, "deadband_m", 0.0..=100.0, Some(0.))?;
+    let classes = if method == "reclassify" {
+        let rows = classes(params)?;
+        details = json!({"classes":rows});
+        Some(rows)
+    } else {
+        None
+    };
+    if method == "interpolate" {
+        details = json!({"algorithm":params["algorithm"],"points":params["points"].as_array().map_or(0, Vec::len)});
+    } else if method == "rasterize" {
+        details = json!({"field":params["field"],"features":params["features"].as_array().map_or(0, Vec::len)});
+    }
     let sentinel = cfg
         .get("sentinel_baseline")
         .filter(|v| !v.is_null())
@@ -575,7 +697,11 @@ pub(crate) fn store(
     } else {
         None
     };
-    let uses_b = index || rgb || method == "change" || formula.as_ref().is_some_and(|f| f.uses_b);
+    let uses_b = index
+        || rgb
+        || method == "change"
+        || (cut_fill && level.is_none())
+        || formula.as_ref().is_some_and(|f| f.uses_b);
     let other = if method == "calculator" && !uses_b {
         None
     } else {
@@ -597,11 +723,15 @@ pub(crate) fn store(
     } else {
         None
     };
-    if terrain_method
-        && (input.epsg == 4326 || w.min(h) < 3 || (input.srs.linear_units() - 1.).abs() > 1e-9)
-    {
-        return Err("Terrain analysis requires projected metre DEM (at least 3×3)".into());
-    }
+    let cell = if terrain_method || cut_fill {
+        terrain::metric_cell(
+            &input,
+            "Terrain analysis requires projected metre DEM (at least 3×3)",
+        )?
+    } else {
+        (geo[1], geo[5].abs())
+    };
+    let mut volume = Volume::new(cell.0 * cell.1, deadband);
     let n = if rgb { 3 } else { 1 };
     let native = output_path(root, "native.tif")?;
     let mut out = DriverManager::get_driver_by_name("GTiff")?
@@ -630,7 +760,7 @@ pub(crate) fn store(
         for x in (0..w).step_by(BLOCK) {
             let size = ((w - x).min(BLOCK), (h - y).min(BLOCK));
             let (mut v, mut good) = if terrain_method {
-                terrain(&input, a, method, x, y, size)?
+                terrain(&input, a, method, x, y, size, cell, sun)?
             } else {
                 read(&input, a, x + ox, y + oy, size)?
             };
@@ -658,7 +788,7 @@ pub(crate) fn store(
                         good[i] &= den.is_finite() && den.abs() > 1e-12;
                         v[i] = if good[i] { (v[i] - other[i]) / den } else { 0. };
                     }
-                } else if method == "change" {
+                } else if method == "change" || cut_fill {
                     for i in 0..v.len() {
                         v[i] = other[i] - v[i];
                     }
@@ -674,6 +804,10 @@ pub(crate) fn store(
                         v[i] = formula.eval(v[i], other[i]);
                     }
                 }
+            } else if let Some(level) = level {
+                for v in &mut v {
+                    *v = level - *v;
+                }
             } else if let Some(formula) = &formula {
                 for v in &mut v {
                     *v = formula.eval(*v, 0.);
@@ -688,6 +822,14 @@ pub(crate) fn store(
                 )?;
                 for (i, &v) in mask.data().iter().enumerate() {
                     good[i] &= v != 0;
+                }
+            }
+            if let Some(classes) = &classes {
+                for (v, good) in v.iter_mut().zip(&mut good) {
+                    match classes.iter().find(|c| c[0] <= *v && *v < c[1]) {
+                        Some(c) => *v = c[2],
+                        None => *good = false,
+                    }
                 }
             }
             let mut channels = vec![v];
@@ -716,6 +858,11 @@ pub(crate) fn store(
                         }
                     })
                     .collect();
+                if cut_fill {
+                    for &d in &selected {
+                        volume.add(d);
+                    }
+                }
                 stats.push(i, &mut selected);
                 out.rasterband(i + 1)?.write(
                     (x as isize, y as isize),
@@ -735,8 +882,15 @@ pub(crate) fn store(
     let legend = legend(method, &stats);
     let (bounds, maxzoom, tiles) = pyramid(&native, root, method, &stats, legend)?;
     let channels = (0..n).map(|i| stats.value(i, w * h)).collect::<Vec<_>>();
+    if let Some(v) = cut_fill.then(|| volume.stats((w * h) as u64)).flatten() {
+        details = json!({"level":level,"deadband_m":deadband,"volume":{
+            "cut_m3":v.cut_m3,"fill_m3":v.fill_m3,"net_m3":v.net_m3,"valid_area_m2":v.valid_area_m2,
+            "missing_area_m2":v.missing_area_m2,"unchanged_area_m2":v.unchanged_area_m2,
+            "mean_delta_m":v.mean_delta_m,"min_delta_m":v.min_delta_m,"max_delta_m":v.max_delta_m}});
+    }
     Ok(
         json!({"width":w,"height":h,"bands":input.ds.raster_count(),"output_bands":n,"epsg":input.epsg,"method":method,
-        "pixel_size":[geo[1],geo[5].abs()],"bounds":bounds,"stats":channels[0],"channels":channels,"legend":legend,"maxzoom":maxzoom,"tiles":tiles}),
+        "pixel_size":[geo[1],geo[5].abs()],"bounds":bounds,"stats":channels[0],"channels":channels,"legend":legend,"maxzoom":maxzoom,
+        "tiles":tiles,"details":details}),
     )
 }
