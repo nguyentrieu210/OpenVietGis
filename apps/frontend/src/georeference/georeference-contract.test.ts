@@ -31,6 +31,7 @@ describe("georeferencer contract",()=>{
    corners:[[1000,2000],[1200,2050],[1230,1750],[1030,1700]].map(([x,y])=>[x!/6378137*180/Math.PI,(2*Math.atan(Math.exp(y!/6378137))-Math.PI/2)*180/Math.PI])};
   expect(validateGeoref(projected,p,mercatorPoints,3857).epsg).toBe(3857);
 
+ });
  it("checks VN-2000 affine footprints through the browser projection",()=>{
   const vn=GEOREF_CRS.find(c=>c.epsg===9210)!;
   const [x,y]=mapTarget(106.66,10.8,9210);
