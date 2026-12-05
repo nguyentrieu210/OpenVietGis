@@ -30,3 +30,22 @@ Grades: **A** works from the UI · **B** library + IPC, no UI · **C** library o
 | PPK matching to camera events / photo time with offset | C (nearest only) | `gnss::associate`; no interpolation, no MRK, no photo time |
 
 Reconstruction itself: COLMAP on Linux (`desktop_photo_sparse`), prepared-model import on Windows (`desktop_photo_import_sparse`); Windows CPU engine arrives with PR #186. Georeferencing must therefore work on `model-text/{cameras,images,points3D}.txt` of either engine.
+
+## After (branch `feat/096-photo-georef`)
+
+Grades use the same scale. "A" means reachable from the Desktop UI and covered by synthetic-truth tests in CI; nothing below is field-tested on a real flight yet.
+
+| Capability | Before → after | Where |
+|---|---|---|
+| EXIF GPS, capture time, XMP `drone-dji` | C/D/D → A | `exif.rs`, `xmp.rs`; `georef_io::camera_refs`; IPC `desktop_photo_georef_cameras`; camera table in `photo/PhotoGeorefPanel.tsx` |
+| Camera priors with per-image accuracy (RTK fixed/float, GNSS, PPK) | C → A | `xmp::prior`, `georef_io::metadata_priors`, `ppk.rs`; weighted in `camera_opt::optimize` |
+| GCP tables in VN-2000 zones / WGS 84 / UTM, ellipsoidal or orthometric | D → A | `photoSurveyBook.ts` (tab/comma/semicolon, geographic), height kind in the panel, `geodesy.rs` |
+| Suggested mark positions | D → A | `georef::suggest`/`model_alignment`, IPC `desktop_photo_georef_suggest`, ghost marks in `PhotoGcpEditor.tsx` |
+| Joint BA: poses, points, intrinsics (f, cx, cy, k1-k3, p1-p2), control GCPs, camera priors | C/D → A | `camera_opt.rs` (LM, Schur complement, block-Jacobi PCG, Huber), `georef::run` |
+| Reprojection, control and check RMSE X/Y/Z, per-GCP residuals | D → A | `georef::Report` → `photogrammetry-optimized/<job>/report.json` |
+| Cancellable bounded "Tối ưu camera" job writing an updated model | D → A | IPC `desktop_photo_georef_optimize`/`_cancel`/`_list`; `model-text/*.txt` in local ENU + `georef.json` |
+| Output CRS VN-2000 / UTM, heights via user GTX geoid | C → A (job + manifest) | `georef::Manifest`; products must convert with `Frame::from_local` (SPEC 097) |
+| RTKLIB `.pos` (ECEF or LLH, week/TOW or calendar GPST) | C → A | `gnss_ppk::read`, `calendar_time` |
+| PPK: MRK events by capture order with antenna offset, or photo time + offset; interpolation | C → A | `ppk::camera_priors`, IPC `desktop_photo_georef_ppk` |
+
+Legacy GCP JSON export / `desktop_photo_align` stays UTM-only and unchanged.
