@@ -778,7 +778,7 @@ async fn submit_job_tx(
         }
         if overlay_source.id == input_source.id
             || !families_ok(
-                &algorithm_id,
+                algorithm_id,
                 &input_source.geometry_family,
                 Some(&overlay_source.geometry_family),
             )
