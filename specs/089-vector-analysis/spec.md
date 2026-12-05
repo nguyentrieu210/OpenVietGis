@@ -9,7 +9,7 @@ processing toolbox, the processing workbench and the modeler.
 
 ## Workflows
 1. A GIS user opens the toolbox, picks a tool (for example Centroids), chooses input (and overlay)
-   layers and parameters from a form generated from the registry `parameters_schema`, and runs it.
+   layers and parameters from a form that follows the registry `parameters_schema`, and runs it.
    The result is a new layer with explicit CRS and lineage to its source features.
 2. A modeler user chains new tools with existing ones (e.g. Simplify → Buffer → Count points).
 3. A Desktop/mobile user runs the same algorithm id offline with the same parameters and gets an
@@ -29,13 +29,14 @@ processing toolbox, the processing workbench and the modeler.
   ids and attributes. Other tools publish `source_feature_id`, optional `overlay_feature_id`,
   tool fields (`point_count`, `distance`, `measure`, `cluster_id`, …) and prefixed source fields.
 - FR-006 Distances, tolerances and lengths are in layer CRS units (as QGIS does); the UI says so.
-- FR-007 Simplify, smooth and densify never publish an invalid geometry: if the result is invalid
-  the original geometry is kept. Densify and points-along-lines refuse work that would exceed
+- FR-007 Simplify and smooth never publish an invalid geometry: if the result is invalid, changes
+  type or loses a ring, the original geometry is kept. Densify and points-along-lines refuse work that would exceed
   4096 vertices/points per feature before computing it.
 - FR-008 Cluster ids are deterministic on both hosts: clusters are numbered 1..k by their smallest
   source feature id (byte order); DBSCAN noise has a null cluster id.
 - FR-009 The toolbox, processing workbench and modeler list every registry tool the server
-  advertises; parameters for new tools are rendered from `parameters_schema`.
+  advertises; parameter fields, bounds and defaults for new tools follow `parameters_schema`
+  (one client table mirrors it for labels and offline checks; the server re-validates).
 - FR-010 The public signature of `ovg_mobile_engine::processing::run` is unchanged.
 
 ## Success criteria
