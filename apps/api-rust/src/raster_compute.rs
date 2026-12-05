@@ -520,7 +520,8 @@ async fn georeference(
             .required("epsg")?
             .parse()
             .map_err(|_| ComputeError::InvalidRequest)?;
-        if !matches!(epsg, 4326 | 3857)
+        // The worker checks that the EPSG code is a projected or geographic CRS.
+        if epsg <= 0
             || !points
                 .as_array()
                 .is_some_and(|p| (3..=32).contains(&p.len()))
@@ -531,7 +532,11 @@ async fn georeference(
         if !matches!(warp, "none" | "nearest" | "bilinear") {
             return Err(invalid("Unsupported georeference resampling"));
         }
-        json!({"mode":mode,"source_sha256":digest,"points":points,"epsg":epsg,"warp":warp})
+        let model = form.text("model")?.unwrap_or("affine");
+        if !matches!(model, "affine" | "poly2" | "poly3" | "tps") {
+            return Err(invalid("Unsupported georeference model"));
+        }
+        json!({"mode":mode,"source_sha256":digest,"points":points,"epsg":epsg,"warp":warp,"model":model})
     } else {
         json!({"mode":mode})
     };
