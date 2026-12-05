@@ -273,7 +273,7 @@ export const unifiedAssets={
    const raw=await host().core.invoke<ArrayBuffer|number[]>("unified_scene_asset",{handle,id,expected,chunk:0,requestId,bounds:null,level:null,copcView});
    signal.throwIfAborted();
    const length=raw instanceof ArrayBuffer?raw.byteLength:raw.length;
-   if(length>56+16384*32)throw Error("RESOURCE_LIMIT");
+   if(length>56+16384*36)throw Error("RESOURCE_LIMIT");
    return raw instanceof ArrayBuffer?raw:Uint8Array.from(raw).buffer;
   }finally{signal.removeEventListener("abort",cancel)}
  },

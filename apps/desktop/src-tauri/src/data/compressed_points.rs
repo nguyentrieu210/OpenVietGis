@@ -285,10 +285,10 @@ mod tests{
   let first=cloud.scene_view(32648,read(session,1,bounds,true),&cancel).unwrap();
   assert_eq!(&first[..4],b"OVGC");
   let count=get_u32(&first,12);assert!(count>0&&count<=16384);
-  assert_eq!(first.len(),56+count as usize*32);
+  assert_eq!(first.len(),56+count as usize*36);
   assert_eq!(get_u32(&first,8)&2,2);
   assert!(get_u64(&first,40)>0);assert!(get_u64(&first,48)<=8<<20);
-  for row in first[56..].chunks_exact(32){
+  for row in first[56..].chunks_exact(36){
    let p:[f64;3]=std::array::from_fn(|k|f64::from_le_bytes(row[k*8..k*8+8].try_into().unwrap()));
    assert!((0..3).all(|k|p[k]>=bounds[k]&&p[k]<=bounds[k+3]));
   }
