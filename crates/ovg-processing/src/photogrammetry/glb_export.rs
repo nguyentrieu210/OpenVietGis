@@ -55,6 +55,15 @@ pub(super) fn encode_png_atlas(
     // Internal only: caller constructs PNG from bounded validated RGB.
     encode_inner(mesh, epsg, max_bytes, Some((png, "image/png", false)))
 }
+/// Internal: caller encoded this JPEG from its own bounded atlas (SPEC 098).
+pub(super) fn encode_jpeg_atlas(
+    mesh: &Mesh,
+    epsg: u16,
+    jpeg: &[u8],
+    max_bytes: u64,
+) -> Result<Vec<u8>, Error> {
+    encode_inner(mesh, epsg, max_bytes, Some((jpeg, "image/jpeg", false)))
+}
 /// Internal path for the verified, same-grid RGBA orthomosaic PNG.
 pub(super) fn encode_png_rgba(
     mesh: &Mesh,
