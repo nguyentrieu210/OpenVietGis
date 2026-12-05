@@ -440,3 +440,33 @@ export const managedCandidate={
  resume:()=>host().core.invoke<{kind:"status";layers:string[];can_edit:boolean;lease_remaining_ms:number}>("desktop_managed_resume"),
  request:(command:ManagedCommand)=>host().core.invoke<Record<string,unknown>>("desktop_managed_request",{command}),
 };
+// SPEC 096 survey georeferencing ("Tối ưu camera"). Coordinates of GCP targets are in settings.gcp_crs.
+export type GeorefHeight="ellipsoidal"|"orthometric";
+export type GeorefCrs={epsg:number;height:GeorefHeight};
+export type GeorefPositionClass="rtk_fixed"|"rtk_float"|"gnss"|"ppk_fixed"|"ppk_float";
+export type GeorefPositionPrior={lon:number;lat:number;altitude_m:number|null;sigma_m:[number,number,number];class:GeorefPositionClass};
+export type GeorefDrone={latitude:number|null;longitude:number|null;absolute_altitude_m:number|null;relative_altitude_m:number|null;gimbal_ypr_deg:[number,number,number]|null;flight_ypr_deg:[number,number,number]|null;rtk_flag:number|null;rtk_std_m:[number,number,number]|null;accuracy_m:[number,number]|null};
+export type GeorefCameraRef={name:string;view_id:number|null;captured_ns:number|null;drone:GeorefDrone|null;prior:GeorefPositionPrior|null};
+export type GeorefMark={view_id:number;pixel:[number,number];sigma_px:number};
+export type GeorefGcp={id:string;role:"control"|"checkpoint";target:[number,number,number];sigma_xy_m:number;sigma_z_m:number;marks:GeorefMark[]};
+export type GeorefSettings={gcp_crs:GeorefCrs;output_crs:GeorefCrs;free:boolean[];camera_priors:boolean;tie_sigma_px:number;max_iterations:number;max_points:number};
+export type GeorefPriorSource="none"|"metadata"|"ppk";
+export type GeorefRequest={settings:GeorefSettings;gcps:GeorefGcp[];prior_source:GeorefPriorSource;metadata_height:GeorefHeight|null;geoid_sha256:string|null};
+export type GeorefAccuracy={count:number;rmse_m:[number,number,number];rmse_xy_m:number;rmse_3d_m:number;max_3d_m:number};
+export type GeorefResidual={id:string;role:"control"|"checkpoint";images:number;delta_m:[number,number,number]|null;distance_m:number|null;reprojection_rmse_px:number|null;estimated:[number,number,number]|null};
+export type GeorefIntrinsics={f:number;aspect:number;cx:number;cy:number;k:[number,number,number];p:[number,number]};
+export type GeorefReport={schema:string;gcp_crs:GeorefCrs;output_crs:GeorefCrs;frame:{datum:"wgs84"|"vn2000";height:GeorefHeight;origin:[number,number,number]};geoid_sha256:string|null;cameras:number;cameras_dropped:string[];tie_points:number;tie_observations:number;iterations:number;initial_cost:number;final_cost:number;reprojection_rmse_px:number;control:GeorefAccuracy;check:GeorefAccuracy;camera_prior:GeorefAccuracy;gcps:GeorefResidual[];intrinsics:{width:number;height:number;images:number;intrinsics:GeorefIntrinsics}[];warnings:string[]};
+export type GeorefReceipt={job_id:string;sparse_id:string;model_sha256:string;prior_source:GeorefPriorSource;priors:number;report:GeorefReport};
+export type GeorefPpkOptions={mrk:boolean;offset_s:number;allow_float:boolean;max_gap_s:number};
+export type GeorefPpk={options:GeorefPpkOptions;pos_sha256:string;mrk_sha256:string|null;priors:{name:string;prior:GeorefPositionPrior;height:GeorefHeight}[];missing:string[]};
+export type GeorefGeoid={sha256:string;west:number;south:number;east:number;north:number;cols:number;rows:number};
+export type GeorefSuggestion={id:string;images:{view_id:number;pixel:[number,number]}[]};
+export const photoGeoref={
+ cameras:(handle:string,sparseId:string)=>host().core.invoke<GeorefCameraRef[]>("desktop_photo_georef_cameras",{handle,sparseId}),
+ ppk:(handle:string,sparseId:string,options:GeorefPpkOptions)=>host().core.invoke<GeorefPpk|null>("desktop_photo_georef_ppk",{handle,sparseId,options}),
+ geoid:(handle:string)=>host().core.invoke<GeorefGeoid|null>("desktop_photo_georef_geoid",{handle}),
+ suggest:(handle:string,sparseId:string,request:GeorefRequest)=>host().core.invoke<GeorefSuggestion[]>("desktop_photo_georef_suggest",{handle,sparseId,request}),
+ optimize:(handle:string,id:string,sparseId:string,request:GeorefRequest)=>host().core.invoke<GeorefReceipt>("desktop_photo_georef_optimize",{handle,id,sparseId,request}),
+ cancel:(handle:string,id:string)=>host().core.invoke<void>("desktop_photo_georef_cancel",{handle,id}),
+ list:(handle:string)=>host().core.invoke<GeorefReceipt[]>("desktop_photo_georef_list",{handle}),
+};

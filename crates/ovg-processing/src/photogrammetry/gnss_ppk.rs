@@ -1,6 +1,8 @@
-//! Import RTKLIB GPST week/TOW ECEF solution rows. No ambiguity solver.
+//! Import RTKLIB GPST solution rows (week/TOW or calendar time; ECEF, or LLH on
+//! the WGS 84 ellipsoid with ellipsoidal heights). No ambiguity solver.
 //! ECEF frame/epoch, base station calibration and camera event clock must be
 //! qualified externally. No implicit UTC offset or antenna-to-camera correction.
+use super::geodesy::{enu_axes, geodetic_to_ecef};
 use super::gnss::{Fix, Quality};
 use std::io::BufRead;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +61,40 @@ pub fn gps_time(week: u32, tow: &str) -> Result<i64, Error> {
         .and_then(|v| v.checked_add(f))
         .ok_or(Error::Time)
 }
+/// GPST nanoseconds from RTKLIB calendar time `YYYY/MM/DD hh:mm:ss.sss` (GPST).
+pub fn calendar_time(date: &str, time: &str) -> Result<i64, Error> {
+    let d: Vec<i64> = date
+        .split('/')
+        .map(|v| v.parse().map_err(|_| Error::Time))
+        .collect::<Result<_, _>>()?;
+    let (hm, sec) = time.rsplit_once(':').ok_or(Error::Time)?;
+    let hm: Vec<i64> = hm
+        .split(':')
+        .map(|v| v.parse().map_err(|_| Error::Time))
+        .collect::<Result<_, _>>()?;
+    let [y, m, day] = d[..] else {
+        return Err(Error::Time);
+    };
+    let [h, mi] = hm[..] else {
+        return Err(Error::Time);
+    };
+    if !(1980..=2200).contains(&y)
+        || !(1..=12).contains(&m)
+        || !(1..=31).contains(&day)
+        || !(0..24).contains(&h)
+        || !(0..60).contains(&mi)
+    {
+        return Err(Error::Time);
+    }
+    // Days from civil (proleptic Gregorian), relative to 1980-01-06 (GPS epoch).
+    let (yy, mm) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let days = 365 * yy + yy / 4 - yy / 100 + yy / 400 + (153 * mm + 2) / 5 + day - 1 - 723_125;
+    let s = gps_time(0, sec)?;
+    if days < 0 || s >= 60_000_000_000 {
+        return Err(Error::Time);
+    }
+    Ok((days * 86_400 + h * 3600 + mi * 60) * 1_000_000_000 + s)
+}
 fn number(s: &str) -> Result<f64, Error> {
     let v = s.parse::<f64>().map_err(|_| Error::Invalid)?;
     if !v.is_finite() {
@@ -85,8 +121,9 @@ fn covariance(sd: [f64; 3], cross: [f64; 3]) -> Result<[[f64; 3]; 3], Error> {
     }
     Ok([[x, xy, zx], [xy, y, yz], [zx, yz, z]])
 }
-/// Strict 15-column RTKLIB XYZ/GPST week format; requires matching field
-/// header, never infers LLH from values. Low-quality epochs remain explicit.
+/// Strict 15-column RTKLIB GPST format (XYZ or LLH in decimal degrees); requires
+/// a matching field header, never infers the frame from values. LLH rows become
+/// ECEF with their ENU covariance rotated. Low-quality epochs remain explicit.
 pub fn read(mut reader: impl BufRead, p: Policy) -> Result<Vec<Epoch>, Error> {
     if p.max_epochs == 0
         || p.max_epochs > 1_000_000
@@ -102,7 +139,8 @@ pub fn read(mut reader: impl BufRead, p: Policy) -> Result<Vec<Epoch>, Error> {
     }
     let mut out = Vec::new();
     let mut bytes = 0u64;
-    let mut header = false;
+    // Some(true) for LLH columns, Some(false) for ECEF.
+    let mut header: Option<bool> = None;
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -137,21 +175,22 @@ pub fn read(mut reader: impl BufRead, p: Policy) -> Result<Vec<Epoch>, Error> {
         }
         if let Some(comment) = s.strip_prefix('%') {
             let t: Vec<_> = comment.split_ascii_whitespace().collect();
-            if t.first() == Some(&"GPST")
-                && t.get(1) == Some(&"x-ecef(m)")
-                && t.get(2) == Some(&"y-ecef(m)")
-                && t.get(3) == Some(&"z-ecef(m)")
-            {
-                if header || !out.is_empty() {
+            let llh = match t.get(..4) {
+                Some(["GPST", "x-ecef(m)", "y-ecef(m)", "z-ecef(m)"]) => Some(false),
+                Some(["GPST", "latitude(deg)", "longitude(deg)", "height(m)"]) => Some(true),
+                _ => None,
+            };
+            if llh.is_some() {
+                if header.is_some() || !out.is_empty() {
                     return Err(Error::Invalid);
                 }
-                header = true;
+                header = llh;
             }
             continue;
         }
-        if !header {
+        let Some(llh) = header else {
             return Err(Error::Invalid);
-        }
+        };
         if out.len() >= p.max_epochs {
             return Err(Error::Limit);
         }
@@ -159,18 +198,41 @@ pub fn read(mut reader: impl BufRead, p: Policy) -> Result<Vec<Epoch>, Error> {
         if t.len() != 15 {
             return Err(Error::Invalid);
         }
-        let time_ns = gps_time(t[0].parse().map_err(|_| Error::Time)?, t[1])?;
-        let ecef = [number(t[2])?, number(t[3])?, number(t[4])?];
+        let time_ns = if t[0].contains('/') {
+            calendar_time(t[0], t[1])?
+        } else {
+            gps_time(t[0].parse().map_err(|_| Error::Time)?, t[1])?
+        };
+        let v = [number(t[2])?, number(t[3])?, number(t[4])?];
+        if llh && (v[0].abs() > 90. || v[1].abs() > 180. || v[2].abs() > 100_000.) {
+            return Err(Error::Invalid);
+        }
+        let ecef = if llh {
+            geodetic_to_ecef(v[1], v[0], v[2])
+        } else {
+            v
+        };
         let radius = ecef[0].hypot(ecef[1]).hypot(ecef[2]);
         if !(6_000_000. ..=7_000_000.).contains(&radius) {
             return Err(Error::Invalid);
         }
         let q = t[5].parse::<u8>().map_err(|_| Error::Quality)?;
         let satellites = t[6].parse::<u8>().map_err(|_| Error::Invalid)?;
-        let cov = covariance(
-            [number(t[7])?, number(t[8])?, number(t[9])?],
-            [number(t[10])?, number(t[11])?, number(t[12])?],
-        )?;
+        let [a, b, c, ab, bc, ca] = [7, 8, 9, 10, 11, 12].map(|i| number(t[i]));
+        let cov = if llh {
+            // Columns sdn sde sdu sdne sdeu sdun; ENU covariance rotated to ECEF.
+            let enu = covariance([b?, a?, c?], [ab?, ca?, bc?])?;
+            let r = enu_axes(v[1], v[0]);
+            std::array::from_fn(|i| {
+                std::array::from_fn(|j| {
+                    (0..3)
+                        .map(|k| (0..3).map(|l| r[k][i] * enu[k][l] * r[l][j]).sum::<f64>())
+                        .sum()
+                })
+            })
+        } else {
+            covariance([a?, b?, c?], [ab?, bc?, ca?])?
+        };
         let age_s = number(t[13])?;
         let ratio = number(t[14])?;
         if ratio < 0. {
@@ -276,5 +338,48 @@ mod tests {
         assert_eq!(q[0].quality, Quality::Fixed);
         assert!(q[0].covariance[0][1] < 0.);
         assert!(read(s.replace("x-ecef(m)", "latitude(deg)").as_bytes(), p()).is_err());
+    }
+    #[test]
+    fn calendar_gpst_and_llh_rows() {
+        // GPS week 2048 began 2019-04-07 00:00:00 GPST.
+        assert_eq!(
+            calendar_time("2019/04/07", "00:00:00").unwrap(),
+            gps_time(2048, "0").unwrap()
+        );
+        assert_eq!(
+            calendar_time("2019/04/09", "01:02:03.25").unwrap(),
+            gps_time(2048, "176523.25").unwrap()
+        );
+        assert_eq!(calendar_time("1980/01/06", "00:00:00").unwrap(), 0);
+        for (d, t) in [
+            ("1980/01/05", "23:59:59"),
+            ("2019/13/01", "00:00:00"),
+            ("2019/04/07", "00:00:60"),
+            ("2019/04/07", "24:00:00"),
+        ] {
+            assert!(calendar_time(d, t).is_err(), "{d} {t}");
+        }
+        let s = "% GPST latitude(deg) longitude(deg) height(m) Q ns sdn(m) sde(m) sdu(m) sdne(m) sdeu(m) sdun(m) age(s) ratio\n2019/04/07 00:00:01.200 21.0 105.8 30.5 1 12 0.02 0.01 0.03 0 0 0 0.2 4\n";
+        let e = read(s.as_bytes(), p()).unwrap()[0];
+        assert_eq!(e.time_ns, gps_time(2048, "1.2").unwrap());
+        let x = geodetic_to_ecef(105.8, 21.0, 30.5);
+        assert!((0..3).all(|i| (e.ecef[i] - x[i]).abs() < 1e-6));
+        // Back to ENU: sde 1 cm, sdn 2 cm, sdu 3 cm.
+        let r = enu_axes(105.8, 21.0);
+        let var = |k: usize| {
+            (0..3)
+                .map(|i| {
+                    (0..3)
+                        .map(|j| r[k][i] * e.covariance[i][j] * r[k][j])
+                        .sum::<f64>()
+                })
+                .sum::<f64>()
+        };
+        assert!(
+            (var(0).sqrt() - 0.01).abs() < 1e-9
+                && (var(1).sqrt() - 0.02).abs() < 1e-9
+                && (var(2).sqrt() - 0.03).abs() < 1e-9
+        );
+        assert!(read(s.replace("GPST", "UTC").as_bytes(), p()).is_err());
     }
 }

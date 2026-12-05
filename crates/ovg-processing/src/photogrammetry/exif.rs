@@ -10,6 +10,9 @@ pub struct Gps {
 pub struct Metadata {
     pub orientation: Option<u16>,
     pub gps: Option<Gps>,
+    /// DateTimeOriginal + SubSecTimeOriginal read as if the camera clock were UTC,
+    /// nanoseconds since 1970. Zone and clock offset are unknown here.
+    pub captured_ns: Option<i64>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -81,6 +84,14 @@ impl<'a> Tiff<'a> {
         self.bytes(off, len)?;
         Ok(off)
     }
+    fn ascii(&self, p: usize, max: u32) -> Result<&'a [u8], Error> {
+        let count = self.u32(p + 4)?;
+        if self.u16(p + 2)? != 2 || count == 0 || count > max {
+            return Err(Error::Invalid);
+        }
+        let b = self.bytes(self.field(p, 2, count)?, count as usize)?;
+        Ok(&b[..b.iter().position(|v| *v == 0).unwrap_or(b.len())])
+    }
     fn rational(&self, off: usize) -> Result<f64, Error> {
         let n = self.u32(off)?;
         let d = self.u32(off + 4)?;
@@ -121,8 +132,10 @@ pub fn parse_tiff(bytes: &[u8]) -> Result<Metadata, Error> {
     let mut out = Metadata {
         orientation: None,
         gps: None,
+        captured_ns: None,
     };
     let mut gps = None;
+    let mut sub = None;
     for (tag, p) in t.entries(off)? {
         match tag {
             0x0112 => {
@@ -133,7 +146,24 @@ pub fn parse_tiff(bytes: &[u8]) -> Result<Metadata, Error> {
                 out.orientation = Some(v);
             }
             0x8825 => gps = Some(t.u32(t.field(p, 4, 1)?)? as usize),
+            0x8769 => sub = Some(t.u32(t.field(p, 4, 1)?)? as usize),
             _ => {}
+        }
+    }
+    if let Some(e) = sub {
+        if e < 8 || e == off {
+            return Err(Error::Invalid);
+        }
+        let (mut time, mut frac) = (None, None);
+        for (tag, p) in t.entries(e)? {
+            match tag {
+                0x9003 => time = Some(t.ascii(p, 20)?),
+                0x9291 => frac = Some(t.ascii(p, 10)?),
+                _ => {}
+            }
+        }
+        if let Some(time) = time {
+            out.captured_ns = Some(capture_ns(time, frac.unwrap_or(b""))?);
         }
     }
     if let Some(g) = gps {
@@ -181,8 +211,81 @@ pub fn parse_tiff(bytes: &[u8]) -> Result<Metadata, Error> {
     }
     Ok(out)
 }
+/// "YYYY:MM:DD HH:MM:SS" plus decimal sub-second digits; no zone, no leap seconds.
+fn capture_ns(time: &[u8], frac: &[u8]) -> Result<i64, Error> {
+    let b = time;
+    if b.len() != 19
+        || b[4] != b':'
+        || b[7] != b':'
+        || b[10] != b' '
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return Err(Error::Invalid);
+    }
+    let n = |r: std::ops::Range<usize>| -> Result<i64, Error> {
+        b[r].iter().try_fold(0i64, |v, c| {
+            c.is_ascii_digit()
+                .then(|| v * 10 + i64::from(c - b'0'))
+                .ok_or(Error::Invalid)
+        })
+    };
+    let (y, mo, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let (h, mi, s) = (n(11..13)?, n(14..16)?, n(17..19)?);
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let month_days = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if !(1970..=2200).contains(&y)
+        || !(1..=12).contains(&mo)
+        || d < 1
+        || d > month_days[mo as usize - 1]
+        || h > 23
+        || mi > 59
+        || s > 59
+    {
+        return Err(Error::Invalid);
+    }
+    // Days from civil date (proleptic Gregorian, Hinnant's algorithm).
+    let yy = if mo <= 2 { y - 1 } else { y };
+    let (era, yoe) = (yy.div_euclid(400), yy.rem_euclid(400));
+    let doy = (153 * ((mo + 9) % 12) + 2) / 5 + d - 1;
+    let days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+    let digits = frac.strip_suffix(b" ").unwrap_or(frac);
+    if digits.len() > 9 || !digits.iter().all(u8::is_ascii_digit) {
+        return Err(Error::Invalid);
+    }
+    let nanos = digits
+        .iter()
+        .chain(std::iter::repeat(&b'0'))
+        .take(9)
+        .fold(0i64, |v, c| v * 10 + i64::from(c - b'0'));
+    Ok((days * 86400 + h * 3600 + mi * 60 + s) * 1_000_000_000 + nanos)
+}
 /// Search only the bounded prefix before Start of Scan. Missing EXIF is normal.
 pub fn jpeg(bytes: &[u8], max_header: usize) -> Result<Option<Metadata>, Error> {
+    app1(bytes, max_header, b"Exif\0\0")?
+        .map(parse_tiff)
+        .transpose()
+}
+/// Payload of the first APP1 segment starting with `prefix`, searched only in
+/// the bounded prefix before Start of Scan. A missing segment is normal.
+pub(crate) fn app1<'a>(
+    bytes: &'a [u8],
+    max_header: usize,
+    prefix: &[u8],
+) -> Result<Option<&'a [u8]>, Error> {
     if max_header == 0 || max_header > 4 * 1024 * 1024 {
         return Err(Error::Limit);
     }
@@ -216,8 +319,8 @@ pub fn jpeg(bytes: &[u8], max_header: usize) -> Result<Option<Metadata>, Error> 
         }
         let end = p.checked_add(n).ok_or(Error::Limit)?;
         let seg = b.get(p + 2..end).ok_or(Error::Truncated)?;
-        if marker == 0xe1 && seg.starts_with(b"Exif\0\0") {
-            return parse_tiff(&seg[6..]).map(Some);
+        if marker == 0xe1 && seg.starts_with(prefix) {
+            return Ok(Some(&seg[prefix.len()..]));
         }
         p = end;
     }
@@ -277,5 +380,33 @@ mod tests {
         assert_eq!(g.latitude, -10.5);
         assert_eq!(g.longitude, 106.25);
         assert_eq!(g.altitude_m, None);
+    }
+}
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+    #[test]
+    fn capture_time_with_subseconds_and_rejects_bad_dates() {
+        let mut b = vec![0u8; 80];
+        b[..8].copy_from_slice(b"II\x2a\0\x08\0\0\0");
+        let e = |b: &mut [u8], p: usize, tag: u16, kind: u16, n: u32, v: &[u8]| {
+            b[p..p + 2].copy_from_slice(&tag.to_le_bytes());
+            b[p + 2..p + 4].copy_from_slice(&kind.to_le_bytes());
+            b[p + 4..p + 8].copy_from_slice(&n.to_le_bytes());
+            b[p + 8..p + 8 + v.len()].copy_from_slice(v);
+        };
+        b[8] = 1;
+        e(&mut b, 10, 0x8769, 4, 1, &26u32.to_le_bytes());
+        b[26] = 2;
+        e(&mut b, 28, 0x9003, 2, 20, &60u32.to_le_bytes());
+        e(&mut b, 40, 0x9291, 2, 4, b"250\0");
+        b[60..80].copy_from_slice(b"2024:03:01 10:20:30\0");
+        let m = parse_tiff(&b).unwrap();
+        assert_eq!(
+            m.captured_ns,
+            Some((1_709_251_200 + 37_230) * 1_000_000_000 + 250_000_000)
+        );
+        b[60..80].copy_from_slice(b"2023:02:29 10:20:30\0");
+        assert_eq!(parse_tiff(&b), Err(Error::Invalid));
     }
 }
