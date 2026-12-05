@@ -81,6 +81,7 @@ pub mod multiband;
 pub mod multispectral;
 pub mod octree;
 pub mod ortho;
+pub mod ortho_mosaic;
 pub mod pipeline;
 pub mod pmf;
 pub mod poisson;
