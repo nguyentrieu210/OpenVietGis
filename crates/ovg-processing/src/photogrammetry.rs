@@ -14,6 +14,7 @@ pub mod checkpoint;
 pub mod cloud_dsm;
 pub mod cloud_fusion;
 pub mod cloud_normals;
+pub mod cog;
 pub mod colmap;
 pub mod colmap_model;
 pub mod contours;
