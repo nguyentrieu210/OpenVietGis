@@ -103,14 +103,22 @@ fn column_type(raw: &str) -> &'static str {
 
 fn epsg(c: &Connection, has_srs: bool, srid: Option<i64>) -> Result<Option<i32>> {
     let row = if has_srs {
-        c.query_row("SELECT organization,organization_coordsys_id,definition FROM main.gpkg_spatial_ref_sys WHERE srs_id=?1",[srid],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,Option<String>>(2)?))).optional()?
+        c.query_row("SELECT organization,organization_coordsys_id FROM main.gpkg_spatial_ref_sys WHERE srs_id=?1",[srid],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).optional()?
     } else {
         None
     };
     let code = match row {
-        Some((org, code, _)) if org.eq_ignore_ascii_case("EPSG") => Some(code),
-        // Custom (e.g. QGIS "USER") VN-2000 definitions are recognised by their parameters.
-        Some((_, _, definition)) => definition
+        Some((org, code)) if org.eq_ignore_ascii_case("EPSG") => Some(code),
+        // Custom (e.g. QGIS "USER") VN-2000 definitions are recognised by their parameters;
+        // an unreadable or missing definition stays unsupported.
+        Some(_) => c
+            .query_row(
+                "SELECT definition FROM main.gpkg_spatial_ref_sys WHERE srs_id=?1",
+                [srid],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .ok()
+            .flatten()
             .and_then(|wkt| super::shapefile::projection(wkt.as_bytes()))
             .map(i64::from),
         None => srid,
