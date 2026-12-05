@@ -132,7 +132,7 @@ pub fn rgba_thumbnail(width: u32, height: u32, rgba: &[u8], max_side: u32) -> Op
 }
 
 /// Decimal comma, as in Vietnamese documents; never prints "-0".
-fn dec(v: f64, d: usize) -> String {
+pub(super) fn dec(v: f64, d: usize) -> String {
     let s = format!("{v:.d$}");
     let s = if s.bytes().all(|b| matches!(b, b'-' | b'0' | b'.')) {
         s.trim_start_matches('-').to_owned()
@@ -141,7 +141,7 @@ fn dec(v: f64, d: usize) -> String {
     };
     s.replace('.', ",")
 }
-fn int(n: u64) -> String {
+pub(super) fn int(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
@@ -1130,11 +1130,18 @@ pub fn render(
                 &rows,
                 &[],
             );
-            let first = &p[0];
-            d.caption(&format!(
-                "EPSG:{} · mốc cao độ {}. Đám mây điểm dày đặc ở hệ dựng hình cục bộ.",
-                first.epsg, first.vertical_datum
-            ));
+            let mut note: Vec<String> = p
+                .iter()
+                .filter_map(|p| {
+                    p.epsg
+                        .map(|e| format!("EPSG:{e} · mốc cao độ {}.", p.vertical_datum))
+                })
+                .take(1)
+                .collect();
+            if p.iter().any(|p| p.epsg.is_none()) {
+                note.push("Đám mây điểm dày đặc ở hệ dựng hình cục bộ.".into());
+            }
+            d.caption(&note.join(" "));
             if let Some(t) = dsm {
                 d.sub("Hình 4. Mô hình số bề mặt (DSM)");
                 d.image(t, 280.);
@@ -1587,7 +1594,7 @@ mod tests {
         m.products = Some(vec![Product {
             id: "p".into(),
             kind: "dsm".into(),
-            epsg: 32648,
+            epsg: Some(32648),
             vertical_datum: "Hòn Dấu".into(),
             gsd_m: Some(0.05),
             size_px: Some([1000, 800]),

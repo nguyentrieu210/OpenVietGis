@@ -89,7 +89,8 @@ pub struct Dataset{pub count:u32,pub bytes:u64,pub manifest_sha256:String}
 struct Active{handle:Uuid,id:Uuid,kind:JobKind,cancel:AtomicBool,completed:AtomicU64,copied:AtomicU64,total_files:AtomicU64,total_bytes:AtomicU64,phase:AtomicU64}
 static ACTIVE:OnceLock<Mutex<Option<Arc<Active>>>>=OnceLock::new();
 fn active()->&'static Mutex<Option<Arc<Active>>>{ACTIVE.get_or_init(||Mutex::new(None))}
-#[derive(Clone,Copy,PartialEq,Eq)]enum JobKind{Import,Render,Sparse,Alignment,Dense,Product}
+#[derive(Clone,Copy,PartialEq,Eq)]enum JobKind{Import,Render,Sparse,Alignment,Dense,Product,Report}
+#[path="photo_report.rs"]pub(crate) mod photo_report;
 struct Guard(Arc<Active>);
 impl Drop for Guard{fn drop(&mut self){if let Ok(mut s)=active().lock(){if s.as_ref().is_some_and(|v|Arc::ptr_eq(v,&self.0)){*s=None;}}}}
 fn acquire(handle:Uuid,id:Uuid,kind:JobKind)->Result<Guard,&'static str>{
@@ -597,12 +598,12 @@ fn write_new(path:&std::path::Path,bytes:&[u8])->Result<(),&'static str>{
  f.write_all(bytes).map_err(|_|"STORAGE_UNAVAILABLE")?;f.sync_all().map_err(|_|"STORAGE_UNAVAILABLE")
 }
 fn qualify_gcp(root:&std::path::Path,sparse:&SparseReceipt,q:&GcpFile,cancel:&AtomicBool)->Result<ovg_processing::photogrammetry::flight::QualifiedAlignment,&'static str>{
- use ovg_processing::photogrammetry::{flight,control_network::{Policy,Role},gcp};
+ use ovg_processing::photogrammetry::{flight,control_network::Role};
  if q.version!=1||q.model_sha256!=sparse.model_sha256||q.marks.len()>512||q.marks.iter().any(|m|m.images.len()>64||!matches!(m.role.as_str(),"control"|"checkpoint"))||
  ![q.max_control_residual_m,q.max_xy_rmse_m,q.max_z_rmse_m,q.max_check_3d_m].iter().all(|v|v.is_finite()&&*v>0.&&*v<=10.){return Err("INVALID_GCP");}
  let images:Vec<Vec<_>>=q.marks.iter().map(|m|m.images.iter().map(|o|flight::ImageMark{view_id:o.view_id,pixel:o.pixel,sigma_px:o.sigma_px}).collect()).collect();
  let marks:Vec<_>=q.marks.iter().zip(&images).map(|(m,o)|flight::GroundMark{id:&m.id,role:if m.role=="control"{Role::Control}else{Role::Checkpoint},target:m.target,sigma_m:m.sigma_m,images:o}).collect();
- let policy=Policy{triangulation:gcp::Policy{min_views:3,min_angle_deg:1.,max_error_px:2.,max_hypotheses:128},min_controls:3,min_checks:3,max_control_residual_m:q.max_control_residual_m,max_xy_rmse_m:q.max_xy_rmse_m,max_z_rmse_m:q.max_z_rmse_m,max_check_3d_m:q.max_check_3d_m,max_trials:512};
+ let policy=gcp_policy(q);
 
  if cancel.load(Ordering::Acquire){return Err("CANCELLED");}
  let aligned=flight::qualify_saved_model(root,&q.model_sha256,sparse.registered,q.epsg,&q.vertical_datum,&marks,policy,cancel)
@@ -610,6 +611,10 @@ fn qualify_gcp(root:&std::path::Path,sparse:&SparseReceipt,q:&GcpFile,cancel:&At
  if cancel.load(Ordering::Acquire){return Err("CANCELLED");}
 
  Ok(aligned)
+}
+fn gcp_policy(q:&GcpFile)->ovg_processing::photogrammetry::control_network::Policy{
+ use ovg_processing::photogrammetry::{control_network::Policy,gcp};
+ Policy{triangulation:gcp::Policy{min_views:3,min_angle_deg:1.,max_error_px:2.,max_hypotheses:128},min_controls:3,min_checks:3,max_control_residual_m:q.max_control_residual_m,max_xy_rmse_m:q.max_xy_rmse_m,max_z_rmse_m:q.max_z_rmse_m,max_check_3d_m:q.max_check_3d_m,max_trials:512}
 }
 fn alignment_path(project:&std::path::Path,id:Uuid)->Result<PathBuf,&'static str>{
  let runs=project.join("photogrammetry-alignments");let root=runs.join(id.to_string());

@@ -166,7 +166,8 @@ pub struct Product {
     pub id: String,
     /// `dense_cloud`, `dsm`, `ortho_preview`; siblings add `dtm`, `ortho`, `las`.
     pub kind: String,
-    pub epsg: u16,
+    /// `None`: local reconstruction frame (the dense cloud is not georeferenced).
+    pub epsg: Option<u16>,
     pub vertical_datum: String,
     pub gsd_m: Option<f64>,
     pub size_px: Option<[u32; 2]>,
@@ -241,6 +242,102 @@ impl ReportModel {
             ..Self::default()
         }
     }
+}
+
+/// Product rows of one dense job. DSM and ortho preview share the job grid,
+/// whose origin is the top-left corner; the cloud stays in the local frame.
+pub fn dense_products(
+    id: &str,
+    epsg: u16,
+    vertical_datum: &str,
+    g: super::ortho::Grid,
+    points: u64,
+    cloud_bytes: u64,
+) -> Vec<Product> {
+    let (w, h) = (f64::from(g.width) * g.gsd, f64::from(g.height) * g.gsd);
+    let raster = |kind: &str| Product {
+        id: id.into(),
+        kind: kind.into(),
+        epsg: Some(epsg),
+        vertical_datum: vertical_datum.into(),
+        gsd_m: Some(g.gsd),
+        size_px: Some([g.width, g.height]),
+        extent: Some([g.origin_x, g.origin_y - h, g.origin_x + w, g.origin_y]),
+        ..Product::default()
+    };
+    vec![
+        Product {
+            id: id.into(),
+            kind: "dense_cloud".into(),
+            points: Some(points),
+            bytes: Some(cloud_bytes),
+            ..Product::default()
+        },
+        raster("dsm"),
+        raster("ortho_preview"),
+    ]
+}
+
+fn rows(stage: &str, items: Vec<(&str, String)>) -> Vec<Parameter> {
+    items
+        .into_iter()
+        .map(|(name, value)| Parameter {
+            stage: stage.into(),
+            name: name.into(),
+            value,
+        })
+        .collect()
+}
+
+/// The policy the GCP alignment ran with: thresholds from gcp.json plus the
+/// host's fixed triangulation policy.
+pub fn alignment_parameters(p: &control_network::Policy) -> Vec<Parameter> {
+    use super::report_pdf::{dec, int};
+    let m = |v: f64| format!("{} m", dec(v, 3));
+    rows(
+        "Căn chỉnh GCP",
+        vec![
+            ("Sai số điểm khống chế tối đa", m(p.max_control_residual_m)),
+            ("RMSE XY điểm kiểm tra tối đa", m(p.max_xy_rmse_m)),
+            ("RMSE Z điểm kiểm tra tối đa", m(p.max_z_rmse_m)),
+            ("Sai số 3D điểm kiểm tra tối đa", m(p.max_check_3d_m)),
+            ("Số điểm khống chế tối thiểu", int(p.min_controls as u64)),
+            ("Số điểm kiểm tra tối thiểu", int(p.min_checks as u64)),
+            (
+                "Số ảnh tối thiểu mỗi điểm",
+                int(p.triangulation.min_views as u64),
+            ),
+            (
+                "Góc giao hội tối thiểu",
+                format!("{}°", dec(p.triangulation.min_angle_deg, 1)),
+            ),
+            (
+                "Sai số chiếu lại tối đa",
+                format!("{} px", dec(p.triangulation.max_error_px, 1)),
+            ),
+            ("Số lần thử tối đa", int(p.max_trials as u64)),
+        ],
+    )
+}
+
+/// The output grid a dense job ran with.
+pub fn dense_parameters(g: super::ortho::Grid, min_coverage: f64) -> Vec<Parameter> {
+    use super::report_pdf::{dec, int};
+    rows(
+        "Tạo bề mặt",
+        vec![
+            ("Độ phân giải lưới", format!("{} m", dec(g.gsd, 3))),
+            (
+                "Kích thước lưới",
+                format!("{} × {} px", int(g.width.into()), int(g.height.into())),
+            ),
+            (
+                "Góc trên trái (X; Y)",
+                format!("{}; {}", dec(g.origin_x, 3), dec(g.origin_y, 3)),
+            ),
+            ("Độ phủ tối thiểu", dec(min_coverage, 2)),
+        ],
+    )
 }
 
 /// `WGS 84 / UTM zone 48N` style name for the CRS codes the alignment accepts.
@@ -851,5 +948,66 @@ mod tests {
         }
         assert_eq!(serde_json::from_value::<ReportModel>(v).unwrap(), m);
         assert_eq!(crs_name(32648), "WGS 84 / UTM zone 48N");
+    }
+
+    #[test]
+    fn dense_products_take_extent_from_the_top_left_grid() {
+        let g = crate::photogrammetry::ortho::Grid {
+            origin_x: 100.,
+            origin_y: 500.,
+            gsd: 0.5,
+            width: 40,
+            height: 20,
+        };
+        let p = dense_products("d", 32648, "Hòn Dấu", g, 1234, 99);
+        let kinds: Vec<_> = p.iter().map(|p| (p.kind.as_str(), p.epsg)).collect();
+        assert_eq!(
+            kinds,
+            [
+                ("dense_cloud", None),
+                ("dsm", Some(32648)),
+                ("ortho_preview", Some(32648))
+            ]
+        );
+        assert_eq!(
+            (p[0].points, p[0].bytes, p[0].extent),
+            (Some(1234), Some(99), None)
+        );
+        assert_eq!(p[1].extent, Some([100., 490., 120., 500.]));
+        assert_eq!((p[2].gsd_m, p[2].size_px), (Some(0.5), Some([40, 20])));
+    }
+
+    #[test]
+    fn parameters_print_the_policy_that_ran() {
+        let p = control_network::Policy {
+            triangulation: crate::photogrammetry::gcp::Policy {
+                min_views: 3,
+                min_angle_deg: 1.,
+                max_error_px: 2.,
+                max_hypotheses: 128,
+            },
+            min_controls: 3,
+            min_checks: 3,
+            max_control_residual_m: 0.05,
+            max_xy_rmse_m: 0.1,
+            max_z_rmse_m: 0.15,
+            max_check_3d_m: 0.3,
+            max_trials: 512,
+        };
+        let a = alignment_parameters(&p);
+        assert_eq!(
+            (a[0].value.as_str(), a[9].value.as_str()),
+            ("0,050 m", "512")
+        );
+        let g = crate::photogrammetry::ortho::Grid {
+            origin_x: 583_900.5,
+            origin_y: 2_329_380.,
+            gsd: 0.05,
+            width: 12_000,
+            height: 800,
+        };
+        let d = dense_parameters(g, 0.5);
+        assert_eq!(d[1].value, "12.000 × 800 px");
+        assert_eq!(d[2].value, "583900,500; 2329380,000");
     }
 }

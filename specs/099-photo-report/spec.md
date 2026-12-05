@@ -19,10 +19,10 @@ A Metashape-style processing report that a survey client or a Vietnamese authori
 - **FR-006** Tie points from `model-text/points3D.txt`: point count, observations, mean observations per point and per image, and the mean, RMS and maximum reprojection error recorded by COLMAP.
 - **FR-007** Processing parameters that the jobs recorded (GCP thresholds and triangulation policy, dense grid) and timings (absent on main).
 - **FR-008** CRS: EPSG code with name, and the declared vertical datum.
-- **FR-009** Products with resolution and extent: dense cloud, DSM and ortho preview from `DenseReceipt`.
+- **FR-009** Products with resolution and extent: dense cloud (local reconstruction frame, `epsg: null`), DSM and ortho preview from the `DenseReceipt` the user selected; it must belong to the selected alignment.
 - **FR-010** Figures drawn in Rust: an image-overlap map (distinct images observing tie points per ground cell, with a colour scale, legend and camera centres); GCP locations with residual arrows; camera-location error arrows; DSM and ortho thumbnails when the product exists.
 - **FR-011** PDF: A4 portrait, title page, table of contents with page numbers, sections in Metashape order, and page footers. Text is drawn in the embedded Noto Sans (SIL OFL 1.1) with a ToUnicode map, so it stays vector and selectable.
-- **FR-012** Desktop IPC `desktop_photo_report(handle, id, sparse_id, alignment_id?, pdf)` returns the ReportModel. With `pdf=true` it also renders the PDF and writes it through the native save dialog. It runs as a cancellable photo job and verifies the model hash and the receipts before reading.
+- **FR-012** Desktop IPC `desktop_photo_report(handle, id, sparse_id, alignment_id?, product_id?, pdf)` returns the ReportModel. With `pdf=true` it also renders the PDF and writes it through the native save dialog. It runs as a cancellable photo job and verifies the model hash and the receipts before reading.
 - **FR-013** UI: the panel shows an HTML preview, a "Xuất báo cáo xử lý (PDF)" button and a JSON download, mounted next to the accuracy report.
 
 ## Sibling ownership (fields filled later)
