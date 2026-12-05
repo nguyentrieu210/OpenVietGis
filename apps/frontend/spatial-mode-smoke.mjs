@@ -60,6 +60,8 @@ try{
  await page.setViewportSize({width:390,height:844});
  await find.click();
  await search.waitFor();
+ // Arco's modal zoom eases with overshoot (cubic-bezier .3,1.3), so measure after the opening transition ends.
+ await page.evaluate(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const running=()=>document.getAnimations().filter(a=>a instanceof CSSTransition);for(let i=0;i<10&&running().length;i++)await Promise.all(running().map(a=>a.finished.catch(()=>{})))});
  const menuBox=await palette.boundingBox();
  assert.ok(menuBox.x>=0&&menuBox.x+menuBox.width<=391);
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
