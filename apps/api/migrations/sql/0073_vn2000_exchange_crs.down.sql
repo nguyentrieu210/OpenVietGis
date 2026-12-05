@@ -1,4 +1,4 @@
--- revision: 0072_vn2000_exchange_crs
+-- revision: 0073_vn2000_exchange_crs
 -- Restores the 0050/0051 definitions; refuses while rows depend on SPEC 086.
 DO $$
 BEGIN
