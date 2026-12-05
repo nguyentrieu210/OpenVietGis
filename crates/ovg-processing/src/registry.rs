@@ -37,6 +37,15 @@ pub enum AlgorithmId {
     LocatePointsOnLines,
     Dbscan,
     Kmeans,
+    Voronoi,
+    Delaunay,
+    DistanceMatrix,
+    Hotspot,
+    KdeHeatmap,
+    Idw,
+    Kriging,
+    SplitByAttribute,
+    TopologyCheck,
 }
 
 const ANY: &[&str] = &["Point", "LineString", "Polygon"];
@@ -52,7 +61,13 @@ impl AlgorithmId {
     /// Accepted input and overlay families; an empty overlay list means "same as input".
     const fn families(self) -> (&'static [&'static str], Option<&'static [&'static str]>) {
         match self {
-            Self::Buffer | Self::Dissolve | Self::Reproject | Self::Centroids => (ANY, None),
+            Self::Buffer
+            | Self::Dissolve
+            | Self::Reproject
+            | Self::Centroids
+            | Self::Hotspot
+            | Self::SplitByAttribute
+            | Self::TopologyCheck => (ANY, None),
             Self::Clip | Self::Difference | Self::Intersection => (ANY, Some(&["Polygon"])),
             Self::Union | Self::SymmetricDifference => (&["Polygon"], Some(&["Polygon"])),
             Self::SpatialJoin | Self::NearestNeighbour => (ANY, Some(ANY)),
@@ -62,7 +77,14 @@ impl AlgorithmId {
             Self::CountPointsInPolygon => (&["Polygon"], Some(&["Point"])),
             Self::PointsAlongLines => (&["LineString"], None),
             Self::LocatePointsOnLines => (&["Point"], Some(&["LineString"])),
-            Self::Dbscan | Self::Kmeans => (&["Point"], None),
+            Self::Dbscan
+            | Self::Kmeans
+            | Self::Voronoi
+            | Self::Delaunay
+            | Self::KdeHeatmap
+            | Self::Idw
+            | Self::Kriging => (&["Point"], None),
+            Self::DistanceMatrix => (&["Point"], Some(&["Point"])),
         }
     }
 
@@ -83,13 +105,20 @@ impl AlgorithmId {
     #[must_use]
     pub const fn output_family(self) -> Option<&'static str> {
         match self {
-            Self::Buffer | Self::Union | Self::SymmetricDifference | Self::ConvexHull => {
-                Some("Polygon")
-            }
+            Self::Buffer
+            | Self::Union
+            | Self::SymmetricDifference
+            | Self::ConvexHull
+            | Self::Voronoi
+            | Self::Delaunay
+            | Self::KdeHeatmap
+            | Self::Idw
+            | Self::Kriging => Some("Polygon"),
             Self::Centroids
             | Self::LineIntersections
             | Self::PointsAlongLines
-            | Self::LocatePointsOnLines => Some("Point"),
+            | Self::LocatePointsOnLines
+            | Self::TopologyCheck => Some("Point"),
             _ => None,
         }
     }
@@ -345,8 +374,92 @@ pub fn algorithm_registry() -> Vec<AlgorithmDescriptor> {
             "Partitions points into at most k clusters by planar distance; cluster ids follow the smallest member feature id.",
             json!({"clusters": {"type": "integer", "min": 1, "max": 100, "default": 5}}),
         ),
+        analysis(
+            AlgorithmId::Voronoi,
+            &["vector.read", "geometry.voronoi"],
+            "Voronoi Polygons",
+            "One cell per point, clipped to the input extent grown by buffer_percent of its larger side; keeps point ids and attributes.",
+            json!({"buffer_percent": {"type": "number", "min": 0, "max": 100, "default": 0}}),
+        ),
+        analysis(
+            AlgorithmId::Delaunay,
+            &["vector.read", "geometry.delaunay"],
+            "Delaunay Triangulation",
+            "Triangles over the points with their vertex feature ids in point_a, point_b and point_c; cocircular points have no unique answer.",
+            json!({}),
+        ),
+        analysis(
+            AlgorithmId::DistanceMatrix,
+            &["vector.read", "analysis.distance_matrix", "vector.overlay"],
+            "Distance Matrix",
+            "For each input point, the max_targets nearest overlay points (ties by feature id) with planar distance in layer CRS units.",
+            json!({"max_targets": {"type": "integer", "min": 1, "max": 1000, "default": 1000}}),
+        ),
+        analysis(
+            AlgorithmId::Hotspot,
+            &["vector.read", "analysis.hotspot"],
+            "Hot Spot Analysis (Getis-Ord Gi*)",
+            "Gi* z-score (gi_z) and two-sided p-value (gi_p) of a numeric field on feature centroids, with binary distance-band or k-nearest weights.",
+            json!({
+                "field": {"type": "string", "min": 1, "max": FIELD_ID},
+                "weights": {"type": "string", "enum": ["distance_band", "k_nearest"], "default": "distance_band"},
+                "distance": {"type": "number", "min": 0.000_001, "max": CRS_LENGTH, "nullable": true},
+                "neighbours": {"type": "integer", "min": 1, "max": 100, "default": 8}
+            }),
+        ),
+        analysis(
+            AlgorithmId::KdeHeatmap,
+            &["vector.read", "analysis.kde"],
+            "Heatmap (Kernel Density)",
+            "Quartic kernel density on a square grid of polygons (at most 4096 cells); empty cells are omitted.",
+            json!({
+                "radius": {"type": "number", "min": 0.000_001, "max": CRS_LENGTH},
+                "cell_size": {"type": "number", "min": 0.000_001, "max": CRS_LENGTH}
+            }),
+        ),
+        analysis(
+            AlgorithmId::Idw,
+            &["vector.read", "analysis.interpolation", "analysis.idw"],
+            "IDW Interpolation",
+            "Inverse distance weighting of a numeric field onto a grid of polygons (at most 4096 cells) over the point extent.",
+            json!({
+                "field": {"type": "string", "min": 1, "max": FIELD_ID},
+                "cell_size": {"type": "number", "min": 0.000_001, "max": CRS_LENGTH},
+                "power": {"type": "number", "min": 0.5, "max": 4, "default": 2}
+            }),
+        ),
+        analysis(
+            AlgorithmId::Kriging,
+            &["vector.read", "analysis.interpolation", "analysis.kriging"],
+            "Ordinary Kriging",
+            "Ordinary kriging of a numeric field (6 to 256 samples, fitted exponential variogram) onto a grid of polygons with value and model variance.",
+            json!({
+                "field": {"type": "string", "min": 1, "max": FIELD_ID},
+                "cell_size": {"type": "number", "min": 0.000_001, "max": CRS_LENGTH}
+            }),
+        ),
+        analysis(
+            AlgorithmId::SplitByAttribute,
+            &["vector.read", "vector.split"],
+            "Split Vector Layer (one value)",
+            "Features whose field equals value, with ids and attributes; run one job per value for a layer per value.",
+            json!({
+                "field": {"type": "string", "min": 1, "max": FIELD_ID},
+                "value": {"type": "string", "max": 4096}
+            }),
+        ),
+        analysis(
+            AlgorithmId::TopologyCheck,
+            &["vector.read", "topology.check"],
+            "Check Topology",
+            "Point error layer: invalid geometries, polygon overlaps and gaps inside the layer, and dangling line ends.",
+            json!({}),
+        ),
     ]
 }
+
+/// Longest accepted field id in analysis parameters.
+const FIELD_ID: usize = 128;
 
 /// Validate parameters and return the canonical job payload.
 pub fn validate_algorithm_parameters(
@@ -419,13 +532,24 @@ pub fn validate_algorithm_parameters(
                 .into_iter()
                 .find(|descriptor| descriptor.id == algorithm_id)
                 .ok_or_else(|| AppError::validation("INVALID_ALGORITHM", "unknown algorithm"))?;
-            validate_schema(&descriptor.parameters_schema, parameters)
+            let clean = validate_schema(&descriptor.parameters_schema, parameters)?;
+            if algorithm_id == AlgorithmId::Hotspot
+                && clean["weights"] == "distance_band"
+                && clean["distance"].is_null()
+            {
+                return Err(AppError::validation(
+                    "INVALID_PARAMETERS",
+                    "distance is required for distance_band weights",
+                ));
+            }
+            Ok(clean)
         }
     }
 }
 
-/// Flat registry schema check without coercion: unknown keys, wrong JSON types, values outside
-/// `min..=max` or `enum`, and missing values without `default` are rejected.
+/// Flat registry schema check without coercion: unknown keys, wrong JSON types, values (string
+/// lengths) outside `min..=max` or `enum`, and missing values without `default` are rejected.
+/// A `nullable` rule turns a missing or null value into null.
 fn validate_schema(schema: &Value, parameters: &Map<String, Value>) -> Result<Value, AppError> {
     let invalid = |message: String| AppError::validation("INVALID_PARAMETERS", message);
     let rules = schema
@@ -436,7 +560,12 @@ fn validate_schema(schema: &Value, parameters: &Map<String, Value>) -> Result<Va
     }
     let mut clean = Map::new();
     for (key, rule) in rules {
-        let Some(value) = parameters.get(key).or_else(|| rule.get("default")) else {
+        let value = parameters.get(key).or_else(|| rule.get("default"));
+        if rule["nullable"] == true && value.is_none_or(Value::is_null) {
+            clean.insert(key.clone(), Value::Null);
+            continue;
+        }
+        let Some(value) = value else {
             return Err(invalid(format!("{key} is required")));
         };
         let within = |v: f64| {
@@ -460,9 +589,11 @@ fn validate_schema(schema: &Value, parameters: &Map<String, Value>) -> Result<Va
             Some("string") => value
                 .as_str()
                 .filter(|v| {
-                    rule.get("enum")
-                        .and_then(Value::as_array)
-                        .is_none_or(|allowed| allowed.iter().any(|a| a == v))
+                    within(v.chars().count() as f64)
+                        && rule
+                            .get("enum")
+                            .and_then(Value::as_array)
+                            .is_none_or(|allowed| allowed.iter().any(|a| a == v))
                 })
                 .map(Value::from),
             _ => None,
@@ -785,7 +916,7 @@ mod tests {
     #[test]
     fn spec089_catalog_is_unique_and_round_trips_ids() {
         let catalog = algorithm_registry();
-        assert_eq!(catalog.len(), 22);
+        assert_eq!(catalog.len(), 31);
         for (i, descriptor) in catalog.iter().enumerate() {
             assert!(catalog[..i].iter().all(|other| other.id != descriptor.id));
             let wire = serde_json::to_value(descriptor).unwrap();
@@ -884,5 +1015,127 @@ mod tests {
         assert!(!A::Union.accepts_families("LineString", Some("Polygon")));
         assert_eq!(A::Centroids.output_family(), Some("Point"));
         assert_eq!(A::Simplify.output_family(), None);
+    }
+
+    #[test]
+    fn spec095_families_and_output_families() {
+        use AlgorithmId as A;
+        for tool in [A::Voronoi, A::Delaunay, A::KdeHeatmap, A::Idw, A::Kriging] {
+            assert!(tool.accepts_families("Point", None));
+            assert!(!tool.accepts_families("Polygon", None));
+            assert_eq!(tool.output_family(), Some("Polygon"));
+        }
+        assert!(A::DistanceMatrix.accepts_families("Point", Some("Point")));
+        assert!(!A::DistanceMatrix.accepts_families("Point", Some("Polygon")));
+        assert!(!A::DistanceMatrix.accepts_families("Point", None));
+        for tool in [A::Hotspot, A::SplitByAttribute, A::TopologyCheck] {
+            assert!(tool.accepts_families("LineString", None));
+            assert!(!tool.requires_overlay());
+        }
+        assert_eq!(A::TopologyCheck.output_family(), Some("Point"));
+        assert_eq!(A::SplitByAttribute.output_family(), None);
+        assert_eq!(
+            serde_json::to_value(A::KdeHeatmap).unwrap(),
+            json!("kde_heatmap")
+        );
+    }
+
+    #[test]
+    fn spec095_schema_strings_nullables_and_hotspot_weights() {
+        assert_eq!(
+            validate(AlgorithmId::Voronoi, json!({})).unwrap(),
+            json!({"buffer_percent": 0.0})
+        );
+        assert_eq!(
+            validate(AlgorithmId::DistanceMatrix, json!({})).unwrap(),
+            json!({"max_targets": 1000})
+        );
+        assert_eq!(
+            validate(AlgorithmId::Idw, json!({"field": "z", "cell_size": 10})).unwrap(),
+            json!({"field": "z", "cell_size": 10.0, "power": 2.0})
+        );
+        assert_eq!(
+            validate(AlgorithmId::Hotspot, json!({"field": "z", "distance": 5})).unwrap(),
+            json!({"field": "z", "weights": "distance_band", "distance": 5.0, "neighbours": 8})
+        );
+        assert_eq!(
+            validate(
+                AlgorithmId::Hotspot,
+                json!({"field": "z", "weights": "k_nearest", "distance": null, "neighbours": 3})
+            )
+            .unwrap(),
+            json!({"field": "z", "weights": "k_nearest", "distance": null, "neighbours": 3})
+        );
+        assert_eq!(
+            validate(
+                AlgorithmId::SplitByAttribute,
+                json!({"field": "kind", "value": ""})
+            )
+            .unwrap(),
+            json!({"field": "kind", "value": ""})
+        );
+        let cases = [
+            (
+                AlgorithmId::Hotspot,
+                json!({"field": "z"}),
+                "distance is required for distance_band weights",
+            ),
+            (
+                AlgorithmId::Hotspot,
+                json!({"field": "z", "distance": 1, "weights": "queen"}),
+                "weights must be a supported string",
+            ),
+            (
+                AlgorithmId::Hotspot,
+                json!({"field": "", "distance": 1}),
+                "field must be a supported string between 1 and 128",
+            ),
+            (
+                AlgorithmId::Idw,
+                json!({"field": "z", "cell_size": 1, "power": 5}),
+                "power must be a number between 0.5 and 4",
+            ),
+            (
+                AlgorithmId::Kriging,
+                json!({"field": 3, "cell_size": 1}),
+                "field must be a supported string between 1 and 128",
+            ),
+            (
+                AlgorithmId::SplitByAttribute,
+                json!({"field": "kind", "value": 2}),
+                "value must be a supported string",
+            ),
+            (
+                AlgorithmId::KdeHeatmap,
+                json!({"radius": "5", "cell_size": 1}),
+                "radius must be a number between 1e-6 and 1000000.0",
+            ),
+            (
+                AlgorithmId::Voronoi,
+                json!({"buffer_percent": 101}),
+                "buffer_percent must be a number between 0 and 100",
+            ),
+            (
+                AlgorithmId::DistanceMatrix,
+                json!({"max_targets": 0}),
+                "max_targets must be an integer between 1 and 1000",
+            ),
+            (
+                AlgorithmId::TopologyCheck,
+                json!({"rule": "gap"}),
+                "unknown parameter rule",
+            ),
+        ];
+        for (algorithm, parameters, message) in cases {
+            let error = validate(algorithm, parameters).unwrap_err();
+            assert_eq!(error.code(), "INVALID_PARAMETERS");
+            assert_eq!(error.to_string(), message);
+        }
+        let long = "x".repeat(4097);
+        assert!(validate(
+            AlgorithmId::SplitByAttribute,
+            json!({"field": "k", "value": long})
+        )
+        .is_err());
     }
 }
