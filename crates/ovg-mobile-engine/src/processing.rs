@@ -17,11 +17,14 @@ pub struct Output{pub wkb:Vec<u8>,pub attributes:Value,pub source_ids:Vec<String
 pub struct ResultSet{pub epsg:u32,pub algorithm:AlgorithmId,pub parameters:Value,pub rows:Vec<Output>,pub dropped_empty:usize,pub adapter:String}
 fn fail()->Error{Error::Spatial("UNSUPPORTED_LOCAL_PROCESSING_PROFILE".into())}
 fn check(g:&Geometry<f64>)->Result<(),Error>{
- if g.coords_count()>4096||g.coords_iter().any(|c|!c.x.is_finite()||!c.y.is_finite()){return Err(Error::Limit);}
- validate_geometry(g,&ValidationLimits::default()).map_err(|_|Error::InvalidBatch)?;
- g.check_validation().map_err(|e|Error::Spatial(e.to_string()))?;Ok(())
+ structure(g)?;g.check_validation().map_err(|e|Error::Spatial(e.to_string()))?;Ok(())
 }
-fn decode(rows:&[Input],epsg:u32)->Result<Vec<Geometry<f64>>,Error>{
+fn structure(g:&Geometry<f64>)->Result<(),Error>{
+ if g.coords_count()>4096||g.coords_iter().any(|c|!c.x.is_finite()||!c.y.is_finite()){return Err(Error::Limit);}
+ validate_geometry(g,&ValidationLimits::default()).map_err(|_|Error::InvalidBatch)?;Ok(())
+}
+/// `valid` false only for the topology check, which reports invalid input instead of refusing it.
+fn decode(rows:&[Input],epsg:u32,valid:bool)->Result<Vec<Geometry<f64>>,Error>{
  if rows.len()>ROWS{return Err(Error::Limit);}
  let mut ids=HashSet::new();let mut total=0;let mut bytes=0;
  rows.iter().map(|r|{
@@ -29,7 +32,7 @@ fn decode(rows:&[Input],epsg:u32)->Result<Vec<Geometry<f64>>,Error>{
   bytes+=r.wkb.len()+r.attributes.to_string().len();if bytes>crate::MAX_BYTES{return Err(Error::Limit);}
   let p=parse_xy_wkb(&r.wkb,&ValidationLimits::default()).map_err(|_|Error::InvalidBatch)?;
   if p.srid.is_some_and(|s|s!=epsg){return Err(Error::InvalidBatch);}
-  let g=p.geometry;check(&g)?;
+  let g=p.geometry;if valid{check(&g)?}else{structure(&g)?};
   if epsg==4326{
    let b=validate_geometry(&g,&ValidationLimits::default()).map_err(|_|Error::InvalidBatch)?.bbox;
    if b.min_x< -180.||b.max_x>180.||b.min_y<=-85.||b.max_y>=85.||b.max_x-b.min_x>=180.{return Err(fail());}
@@ -45,7 +48,8 @@ pub fn run(algorithm:AlgorithmId,epsg:u32,input:&[Input],overlay:&[Input],parame
  let params=ovg_processing::registry::validate_algorithm_parameters(algorithm,parameters.as_object().ok_or(Error::InvalidBatch)?).map_err(|e|Error::Spatial(e.to_string()))?;
  if !matches!(epsg,4326|3857){return Err(fail());}
  if input.is_empty()||cancel(){return Err(if cancel(){Error::Cancelled}else{Error::InvalidBatch});}
- let a=decode(input,epsg)?;let b=decode(overlay,epsg)?;
+ let strict=algorithm!=AlgorithmId::TopologyCheck;
+ let a=decode(input,epsg,strict)?;let b=decode(overlay,epsg,strict)?;
  let needs=algorithm.requires_overlay();
  if needs==overlay.is_empty(){return Err(Error::InvalidBatch);}
  let target=if algorithm==AlgorithmId::Reproject{params["target_srid"].as_u64().ok_or(Error::InvalidBatch)? as u32}else{epsg};
