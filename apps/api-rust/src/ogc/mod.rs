@@ -592,10 +592,10 @@ pub(crate) enum Fail {
 
 impl Fail {
     /// `Some(response)` for access failures; else the protocol status, code and message.
-    pub(crate) fn split(self) -> Result<(StatusCode, &'static str, String), Response> {
+    pub(crate) fn split(self) -> Result<(StatusCode, &'static str, String), Box<Response>> {
         match self {
-            Self::Access(error) => Err(error.into_response()),
-            Self::Identity(error) => Err((*error).into_response()),
+            Self::Access(error) => Err(Box::new(error.into_response())),
+            Self::Identity(error) => Err(Box::new((*error).into_response())),
             Self::Bad(code, message) => Ok((StatusCode::BAD_REQUEST, code, message)),
             Self::NotFound(message) => Ok((StatusCode::NOT_FOUND, "NotFound", message)),
             Self::Domain(AppError::Internal { internal_detail }) => {
@@ -611,7 +611,7 @@ impl Fail {
                     .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
                 // Authorization outcomes keep their REST rendering.
                 if matches!(status.as_u16(), 401 | 403) {
-                    return Err(CatalogError::from(error).into_response());
+                    return Err(Box::new(CatalogError::from(error).into_response()));
                 }
                 let status = if status == StatusCode::UNPROCESSABLE_ENTITY {
                     StatusCode::BAD_REQUEST

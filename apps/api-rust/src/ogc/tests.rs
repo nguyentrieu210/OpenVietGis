@@ -704,7 +704,6 @@ fn wms_png_draws_styled_features_and_keys_out_the_background() {
     let layers = [(Some(style), vec![square])];
     let png =
         crate::cartography::renderer::render_wms_png(10, 10, [0.0, 0.0, 10.0, 10.0], &layers, true)
-            .ok()
             .expect("rendered");
     let chunks = png_chunks(&png);
     let ihdr = &chunks[0].1;
@@ -728,7 +727,6 @@ fn wms_png_draws_styled_features_and_keys_out_the_background() {
     assert_eq!(pixel(8, 2), [255, 255, 255]);
     let opaque =
         crate::cartography::renderer::render_wms_png(4, 4, [0.0, 0.0, 1.0, 1.0], &[], false)
-            .ok()
             .expect("empty map");
     assert!(!png_chunks(&opaque).iter().any(|(tag, _)| tag == b"tRNS"));
 }

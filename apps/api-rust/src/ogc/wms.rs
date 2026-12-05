@@ -31,7 +31,7 @@ fn render(result: Result<Response, Fail>) -> Response {
     match result {
         Ok(response) => response,
         Err(fail) => match fail.split() {
-            Err(response) => response,
+            Err(response) => *response,
             Ok((status, code, message)) => {
                 let code = if code == "NotFound" {
                     "LayerNotDefined"

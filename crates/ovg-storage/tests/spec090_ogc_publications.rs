@@ -80,7 +80,6 @@ async fn publishing_is_project_scoped_and_only_managers_change_it() {
     // A project.read credential reads the publication list but never changes it.
     let service = authenticate_service(&pool, id("ORG"), &env("SERVICE_TOKEN"))
         .await
-        .ok()
         .expect("active service credential");
     let mut read = ProjectRead::begin_service(
         &pool,
@@ -126,7 +125,6 @@ async fn revoked_foreign_and_cross_tenant_actors_never_open_the_project() {
     );
     let service = authenticate_service(&pool, id("ORG"), &env("SERVICE_TOKEN"))
         .await
-        .ok()
         .expect("active service credential");
     let foreign = ProjectRead::begin_service(
         &pool,
