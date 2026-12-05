@@ -22,7 +22,7 @@ mod fixtures;
 mod map_write;
 pub(crate) mod regional_crs;
 mod write;
-pub use features::FeatureRequest;
+pub use features::{FeatureRequest, FeatureWindow};
 pub use map_write::MapSaveIntent;
 pub use write::{GeometryPreviewInput, ManualFieldInput, DETAIL_CODE};
 
