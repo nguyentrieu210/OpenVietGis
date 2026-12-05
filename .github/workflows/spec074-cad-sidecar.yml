@@ -70,7 +70,7 @@ jobs:
         run: |
           cargo install --locked tauri-cli --version 2.11.4
           cd apps/desktop
-          cargo tauri icon ../frontend/public/brand/ovg-icon-512.png --output src-tauri/icons
+          cargo tauri icon ../frontend/public/brand/ovg-desktop-icon-512.png --output src-tauri/icons
       - name: Native CAD contract smoke
         shell: bash
         run: |

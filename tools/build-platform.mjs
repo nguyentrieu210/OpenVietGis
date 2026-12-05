@@ -48,7 +48,7 @@ const desktop=()=>{
  if(features.length)configs.push('--features',features.join(','));
  if(nativeWebGpu)configs.push('--config','tauri.native-webgpu.conf.json');
  run('pnpm',['--filter','@openvietgis/frontend','build'],{VITE_OVG_DESKTOP:'1',VITE_OVG_NATIVE_WEBGPU:nativeWebGpu?'1':'0'});
- run('cargo',['tauri','icon',resolve(root,'apps/frontend/public/brand/ovg-icon-512.png'),'--output',resolve(tauriDir,'icons')],env,tauriDir);
+ run('cargo',['tauri','icon',resolve(root,'apps/frontend/public/brand/ovg-desktop-icon-512.png'),'--output',resolve(tauriDir,'icons')],env,tauriDir);
  run('cargo',['tauri','build','--ci','--bundles',bundle,...configs],env,tauriDir);
  const cargo=readFileSync(resolve(tauriDir,'Cargo.toml'),'utf8');
  const version=cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1]??'unknown';

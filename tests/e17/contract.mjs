@@ -1,8 +1,10 @@
+import {existsSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
-const source = resolve(process.env.E17_ROOT ?? '.', 'apps/frontend/src');
+const checkout = resolve(process.env.E17_ROOT ?? '.');
+const source = existsSync(resolve(checkout,'apps/frontend/src/route-compat.ts')) ? resolve(checkout,'apps/frontend/src') : resolve(checkout,'apps/web-next/src');
 const load = name => import(pathToFileURL(resolve(source, name)).href);
 const {readWorkspaceRoute} = await load('route-compat.ts');
 const {findHotkey} = await load('hotkeys.ts');

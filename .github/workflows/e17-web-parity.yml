@@ -61,7 +61,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist/e17
           git worktree add --detach "$RUNNER_TEMP/e17-baseline" 3e78ac142acfc050ec22d30da5c44ad0e6b8459a
-          git diff --stat 3e78ac142acfc050ec22d30da5c44ad0e6b8459a HEAD -- apps/frontend packages/client-sdk packages/spatial-workspace pnpm-lock.yaml > dist/e17/source-diff.txt
+          git diff --stat 3e78ac142acfc050ec22d30da5c44ad0e6b8459a HEAD -- apps/frontend apps/web-next apps/frontend-lab packages/client-sdk packages/spatial-workspace pnpm-lock.yaml > dist/e17/source-diff.txt
           git rev-parse HEAD > dist/e17/candidate-sha.txt
           E17_ROOT="$RUNNER_TEMP/e17-baseline" node --test tests/e17/contract.mjs | tee dist/e17/baseline-contract.log
           node --test tests/e17/contract.mjs | tee dist/e17/candidate-contract.log

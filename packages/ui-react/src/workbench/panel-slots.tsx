@@ -22,7 +22,8 @@ export function registerPanelContributions(namespace:string,panels:readonly Dock
   if(!validPart.test(p.id)||seen.has(p.id)||typeof p.title!=="string"||!p.title.trim()||p.title.length>160||!p.content)continue;
   seen.add(p.id);
   const placement=p.placement&&["left","right","below","within"].includes(p.placement)?p.placement:"right";
-  result.push({spec:{id:"plugin:"+namespace+":"+p.id,title:p.title,render,placement,initialWidth:size(p.initialWidth)??380,initialHeight:size(p.initialHeight)},content:p.content});
+  const initialHeight=size(p.initialHeight);
+  result.push({spec:{id:"plugin:"+namespace+":"+p.id,title:p.title,render,placement,initialWidth:size(p.initialWidth)??380,...(initialHeight!==undefined?{initialHeight}:{})},content:p.content});
  }
  return result;
 }
