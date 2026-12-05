@@ -5,7 +5,7 @@ georeferenced files that open in QGIS, inside bounded memory, and records the me
 (099) needs. Web users of the same project then see them (design below; server work is out of this PR).
 
 ## Workflows
-1. After "Tạo sản phẩm" (dense job), the surveyor opens **Sản phẩm bản đồ**, picks DSM resolution, ortho
+1. After "Tạo sản phẩm" (dense job), the surveyor opens **Tạo sản phẩm đo đạc**, picks DSM resolution, ortho
    resolution, contour interval and the outputs, and runs one product job (cancellable, with progress).
 2. The job writes into the project (`photogrammetry-products/<run>/`); the run list shows files, CRS,
    vertical datum, GSD and extent. "Xuất thư mục" copies a run to a folder the user picks.
@@ -21,7 +21,8 @@ georeferenced files that open in QGIS, inside bounded memory, and records the me
   Float32 1-band (NaN nodata) and RGBA (unassociated alpha). Memory ≤ one tile row per level.
 - **FR-003** DTM: lower envelope (`tiled_surface`) + progressive morphological filter (`tiled_dtm`) → `DTM.tif`.
 - **FR-004** Contours at a user interval on the DTM (or DSM if no DTM), processed in row bands, segments stitched
-  into polylines, written as Shapefile (`.shp/.shx/.dbf/.prj/.cpg`, field `ELEV`) in the product CRS.
+  into polylines, written as Shapefile (`.shp/.shx/.dbf/.prj/.cpg`, field `ELEV`) in the product CRS, plus
+  `Contours.geojson` (WGS 84, one MultiLineString per level, ≤250k vertices) for the project layer.
 - **FR-005** Orthomosaic on the DSM: per pixel, every undistorted view that sees the ground point is tested for
   occlusion by marching the DSM toward the camera; the most nadir visible view wins; views within a small
   score band are feather-blended (seamlines follow equal-nadir lines), image borders are feathered, small DSM
@@ -56,7 +57,7 @@ an `ovgsvc` service credential, and point clouds have no server table or Web vie
    project scope via `ProjectRead::begin_mobile_offline_edit` (UnrestrictedEdit), own body limit:
    `POST …/managed/rasters` → existing `raster_compute::store` (≤64 MiB, ≤20 M px, re-encoded COG + PNG pyramid);
    `POST …/managed/imports` → existing upload/inspect/confirm for contours (GeoJSON WGS 84 / GeoPackage).
-2. Point clouds: migration (next free number) `raster.point_clouds` with forced RLS like 0024, bytes on the
+2. Point clouds: migration 0081 `raster.point_clouds` with forced RLS like 0024, bytes on the
    artifact filesystem store with Range reads, `GET/POST/DELETE …/pointclouds`, COPC conversion on upload, and
    `remote-copc.ts` allowed to read same-origin URLs with credentials.
 3. Desktop: a `Route` variant + binary send in the managed sidecar; the UI publishes a run, downsampling rasters

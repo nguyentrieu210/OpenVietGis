@@ -252,6 +252,7 @@ mod tests {
         assert!(near(h.min, [500001.234, 1199999., 10.25]));
         assert!(near(h.max, [500003., 1200002.5, 12.]));
         assert_eq!(u16::from_le_bytes([b[6], b[7]]), 16);
+        assert_eq!(u64::from_le_bytes(b[255..263].try_into().unwrap()), 2); // return 1 count
         let p = &b[b.len() - 72..];
         assert_eq!(i32::from_le_bytes(p[..4].try_into().unwrap()), 1234);
         assert_eq!((p[14], p[16]), (0x11, GROUND));

@@ -375,8 +375,8 @@ pub fn build(
                 if let Some(v) = wgs.as_mut() {
                     let s = contour_export::simplify(&l.points, g.gsd);
                     vertices += s.len();
-                    // shortcut: a project layer import takes 16 MiB of GeoJSON; larger sets keep the Shapefile only.
-                    if vertices > 350_000 {
+                    // shortcut: a project layer import takes 16 MiB and 250k vertices per feature; larger sets keep the Shapefile only.
+                    if vertices > 250_000 {
                         wgs = None;
                     } else {
                         v.push(contour_export::Line {

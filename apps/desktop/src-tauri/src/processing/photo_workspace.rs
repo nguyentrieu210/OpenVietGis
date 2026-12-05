@@ -7,6 +7,7 @@ use std::{collections::BTreeSet,fs::{self,File},io::Read,path::PathBuf};
 use tauri::{Manager,State,WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
+#[path="photo_products.rs"] pub mod photo_products;
 
 #[derive(Debug,Serialize)]
 pub struct Inventory{
