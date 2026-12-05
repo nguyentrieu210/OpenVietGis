@@ -15,8 +15,8 @@ export const validSurveyFrame=(epsg:string,datum:string)=>(utm(epsg)||geographic
 export function reference(id:unknown,role:unknown,e:unknown,n:unknown,z:unknown,sigma:unknown,where:string,geographic=false):PhotoReference {
  if(typeof id!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(id))throw Error(where+" · Mã mốc phải dùng 1–128 chữ A–Z, chữ số, dấu - hoặc _.");
  if(role!=="control"&&role!=="checkpoint")throw Error(where+" · Vai trò phải là control hoặc checkpoint.");
- if(geographic?typeof e!=="number"||!(Math.abs(e)<=180)||typeof n!=="number"||!(Math.abs(n)<=90)
-  :typeof e!=="number"||!Number.isFinite(e)||e<100000||e>900000||typeof n!=="number"||!Number.isFinite(n)||n<0||n>10000000)
+ // NaN and infinities fail every comparison below.
+ if(typeof e!=="number"||typeof n!=="number"||!(geographic?Math.abs(e)<=180&&Math.abs(n)<=90:e>=100000&&e<=900000&&n>=0&&n<=10000000))
   throw Error(where+(geographic?" · Kiểm tra kinh độ (E) và vĩ độ (N) theo độ thập phân.":" · Kiểm tra E và N theo mét."));
  if(typeof z!=="number"||!Number.isFinite(z)||typeof sigma!=="number"||!Number.isFinite(sigma)||sigma<=0||sigma>1e6)
   throw Error(where+" · Kiểm tra Z và độ lệch chuẩn theo mét.");
