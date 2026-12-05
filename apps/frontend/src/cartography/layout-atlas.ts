@@ -1,6 +1,7 @@
 import type {SpatialFeature,SpatialFeaturePage,SpatialLayer} from "@openvietgis/client-sdk";
 import type {Camera} from "./LayoutRender";
-export const ATLAS_LIMIT=8;
+// SPEC 093: 50 raster pages, still bounded by the 64 MiB JPEG budget in LayoutDesigner; larger atlases go to the server.
+export const ATLAS_LIMIT=50;
 export const atlasReadable=(l:SpatialLayer)=>l.lifecycle==="active"&&l.capabilities.some(c=>c.name==="feature_read"&&c.available&&c.actor_authorized);
 export const atlasLayer=(l:SpatialLayer)=>atlasReadable(l)&&Number.isInteger(l.source.feature_count)&&l.source.feature_count!>0&&l.source.feature_count!<=ATLAS_LIMIT;
 export const layerPin=(l:SpatialLayer)=>JSON.stringify([l.id,l.source_id,l.layer_revision,l.source.content_revision,l.source.schema_revision,l.source.feature_count,atlasReadable(l)]);
