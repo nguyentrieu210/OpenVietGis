@@ -58,6 +58,14 @@ pub(crate) fn router() -> Router<AppState> {
             &format!("{PROJECT}/editing/relations/{{relation_id}}/delete"),
             post(delete_relation),
         )
+        .route(
+            &format!("{PROJECT}/editing/rules"),
+            get(get_rules).put(put_rules),
+        )
+        .route(
+            &format!("{PROJECT}/sources/{{source_id}}/rule-violations"),
+            get(rule_violations),
+        )
         .route(&format!("{PROJECT}/editing/snap"), post(compute_snap))
         .route(
             &format!("{PROJECT}/editing/capabilities"),
@@ -350,6 +358,57 @@ async fn delete_relation(
     require_csrf(&state, &actor, &parts.headers)?;
     let id = Uuid::parse_str(&id).map_err(|_| EditError::InvalidRequest)?;
     let result = scope.delete_relation(id).await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+/// SPEC 092 project data rules (domains, subtypes, attribute and topology rules).
+async fn get_rules(
+    State(state): State<AppState>,
+    Path((organization, project)): Path<(String, String)>,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let (mut parts, _) = request.into_parts();
+    let actor = authenticate_actor(&state, &mut parts, &organization).await?;
+    let Some(mut scope) = open(&state, &actor, &organization, &project, Guard::Read).await? else {
+        return Err(EditError::InvalidRequest.into());
+    };
+    let result = scope.get_rules().await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn put_rules(
+    State(state): State<AppState>,
+    Path((organization, project)): Path<(String, String)>,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let (actor, headers, body) = authenticate_json(&state, request, &organization).await?;
+    let Some(mut scope) =
+        open(&state, &actor, &organization, &project, Guard::ScopedDenied).await?
+    else {
+        return Err(EditError::InvalidRequest.into());
+    };
+    require_csrf(&state, &actor, &headers)?;
+    let body: ovg_storage::editing::rules::RulesUpdate = decode(body)?;
+    let result = scope.put_rules(body).await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+/// Read-only audit of a source's existing features against the saved rules.
+async fn rule_violations(
+    State(state): State<AppState>,
+    Path((organization, project, source)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let (mut parts, _) = request.into_parts();
+    let actor = authenticate_actor(&state, &mut parts, &organization).await?;
+    let Some(mut scope) = open(&state, &actor, &organization, &project, Guard::Read).await? else {
+        return Err(EditError::InvalidRequest.into());
+    };
+    let source = Uuid::parse_str(&source).map_err(|_| EditError::InvalidRequest)?;
+    let result = scope.rule_violations(source).await?;
     scope.commit().await?;
     Ok(Json(result))
 }
