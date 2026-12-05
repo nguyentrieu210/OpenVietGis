@@ -167,6 +167,15 @@ impl Tm {
         Ok(out)
     }
 }
+/// Rows are the east, north and up unit vectors in ECEF at a geodetic position.
+pub fn enu_axes(lon: f64, lat: f64) -> [[f64; 3]; 3] {
+    let (l, p) = (lon.to_radians(), lat.to_radians());
+    [
+        [-l.sin(), l.cos(), 0.],
+        [-p.sin() * l.cos(), -p.sin() * l.sin(), p.cos()],
+        [p.cos() * l.cos(), p.cos() * l.sin(), p.sin()],
+    ]
+}
 pub fn geodetic_to_ecef(lon: f64, lat: f64, h: f64) -> [f64; 3] {
     let (l, p) = (lon.to_radians(), lat.to_radians());
     let n = A / (1. - E2 * p.sin().powi(2)).sqrt();
@@ -268,14 +277,9 @@ pub struct Frame {
 }
 impl Frame {
     fn axes(&self) -> ([f64; 3], [[f64; 3]; 3]) {
-        let (l, p) = (self.origin[0].to_radians(), self.origin[1].to_radians());
         (
             geodetic_to_ecef(self.origin[0], self.origin[1], self.origin[2]),
-            [
-                [-l.sin(), l.cos(), 0.],
-                [-p.sin() * l.cos(), -p.sin() * l.sin(), p.cos()],
-                [p.cos() * l.cos(), p.cos() * l.sin(), p.sin()],
-            ],
+            enu_axes(self.origin[0], self.origin[1]),
         )
     }
     pub fn ecef_to_local(&self, x: [f64; 3]) -> [f64; 3] {

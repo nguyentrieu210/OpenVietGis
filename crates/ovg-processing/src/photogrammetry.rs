@@ -84,6 +84,7 @@ pub mod ortho;
 pub mod pipeline;
 pub mod pmf;
 pub mod poisson;
+pub mod ppk;
 pub mod prepared_render;
 pub mod preview;
 pub mod quality;
