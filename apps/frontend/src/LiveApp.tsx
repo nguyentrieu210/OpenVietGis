@@ -1096,7 +1096,7 @@ const importFamilyName=(family:string|null)=>family?(importFamilies[family]??fam
 const importTypes:Record<string,string>={text:"Văn bản",integer:"Số nguyên",decimal:"Số thập phân",boolean:"Đúng / sai",timestamp:"Ngày giờ"};
 export function ImportPanel({org,pid,busy,action,refresh,file,hidePicker}:{org:string;pid:string;busy:boolean;action:(fn:()=>Promise<void>)=>Promise<void>;refresh:()=>void;file?:File|null;hidePicker?:boolean}){
  const [inspection,setInspection]=useState<ImportInspectionResponse|null>(null),[name,setName]=useState(""),[member,setMember]=useState(""),[crs,setCrs]=useState(""),[target,setTarget]=useState(""),[encoding,setEncoding]=useState(""),[approved,setApproved]=useState<string[]>([]),[op,setOp]=useState(()=>crypto.randomUUID()),[dirty,setDirty]=useState(false),[imported,setImported]=useState(false);
- const upload=async(f:File)=>{setImported(false);if(!/\.(geojson|json|gpkg|zip)$/i.test(f.name))throw Error("Chọn GeoJSON, GeoPackage hoặc ZIP Shapefile đầy đủ .shp/.shx/.dbf/.prj. DXF dùng công cụ CAD.");update(await uploadImportAsset(client,org,pid,f,f.name))};
+ const upload=async(f:File)=>{setImported(false);if(!/\.(geojson|json|gpkg|zip|kml|kmz|csv|tsv|fgb|parquet)$/i.test(f.name))throw Error("Chọn GeoJSON, GeoPackage, ZIP Shapefile đầy đủ .shp/.shx/.dbf/.prj, KML/KMZ, CSV có cột WKT hoặc X/Y, FlatGeobuf hoặc GeoParquet (WGS 84). DXF dùng công cụ CAD.");update(await uploadImportAsset(client,org,pid,f,f.name))};
  const update=(r:ImportInspectionResponse)=>{setImported(false);setInspection(r);setMember(r.inspection.selected_member??"");setCrs(String(r.inspection.resolved_source_crs??""));setTarget(String(r.inspection.target_crs??""));setEncoding(r.inspection.resolved_encoding??"");setApproved([]);setDirty(false);setOp(crypto.randomUUID())};
  const i=inspection?.inspection;
  useEffect(()=>{if(!file)return;setInspection(null);setName(file.name.replace(/\.[^.]+$/,""));void action(async()=>upload(file))},[file]);
@@ -1112,7 +1112,7 @@ export function ImportPanel({org,pid,busy,action,refresh,file,hidePicker}:{org:s
  return <div className="live-import">
    <h3>Nhập lớp từ tệp</h3>
    {!i&&<p className="live-note">Chọn GeoJSON, GeoPackage hoặc Shapefile ZIP có hình học XY đơn phần. Với DXF, dùng công cụ CAD.</p>}
-   {!hidePicker&&<label>Tệp dữ liệu<input aria-label="Tệp dữ liệu" data-testid="import-file-input" disabled={busy} type="file" accept=".geojson,.json,.gpkg,.zip" onChange={e=>{
+   {!hidePicker&&<label>Tệp dữ liệu<input aria-label="Tệp dữ liệu" data-testid="import-file-input" disabled={busy} type="file" accept=".geojson,.json,.gpkg,.zip,.kml,.kmz,.csv,.tsv,.fgb,.parquet" onChange={e=>{
      const f=e.target.files?.[0];if(!f)return;
      setInspection(null);setName(f.name.replace(/\.[^.]+$/,""));void action(async()=>upload(f));
    }}/></label>}

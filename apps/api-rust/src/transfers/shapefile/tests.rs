@@ -81,9 +81,15 @@ fn explicit_encoding_and_outer_epsg_authority() {
         projection(br#"GEOGCS["WGS 84",DATUM["WGS_1984"],AUTHORITY["EPSG","9999"]]"#),
         None
     );
-    assert_eq!(dbf::decode(&[0x8a], "windows-1258"), None);
-    assert_eq!(dbf::decode(&[0x80], "latin-1").unwrap(), "\u{80}");
-    assert_eq!(dbf::decode(&[0x80], "cp1252").unwrap(), "€");
+    assert_eq!(ovg_formats::dbf::decode_text(&[0x8a], "windows-1258"), None);
+    assert_eq!(
+        ovg_formats::dbf::decode_text(&[0x80], "latin-1").unwrap(),
+        "\u{80}"
+    );
+    assert_eq!(
+        ovg_formats::dbf::decode_text(&[0x80], "cp1252").unwrap(),
+        "€"
+    );
 }
 
 #[test]

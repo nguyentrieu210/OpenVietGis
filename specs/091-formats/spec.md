@@ -11,14 +11,17 @@ both call it. No GDAL is required on either host for the formats below.
 1. **Web import:** the user picks a file in the import panel. Shapefile ZIP and GeoPackage keep their
    current sandboxed inspection. KML, KMZ, CSV with a WKT column, FlatGeobuf and GeoParquet are
    converted to a WGS84 GeoJSON FeatureCollection inside the same resource-limited child process,
-   then follow the existing GeoJSON inspection, review and confirm steps.
-2. **Web export:** whole layers export through the integration hub as FlatGeobuf or GeoParquet;
+   then follow the existing GeoJSON inspection, review and confirm steps. A file that declares
+   another CRS, or holds records without a usable geometry, is refused with a clear message.
+2. **Web export:** whole layers export through the integration hub as FlatGeobuf (native EPSG)
+   or GeoParquet (EPSG:4326, from 4326 or 3857 layers only);
    selected or in-view features export in the browser as KMZ (KML zipped as `doc.kml`).
 3. **Desktop import:** "Nhập tệp" picks SHP (with sibling files), Shapefile ZIP, KML, KMZ, CSV,
    FlatGeobuf or GeoParquet, reads it with `ovg-formats`, transforms it to WGS84 with the portable
-   CRS kernel and creates a new layer through the bulk-import path.
+   CRS kernel (round-trip checked) and creates a new layer through the bulk-import path. A file
+   without a CRS (CSV, SHP without `.prj`) needs an explicit EPSG; a conflicting choice is refused.
 4. **Desktop export:** a layer exports to CSV (WKT), KML, KMZ, Shapefile ZIP, FlatGeobuf, GeoParquet
-   or DXF (R2010 template shared with the Web CAD writer).
+   or DXF (R2010 template shared with the Web CAD writer, projected CRS only) in a chosen EPSG.
 
 ## Requirements
 - FR-001 Shapefile reading (archive limits, SHP/SHX/DBF decoding, `.prj` → EPSG, DBF code pages)
@@ -30,7 +33,7 @@ both call it. No GDAL is required on either host for the formats below.
 - FR-004 KML/KMZ: placemarks with Point, LineString, LinearRing, Polygon and MultiGeometry;
   `name`, `description`, ExtendedData `Data`/`SimpleData` and the folder path become attributes;
   styles are ignored; DTDs are refused.
-- FR-005 CSV: delimiter detection (`,` `;` tab `|`); geometry from a WKT column
+- FR-005 CSV (UTF-8, optional BOM): delimiter detection (`,` `;` tab `|`); geometry from a WKT column
   (`wkt`, `geometry`, `geom`, `the_geom`, `wkt_geom`, `shape`) or X/Y columns
   (`x/y`, `lon/lat`, `lng/lat`, `longitude/latitude`); other cells stay text.
 - FR-006 FlatGeobuf read/write with the header CRS; GeoParquet read/write with WKB geometry and

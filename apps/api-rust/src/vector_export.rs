@@ -8,13 +8,7 @@ use std::path::Path;
 mod shapefile;
 pub(crate) use shapefile::{dbf_header, empty_shape_header, utf8_prefix};
 
-fn crs_definitions() -> impl Iterator<Item = (i32, &'static str, &'static str)> {
-    include_str!("vector_export/crs.tsv").lines().map(|row| {
-        let (code, rest) = row.split_once('\t').expect("CRS code");
-        let (name, wkt) = rest.split_once('\t').expect("CRS name and WKT");
-        (code.parse().expect("EPSG number"), name, wkt)
-    })
-}
+use ovg_formats::shp::crs_definitions;
 
 #[derive(Debug)]
 pub(crate) enum VectorError {
