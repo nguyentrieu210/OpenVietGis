@@ -1734,6 +1734,30 @@ mod tests {
         .unwrap();
         assert_eq!(frame.scale_denominator, 5000);
 
+        // Web Mercator: one CRS metre is cos(latitude) ground metres at the frame centre.
+        let lat = 21.0_f64.to_radians();
+        let y = 6_378_137.0 * (std::f64::consts::FRAC_PI_4 + lat / 2.0).tan().ln();
+        let mercator = BTreeMap::from([
+            ("min_x".to_owned(), 11_778_000.0),
+            ("min_y".to_owned(), y - 50.0),
+            ("max_x".to_owned(), 11_778_100.0),
+            ("max_y".to_owned(), y + 50.0),
+        ]);
+        let frame = describe_print_frame(
+            PaperSize::A4,
+            Orientation::Landscape,
+            150,
+            3857,
+            false,
+            &mercator,
+            Some(2000),
+        )
+        .unwrap();
+        assert_eq!(frame.scale_denominator, 2000);
+        let e = |k: &str| frame.effective_extent[k].as_f64().unwrap();
+        let ground = (e("max_x") - e("min_x")) * lat.cos();
+        assert!((ground - f64::from(frame.map_w) * 0.0254 / 150.0 * 2000.0).abs() < 1e-3);
+
         let fitted = describe_print_frame(
             PaperSize::A4,
             Orientation::Landscape,
