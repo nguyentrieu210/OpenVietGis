@@ -1,7 +1,10 @@
 export type Capabilities = {protocol_version:number; standalone:boolean; managed:boolean; cloud:boolean; local_tiles:boolean; transform:boolean;local_edit:boolean;viewport:boolean;raster_archive:boolean;native_window:boolean;photo_sparse?:boolean;photo_dense?:boolean;photo_sparse_import?:boolean};
 export type ViewState={lon:number;lat:number;zoom:number;bearing:number;pitch:number};
 export type LayerStyle={color:string;opacity:number;size?:number;stroke?:string};
-export type ProjectState={version:1;revision:number;view:ViewState;active:string;layers:{id:string;visible:boolean;style:LayerStyle}[]};
+/** `view` is the Web `LayerView` style document (SPEC 088); old project files have none. */
+export type ProjectLayer={id:string;visible:boolean;style:LayerStyle;view?:Record<string,unknown>};
+export type Bookmark={name:string;view:ViewState};
+export type ProjectState={version:1;revision:number;view:ViewState;active:string;layers:ProjectLayer[];bookmarks?:Bookmark[]};
 export type AttributeField={name:string;kind:"text"|"integer"|"number"|"boolean";required:boolean;max_length:number|null;min:number|null;max:number|null};
 export type LayerInfo={id:string;name:string;source_epsg:number|null;source_table:string|null};
 export type Project = {id:string};
@@ -124,6 +127,10 @@ export const desktop={
   listLayers:(handle:string)=>host().core.invoke<LayerInfo[]>("desktop_list_layers",{handle}),
   createLayer:(handle:string,name:string,grant:string|null=null,table:string|null=null,preserveSchema?:boolean)=>host().core.invoke<LayerInfo>("desktop_create_layer",{handle,name,grant,table,...(preserveSchema===undefined?{}:{preserveSchema})}),
   openLayer:(handle:string,layer:string)=>host().core.invoke<Opened>("desktop_open_layer",{handle,layer}),
+  renameLayer:(handle:string,layer:string,name:string)=>host().core.invoke<LayerInfo>("desktop_rename_layer",{handle,layer,name}),
+  /** Moves a closed layer aside; `restoreDeletedLayer` brings back the latest one. */
+  deleteLayer:(handle:string,layer:string,confirmed:boolean)=>host().core.invoke<void>("desktop_delete_layer",{handle,layer,confirmed}),
+  restoreDeletedLayer:(handle:string)=>host().core.invoke<LayerInfo|null>("desktop_restore_deleted_layer",{handle}),
   list:()=>host().core.invoke<Project[]>("desktop_list"),
   exportUnifiedCandidate:(handle:string)=>host().core.invoke<{layer:string;live:number;tombstones:number;journal:number;history:number;sha256:string}[]|null>("desktop_export_unified_candidate",{handle}),
   backupProject:(handle:string)=>host().core.invoke<boolean>("desktop_backup_project",{handle}),
@@ -138,8 +145,9 @@ export const desktop={
   },
   poll:(handle:string,id:string)=>host().core.invoke<Poll>("desktop_poll",{handle,id}),
   cancel:(handle:string,id:string)=>host().core.invoke<void>("desktop_cancel",{handle,id}),
-  viewport:async(handle:string,bbox:[number,number,number,number]):Promise<Viewport>=>{
-    const raw=await host().core.invoke<ArrayBuffer|number[]>("desktop_viewport",{handle,bbox});
+  /** `fields` (≤16) names scalar attributes styling and labels need; omitted, features carry no properties. */
+  viewport:async(handle:string,bbox:[number,number,number,number],fields:string[]=[]):Promise<Viewport>=>{
+    const raw=await host().core.invoke<ArrayBuffer|number[]>("desktop_viewport",{handle,bbox,...(fields.length?{fields}:{})});
     const bytes=raw instanceof ArrayBuffer?new Uint8Array(raw):new Uint8Array(raw);
     if(bytes.byteLength>2*1024*1024)throw new Error("RESOURCE_LIMIT");
     const v=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)) as Viewport;

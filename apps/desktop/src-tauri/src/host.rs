@@ -197,6 +197,52 @@ impl Host {
             out.sort_by(|a,b|a.name.cmp(&b.name));Ok(out)
     }
     pub fn list_layers(&self,handle:Uuid)->Result<Vec<LayerInfo>>{self.read(handle,|w|self.list_layers_for(w.project))}
+    /// Replaces layer.json atomically; the layer store is untouched.
+    pub fn rename_layer(&self,root:Uuid,layer:Uuid,name:&str)->Result<LayerInfo>{
+        let name=name.trim();
+        if name.is_empty()||name.len()>256||name.chars().any(char::is_control){return Err("INVALID_LAYER_NAME")}
+        let s=self.lock()?;let w=s.open.get(&root).ok_or("STALE_HANDLE")?;
+        if w.layer.is_some(){return Err("ROOT_WORKSPACE_REQUIRED")}
+        let mut info=self.layer_info(w.project,layer)?;info.name=name.to_owned();
+        let dir=self.layers_dir(w.project).join(layer.to_string());
+        let mut tmp=tempfile::NamedTempFile::new_in(&dir).map_err(|_|"STORAGE_UNAVAILABLE")?;
+        serde_json::to_writer(&mut tmp,&info).map_err(|_|"INVALID_LAYER")?;
+        tmp.as_file().sync_all().map_err(|_|"STORAGE_UNAVAILABLE")?;
+        tmp.persist(dir.join("layer.json")).map_err(|_|"STORAGE_UNAVAILABLE")?;
+        Ok(info)
+    }
+    fn trash_dir(&self,project:Uuid)->PathBuf{self.root.join(project.to_string()).join("deleted-layer")}
+    /// Moves a closed layer out of the project. Only the latest deletion is kept for undo;
+    /// an older deleted layer is removed for good when another layer is deleted.
+    pub fn delete_layer(&self,root:Uuid,layer:Uuid)->Result<()>{
+        let s=self.lock()?;let w=s.open.get(&root).ok_or("STALE_HANDLE")?;
+        if w.layer.is_some(){return Err("ROOT_WORKSPACE_REQUIRED")}
+        let project=w.project;
+        if s.open.values().any(|o|o.project==project&&o.layer==Some(layer)){return Err("LAYER_OPEN")}
+        self.layer_info(project,layer)?;
+        let trash=self.trash_dir(project);
+        match fs::symlink_metadata(&trash){
+            Ok(m) if m.file_type().is_dir()=>fs::remove_dir_all(&trash).map_err(|_|"STORAGE_UNAVAILABLE")?,
+            Ok(_)=>return Err("INVALID_STORAGE"),
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
+            Err(_)=>return Err("STORAGE_UNAVAILABLE"),
+        }
+        fs::create_dir(&trash).map_err(|_|"STORAGE_UNAVAILABLE")?;
+        fs::rename(self.layers_dir(project).join(layer.to_string()),trash.join(layer.to_string())).map_err(|_|"STORAGE_UNAVAILABLE")
+    }
+    pub fn restore_deleted_layer(&self,root:Uuid)->Result<Option<LayerInfo>>{
+        let s=self.lock()?;let w=s.open.get(&root).ok_or("STALE_HANDLE")?;
+        if w.layer.is_some(){return Err("ROOT_WORKSPACE_REQUIRED")}
+        let project=w.project;let trash=self.trash_dir(project);
+        let entry=match fs::read_dir(&trash){Ok(mut d)=>d.next(),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>None,Err(_)=>return Err("STORAGE_UNAVAILABLE")};
+        let Some(entry)=entry else{return Ok(None)};
+        let name=entry.map_err(|_|"STORAGE_UNAVAILABLE")?.file_name();
+        let id=name.to_str().and_then(|n|Uuid::parse_str(n).ok()).filter(|id|name.to_str()==Some(id.to_string().as_str())).ok_or("INVALID_STORAGE")?;
+        let dir=self.layers_dir(project);fs::create_dir_all(&dir).map_err(|_|"STORAGE_UNAVAILABLE")?;
+        if fs::read_dir(&dir).map_err(|_|"STORAGE_UNAVAILABLE")?.take(33).count()>=32{return Err("RESOURCE_LIMIT")}
+        fs::rename(trash.join(&name),dir.join(&name)).map_err(|_|"STORAGE_UNAVAILABLE")?;
+        self.layer_info(project,id).map(Some)
+    }
     pub fn create_layer(&self,handle:Uuid,name:String,catalog:Option<(Uuid,String,bool)>)->Result<LayerInfo>{
         self.create_layer_with(handle,name,catalog,|_|Ok(()))
     }
@@ -345,9 +391,27 @@ impl Host {
         }
         publish()
     }
-    pub fn viewport(&self,handle:Uuid,bbox:[f64;4])->Result<Viewport>{
+    /// `fields` names scalar attributes the renderer needs for styling and labels;
+    /// no other attribute leaves the store.
+    pub fn viewport(&self,handle:Uuid,bbox:[f64;4],fields:&[String])->Result<Viewport>{
         if bbox.iter().any(|x|!x.is_finite())||bbox[0]< -180.||bbox[2]>180.||bbox[1]< -90.||bbox[3]>90.||bbox[0]>bbox[2]||bbox[1]>bbox[3]{return Err("INVALID_BBOX")}
+        if fields.len()>16||fields.iter().any(|f|f.is_empty()||f.len()>128||f.chars().any(char::is_control)){return Err("INVALID_FIELDS")}
         self.read(handle,|w|{
+            if !fields.is_empty(){
+                let rows=w._store.query(bbox,0,513).map_err(store_err)?;
+                let (mut features,mut size,mut last,mut cut)=(Vec::new(),0usize,0i64,false);
+                for (fid,f) in rows{
+                    if features.len()>=512{cut=true;break}
+                    let g=ovg_spatial::parse_xy_wkb(&f.wkb,&ovg_spatial::ValidationLimits::default()).map_err(|_|"INVALID_LOCAL_DATA")?;
+                    let props:serde_json::Map<String,Value>=fields.iter().filter_map(|k|f.attributes.get(k).filter(|v|!v.is_object()&&!v.is_array()).map(|v|(k.clone(),v.clone()))).collect();
+                    let v=json!({"type":"Feature","id":f.feature_id.to_string(),"properties":props,"geometry":ovg_spatial::to_geojson(&g.geometry)});
+                    let n=v.to_string().len();
+                    if size+n>1024*1024{cut=true;break}
+                    size+=n;last=fid;features.push(v);
+                }
+                let truncated=cut||!w._store.query(bbox,last,1).map_err(store_err)?.is_empty();
+                return Ok(Viewport{generation:w.generation.to_string(),data:json!({"type":"FeatureCollection","features":features}),truncated});
+            }
             let raw=w._store.viewport_geojson(bbox).map_err(store_err)?;
             if raw.len()>MAX_READ{return Err("RESOURCE_LIMIT")}
             let v:Value=serde_json::from_str(&raw).map_err(|_|"INVALID_LOCAL_DATA")?;
@@ -674,8 +738,8 @@ mod tests{
         let h=Host::new(root.clone()).unwrap();let p=h.create().unwrap();let w=h.open(p.id).unwrap();
         let id=Uuid::new_v4();
         h.edit(w.handle,Uuid::new_v4(),id,"0".into(),Some("point".into()),vec![106.7,11.],json!({"name":"test"})).unwrap();
-        let v=h.viewport(w.handle,[106.,10.,108.,12.]).unwrap();assert_eq!(v.data["features"].as_array().unwrap().len(),1);
-        assert!(h.viewport(w.handle,[0.,0.,1.,1.]).unwrap().data["features"].as_array().unwrap().is_empty());
+        let v=h.viewport(w.handle,[106.,10.,108.,12.],&[]).unwrap();assert_eq!(v.data["features"].as_array().unwrap().len(),1);
+        assert!(h.viewport(w.handle,[0.,0.,1.,1.],&[]).unwrap().data["features"].as_array().unwrap().is_empty());
         let f=h.feature(w.handle,id).unwrap();let rev=f["revision"].as_str().unwrap().to_owned();
         assert!(h.update_attributes(w.handle,id,"0".into(),json!({})).is_err());
         h.update_attributes(w.handle,id,rev,json!({"name":"changed"})).unwrap();
@@ -705,6 +769,30 @@ mod tests{
         let r=h.open_layer(w.handle,id).unwrap();
         assert_eq!(h.attributes(r.handle,"0".into(),10,"".into()).unwrap()["rows"].as_array().unwrap().len(),1);
         assert_eq!(h.process(o.handle,req(),false,&cancel).unwrap_err(),"ROOT_WORKSPACE_REQUIRED");
+        h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn layer_rename_delete_restore_and_field_viewport(){
+        let root=std::env::temp_dir().join(format!("ovg-l-{}",Uuid::new_v4()));
+        let h=Host::new(root.clone()).unwrap();let p=h.create().unwrap();let w=h.open(p.id).unwrap();
+        h.edit(w.handle,Uuid::new_v4(),Uuid::new_v4(),"0".into(),Some("point".into()),vec![106.,10.],json!({"kind":"a","n":2,"nested":{"x":1}})).unwrap();
+        let v=h.viewport(w.handle,[105.,9.,107.,11.],&["kind".into(),"nested".into(),"missing".into()]).unwrap();
+        let props=&v.data["features"][0]["properties"];
+        assert_eq!(props["kind"],"a");assert!(props.get("n").is_none()&&props.get("nested").is_none());
+        assert_eq!(h.viewport(w.handle,[105.,9.,107.,11.],&["bad\u{0}".into()]).err(),Some("INVALID_FIELDS"));
+        let a=h.create_layer(w.handle,"a".into(),None).unwrap();let b=h.create_layer(w.handle,"b".into(),None).unwrap();
+        assert_eq!(h.rename_layer(w.handle,a.id,"  roads ").unwrap().name,"roads");
+        assert_eq!(h.rename_layer(w.handle,a.id,"\n").err(),Some("INVALID_LAYER_NAME"));
+        assert!(h.list_layers(w.handle).unwrap().iter().any(|l|l.id==a.id&&l.name=="roads"));
+        let o=h.open_layer(w.handle,a.id).unwrap();
+        assert_eq!(h.delete_layer(w.handle,a.id).unwrap_err(),"LAYER_OPEN");
+        assert_eq!(h.delete_layer(o.handle,b.id).unwrap_err(),"ROOT_WORKSPACE_REQUIRED");
+        h.close(o.handle).unwrap();
+        h.delete_layer(w.handle,a.id).unwrap();h.delete_layer(w.handle,b.id).unwrap();
+        assert!(h.list_layers(w.handle).unwrap().is_empty());
+        // Only the latest deletion is kept for undo.
+        assert_eq!(h.restore_deleted_layer(w.handle).unwrap().unwrap().id,b.id);
+        assert!(h.restore_deleted_layer(w.handle).unwrap().is_none());
+        assert_eq!(h.list_layers(w.handle).unwrap().len(),1);
         h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
     }
     #[test] fn local_lifecycle_and_real_transform(){

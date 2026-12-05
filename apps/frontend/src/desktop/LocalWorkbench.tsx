@@ -28,6 +28,12 @@ import {STUDIO_COMMAND_EVENT,studioCommandFor,type StudioDocumentActivity,type S
 
 import {vertices,moveVertex} from "@openvietgis/spatial-workspace/vertices";
 import {exportMapLayout,type LayoutLayer} from "./mapLayout";
+import type {SpatialLayer} from "@openvietgis/client-sdk";
+import type {StudioRow} from "../studio-contract";
+import {LayerLabels,type LayerView} from "../LayerProperties";
+import {COLOR_PROPERTY,styleFields,styleViewport} from "./local-symbology";
+// shortcut: the style document colors the GeoJSON viewport only; MVT tiles and overlays carry no attributes and stay single-symbol, upgrade when tiles encode style fields.
+const styled=(fallback:string)=>["coalesce",["get",COLOR_PROPERTY],fallback];
 type Kind="point"|"line"|"polygon";
 const empty=():GeoJSON.FeatureCollection=>({type:"FeatureCollection",features:[]});
 type Overlay={id:string;handle:string;name:string;style:LayerStyle};
@@ -45,10 +51,12 @@ function acquireLocalProtocol(){
  return ()=>{if(--localProtocolUsers===0)maplibregl.removeProtocol("ovg")};
 }
 
-export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc định",overlays=[],layerOrder=[],initialView,onView,layerStyle,photoPreview,attributeHost,toolbarHost,onActivity,onLifecycle,onStatus,onSelect,preview}:{projectId:string;handle:string;onSelect?:(id:string|undefined)=>void;preview?:GeoJSON.FeatureCollection;activeName?:string;toolbarHost?:HTMLDivElement|null;attributeHost?:HTMLDivElement|null;onActivity?:(state:StudioDocumentActivity)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void;onStatus?:(status:StudioMapStatus)=>void;photoPreview?:{handle:string;id:string};overlays?:Overlay[];layerOrder?:string[];initialView?:ViewState;onView?:(v:ViewState)=>void;layerStyle?:LayerStyle}){
+export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc định",overlays=[],layerOrder=[],initialView,onView,layerStyle,photoPreview,attributeHost,toolbarHost,onActivity,onLifecycle,onStatus,onSelect,preview,symbology,jumpTo}:{projectId:string;handle:string;symbology?:{layer:SpatialLayer;view:LayerView};jumpTo?:ViewState;onSelect?:(id:string|undefined)=>void;preview?:GeoJSON.FeatureCollection;activeName?:string;toolbarHost?:HTMLDivElement|null;attributeHost?:HTMLDivElement|null;onActivity?:(state:StudioDocumentActivity)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void;onStatus?:(status:StudioMapStatus)=>void;photoPreview?:{handle:string;id:string};overlays?:Overlay[];layerOrder?:string[];initialView?:ViewState;onView?:(v:ViewState)=>void;layerStyle?:LayerStyle}){
   const viewAtStart=useRef(initialView);const viewCallback=useRef(onView);viewCallback.current=onView;
   const statusCallback=useRef(onStatus);statusCallback.current=onStatus;const statusRef=useRef<StudioMapStatus>({crs:"EPSG:4326",selection:0,snap:"Tắt"});
   const emitStatus=(partial:Partial<StudioMapStatus>)=>{statusRef.current={...statusRef.current,...partial};statusCallback.current?.({...statusRef.current})};
+  const symbologyRef=useRef(symbology);symbologyRef.current=symbology;const [labelRows,setLabelRows]=useState<StudioRow[]>([]);
+  const labelMap=useMemo(()=>({get current(){return map.current??null}}),[]);
   const styleRef=useRef(layerStyle);styleRef.current=layerStyle;const orderRef=useRef(layerOrder);orderRef.current=layerOrder;
   const applyLayerOrder=(m:maplibregl.Map)=>{if(!m.getLayer("draft-fill"))return;for(const key of [...orderRef.current].reverse()){const prefix=key==="active"?(tileMode.current?"mvt":"local"):"overlay-"+key;for(const suffix of ["fill","line","point"]){const id=prefix+"-"+suffix;if(m.getLayer(id))m.moveLayer(id,"draft-fill")}}};
   const [direct,setDirect]=useState<Awaited<ReturnType<typeof desktop.directOpen>>>(null),[directTable,setDirectTable]=useState("");
@@ -141,10 +149,12 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
           if(!alive.current||id!==sequence.current||dirty.current)continue;
           (m.getSource("cad") as GeoJSONSource|undefined)?.setData(v);
         }
-        if(tileMode.current){loadedBounds.current=b.toString();continue}
-        const v=await desktop.viewport(handle,[west,south,east,north]);
+        if(tileMode.current){loadedBounds.current=b.toString();setLabelRows([]);continue}
+        const s=symbologyRef.current;
+        const v=await desktop.viewport(handle,[west,south,east,north],styleFields(s?.view,s?.layer.source.schema.fields.map(f=>f.name)??[]));
         if(!alive.current||id!==sequence.current||dirty.current)continue;
-        snapFeatures.current=v.data.features;setSnapAvailable(v.data.features.length>0);dataSource()?.setData(v.data);
+        const shown=s?styleViewport(v.data,s.layer,s.view,styleRef.current?.color??"#1976a3"):undefined;
+        snapFeatures.current=v.data.features;setSnapAvailable(v.data.features.length>0);dataSource()?.setData(shown?.data??v.data);setLabelRows(shown?.rows??[]);
         loadedBounds.current=b.toString();
         if(!v.truncated)displayedGenerations.current.set(handle,v.generation);
         setNotice(v.truncated?"Khung nhìn vượt giới hạn 512 đối tượng/1 MiB; hãy phóng to.":"Dữ liệu cục bộ · EPSG:4326");
@@ -282,14 +292,24 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
       }
     };
   },[ready,JSON.stringify(overlays)]);
+  const view=symbology?.view;
   useEffect(()=>{
     const m=map.current;if(!m||!ready||!layerStyle)return;
+    const opacity=layerStyle.opacity*(view?.opacity??1);
     for(const prefix of ["local","mvt"]){
-      if(m.getLayer(prefix+"-fill")){m.setPaintProperty(prefix+"-fill","fill-color",layerStyle.color);m.setPaintProperty(prefix+"-fill","fill-opacity",layerStyle.opacity)}
-      if(m.getLayer(prefix+"-line")){m.setPaintProperty(prefix+"-line","line-color",layerStyle.stroke??layerStyle.color);m.setPaintProperty(prefix+"-line","line-width",layerStyle.size??2)}
-      if(m.getLayer(prefix+"-point")){m.setPaintProperty(prefix+"-point","circle-color",layerStyle.color);m.setPaintProperty(prefix+"-point","circle-radius",layerStyle.size??5);m.setPaintProperty(prefix+"-point","circle-stroke-color",layerStyle.stroke??"#ffffff")}
+      if(m.getLayer(prefix+"-fill")){m.setPaintProperty(prefix+"-fill","fill-color",styled(layerStyle.color));m.setPaintProperty(prefix+"-fill","fill-opacity",opacity)}
+      if(m.getLayer(prefix+"-line")){m.setPaintProperty(prefix+"-line","line-color",styled(layerStyle.stroke??layerStyle.color));m.setPaintProperty(prefix+"-line","line-width",layerStyle.size??2)}
+      if(m.getLayer(prefix+"-point")){m.setPaintProperty(prefix+"-point","circle-color",styled(layerStyle.color));m.setPaintProperty(prefix+"-point","circle-radius",layerStyle.size??5);m.setPaintProperty(prefix+"-point","circle-stroke-color",layerStyle.stroke??"#ffffff")}
+      for(const suffix of ["fill","line","point"])if(m.getLayer(prefix+"-"+suffix))m.setLayerZoomRange(prefix+"-"+suffix,view?.minZoom??0,view?.maxZoom??24);
     }
-  },[ready,layerStyle?.color,layerStyle?.opacity,layerStyle?.stroke,layerStyle?.size]);
+  },[ready,tiles,layerStyle?.color,layerStyle?.opacity,layerStyle?.stroke,layerStyle?.size,view?.opacity,view?.minZoom,view?.maxZoom]);
+  // A new style document may need other attribute fields: reload the viewport.
+  const symbologyKey=symbology?JSON.stringify([symbology.view,symbology.layer.source.schema.fields]):"";
+  useEffect(()=>{if(styleReady.current)invalidate()},[symbologyKey]);
+  // Bookmark jumps; the value present at mount is already the initial view.
+  const jumped=useRef(jumpTo);
+  useEffect(()=>{const m=map.current;if(!ready||!m||!jumpTo||jumped.current===jumpTo)return;jumped.current=jumpTo;m.jumpTo({center:[jumpTo.lon,jumpTo.lat],zoom:jumpTo.zoom,bearing:jumpTo.bearing,pitch:jumpTo.pitch})},[ready,jumpTo]);
+  const labelViews=useMemo<Record<string,LayerView>>(()=>symbology?{[symbology.layer.id]:symbology.view}:{},[symbologyKey]);
   useEffect(()=>{if(ready&&map.current)applyLayerOrder(map.current)},[ready,layerOrder.join("|"),tiles]);
   useEffect(()=>{
     const m=map.current;if(!ready||!m||!styleReady.current||!photoPreview)return;
@@ -643,6 +663,7 @@ history:<div className="studio-ribbon-group"><span>Lịch sử</span><Button dis
     {report&&<section className="ovg-local-table"><button onClick={()=>setReport("")}>Đóng báo cáo</button><pre>{report}</pre></section>}
     <div className={"studio-map-frame"+(layoutOpen?(portrait?" print-portrait":" print-landscape"):"")}>
       <div ref={canvas} className="ovg-local-map" aria-label="Bản đồ dữ liệu cục bộ"/>
+      <LayerLabels map={labelMap} ready={ready} rows={labelRows} views={labelViews}/>
     </div>
     {asset&&["las","laz","copc"].includes(asset.kind)&&<div className="ovg-local-tools"><button disabled={busy||pointPage===0} onClick={()=>void readPointPage(pointPage-1)}>Khối điểm trước</button><button disabled={busy||(pointPage+1)*2048>=asset.count} onClick={()=>void readPointPage(pointPage+1)}>Khối điểm tiếp</button>{asset.kind==="copc"&&<><input aria-label="COPC bbox XYZ min max" value={copcBounds} onChange={e=>setCopcBounds(e.target.value)}/><input aria-label="LOD" value={copcLevel} onChange={e=>setCopcLevel(e.target.value)}/><button disabled={busy} onClick={()=>void queryCopc()}>Truy vấn COPC LOD</button></>}</div>}
     <div className="studio-map-status"><div role="status" className="ovg-local-status">{notice}{assetPreview&&" · "+assetPreview}{raster&&" · Nguồn: "+raster.attribution}{kind&&" · Nhấp bản đồ để vẽ: "+count+" đỉnh"}</div><MapScaleControl map={map} ready={ready}/></div>
