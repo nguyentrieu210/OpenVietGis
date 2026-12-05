@@ -262,6 +262,31 @@ pub struct Report {
     pub intrinsics: Vec<Calibration>,
     pub warnings: Vec<String>,
 }
+pub const MANIFEST_SCHEMA: &str = "openvietgis.photo.georef-manifest.v1";
+/// `georef.json` beside the optimized model: the model is in local east/north/up
+/// metres of `frame`; products convert with `frame.from_local(output_crs, ..)`
+/// (plus the geoid grid when `vertical` differs from the frame height kind).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Manifest {
+    pub schema: String,
+    pub frame: Frame,
+    pub output_crs: Crs,
+    pub horizontal_datum: Datum,
+    pub vertical: Height,
+    pub geoid_sha256: Option<String>,
+}
+impl Report {
+    pub fn manifest(&self) -> Manifest {
+        Manifest {
+            schema: MANIFEST_SCHEMA.to_owned(),
+            frame: self.frame,
+            output_crs: self.output_crs,
+            horizontal_datum: self.output_crs.datum().unwrap_or(self.frame.datum),
+            vertical: self.output_crs.height,
+            geoid_sha256: self.geoid_sha256.clone(),
+        }
+    }
+}
 pub struct Output {
     pub report: Report,
     pub cameras_txt: String,
@@ -1152,6 +1177,11 @@ mod tests {
         let _: Report = serde_json::from_str(&serde_json::to_string(r).unwrap()).unwrap();
         let back: Report = serde_json::from_value(serde_json::to_value(r).unwrap()).unwrap();
         assert_eq!(&back, r);
+        let m = r.manifest();
+        assert_eq!(
+            (m.horizontal_datum, m.vertical, m.frame),
+            (Datum::Vn2000, Height::Orthometric, r.frame)
+        );
         // Pinhole groups stay COLMAP-readable; poses round trip through the parser.
         let parsed = colmap_model::parse(&out.cameras_txt, &out.images_txt, 100).unwrap();
         assert_eq!(parsed.len(), 48);

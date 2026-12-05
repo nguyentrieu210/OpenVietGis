@@ -53,6 +53,7 @@ pub mod gcp;
 pub mod geodesy;
 pub mod geometry;
 pub mod georef;
+pub mod georef_io;
 pub mod geotiff;
 pub mod glb_export;
 pub mod gnss;
