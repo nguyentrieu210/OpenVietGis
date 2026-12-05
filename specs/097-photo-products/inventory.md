@@ -24,3 +24,23 @@ Path traced: `PhotoPipeline.tsx` → `platform/desktop.ts` → `processing/photo
 | Product metadata for the report (GSD, extent) | C | `DenseReceipt` has the grid only. |
 | Publish to Web | D | no Desktop→server upload path: the Tauri app has no HTTP client and CSP `connect-src 'self' ipc:`; managed sidecar sends JSON feature ops only. |
 | 3D terrain view / 3D Tiles | A | `desktop_photo_terrain_scene`, `tileset::terrain_leaf`. |
+
+## After this branch (`feat/097-photo-products`)
+
+A\* = wired from the UI (**Tạo sản phẩm đo đạc**) and covered by unit tests and CI compile; not yet run on a real
+flight here (the dense job needs Linux + CUDA).
+
+| Capability | Before → after | Where |
+|---|---|---|
+| DSM COG at a user GSD, out of core | A not COG / C → A\* | `products::build` → `tiled_surface` → `cog::write` (`DSM.tif`) |
+| DTM COG, out of core | A candidate / C → A\* | lower envelope + `tiled_dtm` (PMF) → `DTM.tif` |
+| Contours: Shapefile + project layer | C → A\* | `contour_export` (`Contours.shp/.shx/.dbf/.prj/.cpg`), `Contours.geojson` → `desktop_photo_add_contours` |
+| Orthomosaic COG with occlusion, seams, overviews | C / D → A\* | `ortho_mosaic::build` → `Orthomosaic.tif` |
+| Pure-Rust COG writer | D → A\* | `cog.rs` (Deflate tiles, overviews, GeoKeys, GDAL metadata/nodata) |
+| LAS 1.4 + WKT + RGB + ground class | D → A\* | `las14.rs` (`DenseCloud.las`), read by las-rs in a desktop test |
+| LAZ | D → A\* | `photo_products::compress` (laz-rs), read back against the LAS |
+| PLY in the product CRS | B → A\* | `DenseCloud.ply` |
+| VN-2000 output | D → C | writers, WKT and `tiled_dtm` accept VN-2000; alignment is still UTM-only (096) |
+| Vertical datum in metadata | A sidecar → A\* | `VERTICAL_DATUM` in COG metadata, PLY comment, `products.json` |
+| Report metadata (GSD, extent, size, SHA-256) | C → A\* | `products.json` / `run.json` |
+| Publish to Web | D → D (design in spec) | spec "Publish to Web" |

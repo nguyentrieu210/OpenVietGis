@@ -499,6 +499,10 @@ mod tests {
         assert_eq!((p.x, p.y, p.z), (600000., 1200000., 10.));
         assert_eq!(p.classification, las::point::Classification::Ground);
         assert_eq!(p.color.unwrap().blue, 65535);
+        assert_eq!(
+            r.read_point().unwrap().unwrap().classification,
+            las::point::Classification::Unclassified
+        );
         let (bytes, sha) = compress(&las_path, &laz_path, &AtomicBool::new(false)).unwrap();
         assert_eq!(bytes, fs::metadata(&laz_path).unwrap().len());
         assert!(bytes < fs::metadata(&las_path).unwrap().len());
@@ -506,10 +510,8 @@ mod tests {
         let mut z = las::Reader::from_path(&laz_path).unwrap();
         let last = z.points().last().unwrap().unwrap();
         assert!((last.x - (600000. + 2499. * 0.25)).abs() < 1e-6);
-        assert_eq!(
-            last.classification,
-            las::point::Classification::Unclassified
-        );
+        // 2499 % 3 == 0: ground.
+        assert_eq!(last.classification, las::point::Classification::Ground);
         let cancelled = compress(&las_path, &dir.path().join("b.laz"), &AtomicBool::new(true));
         assert_eq!(cancelled.err(), Some("CANCELLED"));
     }
