@@ -19,7 +19,7 @@ pub struct DatasetIdentity {
 }
 
 pub struct JobScope<'a> {
-    /// Existing immutable staged project input (images + input-manifest.json).
+    /// Existing immutable project input (copied images or reference catalog + manifest).
     pub input: &'a Path,
     /// Host-owned reconstruction directory. Job root is derived from the UUID.
     pub runs: &'a Path,
@@ -129,6 +129,14 @@ pub fn prepare_staged(
     cancel: &AtomicBool,
     progress: impl FnMut(flight::Stage, u64, u64),
 ) -> Result<SparseReceipt, Error> {
+    prepare_staged_profile(request, None, cancel, progress)
+}
+pub fn prepare_staged_profile(
+    request: PrepareRequest<'_>,
+    profile: Option<&colmap::QualityProfile>,
+    cancel: &AtomicBool,
+    progress: impl FnMut(flight::Stage, u64, u64),
+) -> Result<SparseReceipt, Error> {
     validate_scope(&request.scope, request.limits)?;
     if request.config.device != Device::Cpu
         || request.config.gpu_index.is_some()
@@ -139,11 +147,11 @@ pub fn prepare_staged(
     }
     #[cfg(windows)]
     {
-        native::prepare(request, cancel, progress)
+        native::prepare(request, profile, cancel, progress)
     }
     #[cfg(not(windows))]
     {
-        let _ = (request, cancel, progress);
+        let _ = (request, profile, cancel, progress);
         Err(Error::Unsupported)
     }
 }
@@ -270,6 +278,34 @@ mod native {
         Ok((source, runs.join(scope.id.to_string())))
     }
 
+    /// Project source may be referenced, but worker outputs must always contain
+    /// a private verified snapshot. Never grant the worker access to original paths.
+    fn verify_source_input(
+        root: &Path,
+        dataset: &DatasetIdentity,
+        d: &Deadline<'_>,
+    ) -> Result<Vec<PathBuf>, Error> {
+        d.check()?;
+        let paths = ingest::verify_referenced(
+            root,
+            dataset.count,
+            dataset.bytes,
+            &dataset.manifest_sha256,
+            || d.check().is_err(),
+        )
+        .map_err(|e| {
+            eprintln!("Referenced input validation: {e:?}");
+            Error::SourceChanged
+        });
+        if let Some(paths) = d.checked(paths)? {
+            return Ok(paths);
+        }
+        verify_input(root, dataset, d)?;
+        Ok((1..=dataset.count)
+            .map(|i| root.join("images").join(format!("image_{i:06}.jpg")))
+            .collect())
+    }
+
     fn verify_input(root: &Path, dataset: &DatasetIdentity, d: &Deadline<'_>) -> Result<(), Error> {
         d.check()?;
         let mut stop = || d.check().is_err();
@@ -384,7 +420,7 @@ mod native {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             _ => return Err(Error::Invalid),
         }
-        verify_input(&source, scope.dataset, d)?;
+        verify_source_input(&source, scope.dataset, d)?;
         verify_input(&root, scope.dataset, d)?;
         let fingerprint = d.checked(worker::sparse_model_fingerprint(
             &root,
@@ -396,7 +432,7 @@ mod native {
             return Err(Error::Invalid);
         }
         verify_model(&root, &receipt, d)?;
-        verify_input(&source, scope.dataset, d)?;
+        verify_source_input(&source, scope.dataset, d)?;
         verify_input(&root, scope.dataset, d)?;
         let fingerprint = d.checked(worker::sparse_model_fingerprint(
             &root,
@@ -575,7 +611,7 @@ mod native {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             _ => return Err(Error::Invalid),
         }
-        verify_input(&input, scope.dataset, &d)?;
+        verify_source_input(&input, scope.dataset, &d)?;
         let original = read_receipt(&source)?;
         if original.job_id.is_nil()
             || original.input_sha256 != scope.dataset.manifest_sha256
@@ -709,7 +745,7 @@ mod native {
         };
         validate_receipt(&receipt, scope)?;
         verify_model(&root, &receipt, &d)?;
-        verify_input(&input, scope.dataset, &d)?;
+        verify_source_input(&input, scope.dataset, &d)?;
         // External bytes are not trusted evidence of provider qualification.
         let provenance = serde_json::json!({"version":1,"kind":"imported_prepared_model",
             "source_job_id":original.job_id,"model_sha256":receipt.model_sha256,
@@ -745,11 +781,146 @@ mod native {
         admit_with_deadline(scope, proof, &Deadline::new(limits, cancel))
     }
 
-    pub(super) fn prepare(
+    #[derive(Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct DirectReceipt {
+        version: u32,
+        input_sha256: String,
+        count: u32,
+        bytes: u64,
+    }
+
+    fn prepare_direct(
         request: PrepareRequest<'_>,
+        profile: &colmap::QualityProfile,
         cancel: &AtomicBool,
         mut progress: impl FnMut(flight::Stage, u64, u64),
     ) -> Result<SparseReceipt, Error> {
+        use super::super::{windows_input_view::ReadOnlyView, windows_sandbox::Container};
+        let d = Deadline::new(request.limits, cancel);
+        let (source, root) = directories(&request.scope)?;
+        let dataset = request.scope.dataset;
+        d.check()?;
+        if fs::symlink_metadata(&root).is_ok() {
+            return Err(Error::Invalid);
+        }
+        let binary =
+            crate::photogrammetry::local_worker::verify(request.pack).map_err(Error::Pack)?;
+        if binary.starts_with(&source) || binary.starts_with(root.parent().ok_or(Error::Invalid)?) {
+            return Err(Error::Invalid);
+        }
+        fs::create_dir(&root)?;
+        fs::create_dir(root.join("sparse"))?;
+        let root = open_root(&root)?;
+        progress(flight::Stage::Import, 0, dataset.bytes);
+        // The source file handles remain read-locked until the final receipt.
+        // The aliases are NTFS hard links in a sibling directory, never copies.
+        let view = d.checked(ReadOnlyView::create(
+            &source,
+            &root,
+            dataset.count,
+            dataset.bytes,
+            &dataset.manifest_sha256,
+            || d.check().is_err(),
+            |n| progress(flight::Stage::Import, n, dataset.bytes),
+        ))?;
+        d.check()?;
+        let sandbox = Container::new_with_input(&root, &binary, view.images(), view.files())?;
+        let input = worker::DirectInput {
+            images: view.images(),
+            scratch_cap: profile.scratch_extra,
+            view: &view,
+            sandbox: &sandbox,
+        };
+        progress(flight::Stage::Sparse, 0, 3);
+        d.checked(worker::sparse_candidate_profile_inner(
+            &root,
+            request.pack,
+            request.config,
+            d.remaining()?,
+            &dataset.manifest_sha256,
+            request.max_processes,
+            Some(profile),
+            Some(&input),
+            || d.check().is_err(),
+            |n, total| progress(flight::Stage::Sparse, n, total),
+        ))?;
+        let index = flight::model_index(&root).map_err(|_| Error::Invalid)?;
+        let sparse_sha256 = d.checked(worker::sparse_model_fingerprint(
+            &root,
+            index,
+            request.limits.max_file_bytes,
+            || d.check().is_err(),
+        ))?;
+        progress(flight::Stage::Undistort, 0, 0);
+        let candidate = d.checked(worker::prepare_ortho_candidate_inner(
+            &root,
+            request.pack,
+            request.config,
+            d.remaining()?,
+            &dataset.manifest_sha256,
+            index,
+            &sparse_sha256,
+            request.max_processes,
+            Some(profile),
+            Some(&input),
+            cancel,
+        ))?;
+        view.check()?;
+        // The worker never receives write permissions on the linked source files.
+        // Remove its temporary grants before publishing anything.
+        drop(sandbox);
+        d.check()?;
+        if fs::symlink_metadata(root.join("images")).is_ok() {
+            return Err(Error::Invalid);
+        }
+        let receipt = SparseReceipt {
+            job_id: request.scope.id,
+            input_sha256: dataset.manifest_sha256.clone(),
+            model_sha256: candidate.model_sha256,
+            registered: candidate.registered,
+            total: dataset.count as usize,
+        };
+        validate_receipt(&receipt, &request.scope)?;
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(root.join("input-manifest.json"))?;
+        f.write_all(view.manifest())?;
+        f.sync_all()?;
+        drop(f);
+        let marker = DirectReceipt {
+            version: 1,
+            input_sha256: dataset.manifest_sha256.clone(),
+            count: dataset.count,
+            bytes: dataset.bytes,
+        };
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(root.join("direct-input.json"))?;
+        f.write_all(&serde_json::to_vec(&marker).map_err(|_| Error::Invalid)?)?;
+        f.sync_all()?;
+        drop(f);
+        d.check()?;
+        publish(&root, &receipt, &d)?;
+        progress(
+            flight::Stage::AwaitAlignment,
+            receipt.registered as u64,
+            receipt.total as u64,
+        );
+        Ok(receipt)
+    }
+
+    pub(super) fn prepare(
+        request: PrepareRequest<'_>,
+        profile: Option<&colmap::QualityProfile>,
+        cancel: &AtomicBool,
+        mut progress: impl FnMut(flight::Stage, u64, u64),
+    ) -> Result<SparseReceipt, Error> {
+        if let Some(profile) = profile {
+            return prepare_direct(request, profile, cancel, progress);
+        }
         let d = Deadline::new(request.limits, cancel);
         d.check()?;
         let (source, root) = directories(&request.scope)?;
@@ -763,12 +934,25 @@ mod native {
         if binary.starts_with(&source) || binary.starts_with(root.parent().ok_or(Error::Invalid)?) {
             return Err(Error::Invalid);
         }
-        verify_input(&source, dataset, &d)?;
-        let paths: Vec<_> = (1..=dataset.count)
-            .map(|i| source.join("images").join(format!("image_{i:06}.jpg")))
-            .collect();
+        // Use the selected reference catalogue (metadata only) then verify the
+        // exact content manifest during the single streaming copy to scratch.
+        // A second full read of the originals before copying proves nothing extra.
+        let paths = if let Some(paths) = ingest::reference_paths(
+            &source,
+            dataset.count,
+            dataset.bytes,
+            &dataset.manifest_sha256,
+        )
+        .map_err(|_| Error::SourceChanged)?
+        {
+            paths
+        } else {
+            (1..=dataset.count)
+                .map(|i| source.join("images").join(format!("image_{i:06}.jpg")))
+                .collect()
+        };
         progress(flight::Stage::Import, 0, dataset.bytes);
-        let staged = ingest::stage_jpeg_controlled(
+        let staged = ingest::stage_jpeg_with_digest(
             &root,
             &paths,
             ingest::Policy {
@@ -785,18 +969,22 @@ mod native {
             |_, bytes| progress(flight::Stage::Import, bytes, dataset.bytes),
         )
         .map_err(|_| Error::Invalid);
-        d.checked(staged)?;
+        let (_, digest) = d.checked(staged)?;
+        if digest != dataset.manifest_sha256 {
+            return Err(Error::SourceChanged);
+        }
         let root = open_root(&root)?;
-        verify_input(&root, dataset, &d)?;
-        progress(flight::Stage::Sparse, 0, 0);
-        d.checked(worker::sparse_candidate(
+        progress(flight::Stage::Sparse, 0, 3);
+        d.checked(worker::sparse_candidate_profile(
             &root,
             request.pack,
             request.config,
             d.remaining()?,
             &dataset.manifest_sha256,
             request.max_processes,
+            profile,
             || d.check().is_err(),
+            |n, total| progress(flight::Stage::Sparse, n, total),
         ))?;
         let index = flight::model_index(&root).map_err(|_| Error::Invalid)?;
         let sparse_sha256 = d.checked(worker::sparse_model_fingerprint(
@@ -806,7 +994,7 @@ mod native {
             || d.check().is_err(),
         ))?;
         progress(flight::Stage::Undistort, 0, 0);
-        let candidate = d.checked(worker::prepare_ortho_candidate(
+        let candidate = d.checked(worker::prepare_ortho_candidate_profile(
             &root,
             request.pack,
             request.config,
@@ -815,6 +1003,7 @@ mod native {
             index,
             &sparse_sha256,
             request.max_processes,
+            profile,
             cancel,
         ))?;
         let proof = PreparedProof {
@@ -823,7 +1012,24 @@ mod native {
             model_sha256: candidate.model_sha256,
             registered: candidate.registered,
         };
-        let receipt = admit_with_deadline(&request.scope, &proof, &d)?;
+        // The locally executed worker has already verified the copied input
+        // before and after undistortion, the sparse fingerprint and reopened
+        // the derived model. External import/admit still uses its full checks.
+        let receipt = if profile.is_some() {
+            verify_source_input(&source, dataset, &d)?;
+            let receipt = SparseReceipt {
+                job_id: request.scope.id,
+                input_sha256: dataset.manifest_sha256.clone(),
+                model_sha256: proof.model_sha256.clone(),
+                registered: proof.registered,
+                total: dataset.count as usize,
+            };
+            validate_receipt(&receipt, &request.scope)?;
+            publish(&root, &receipt, &d)?;
+            receipt
+        } else {
+            admit_with_deadline(&request.scope, &proof, &d)?
+        };
         progress(
             flight::Stage::AwaitAlignment,
             receipt.registered as u64,
@@ -849,8 +1055,39 @@ mod native {
         let root = open_root(&root)?;
         let receipt = read_receipt(&root)?;
         validate_receipt(&receipt, scope)?;
-        verify_input(&source, scope.dataset, d)?;
-        verify_input(&root, scope.dataset, d)?;
+        verify_source_input(&source, scope.dataset, d)?;
+        let marker = root.join("direct-input.json");
+        match fs::symlink_metadata(&marker) {
+            Ok(m) => {
+                if !m.is_file() || m.len() > 4096 || root.join("images").exists() {
+                    return Err(Error::Invalid);
+                }
+                worker::plain_path(&root, &marker, false)?;
+                let mut bytes = Vec::new();
+                File::open(&marker)?.take(4097).read_to_end(&mut bytes)?;
+                if bytes.len() > 4096 {
+                    return Err(Error::Limit);
+                }
+                let q: DirectReceipt =
+                    serde_json::from_slice(&bytes).map_err(|_| Error::Invalid)?;
+                let (_, hash, total) =
+                    ingest::read_manifest(&root, scope.dataset.count, scope.dataset.bytes)
+                        .map_err(|_| Error::Invalid)?;
+                if q.version != 1
+                    || q.count != scope.dataset.count
+                    || q.bytes != scope.dataset.bytes
+                    || q.input_sha256 != scope.dataset.manifest_sha256
+                    || hash != q.input_sha256
+                    || total != q.bytes
+                {
+                    return Err(Error::Invalid);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                verify_input(&root, scope.dataset, d)?
+            }
+            Err(e) => return Err(e.into()),
+        }
         let model = verify_model(&root, &receipt, d)?;
         d.check()?;
         Ok((receipt, model))
