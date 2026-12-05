@@ -39,6 +39,7 @@ export function localRow(layer:SpatialLayer,key:string,attributes:Record<string,
 }
 
 /** Attribute names the renderer, filter and labels need; nothing else is read from the store. */
+// shortcut: data-defined paint and diagram fields are not requested, so Desktop does not render them; add them when the local map adopts the Web paint pipeline.
 export function styleFields(view:LayerView|undefined,names:readonly string[]):string[]{
  if(!view)return [];
  const out=new Set<string>();
