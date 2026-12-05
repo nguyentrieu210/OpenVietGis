@@ -160,6 +160,8 @@ export const desktop={
   reshape:(handle:string,id:string,revision:string,geometry:unknown)=>host().core.invoke<void>("desktop_reshape",{handle,id,revision,geometry}),
   updateFeature:(handle:string,id:string,revision:string,geometry:unknown,attributes:Attributes)=>host().core.invoke<void>("desktop_update_feature",{handle,id,revision,geometry,attributes}),
   updateAttributes:(handle:string,id:string,revision:string,attributes:Attributes)=>host().core.invoke<void>("desktop_update_attributes",{handle,id,revision,attributes}),
+  /** Field calculator and join writes: ≤2000 rows, checked against their revisions first; each 32-row chunk is one undo step. */
+  updateAttributesBatch:(handle:string,rows:{id:string;revision:string;attributes:Attributes}[])=>host().core.invoke<number>("desktop_update_attributes_batch",{handle,rows}),
   history:(handle:string,redo:boolean)=>host().core.invoke<boolean>("desktop_history",{handle,redo}),
   checkpoint:(handle:string)=>host().core.invoke<void>("desktop_checkpoint",{handle}),
   generation:(handle:string)=>host().core.invoke<string>("desktop_generation",{handle}),

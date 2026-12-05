@@ -33,7 +33,6 @@ import type {StudioRow} from "../studio-contract";
 import {LayerLabels,type LayerView} from "../LayerProperties";
 import {COLOR_PROPERTY,styleFields,styleViewport} from "./local-symbology";
 // shortcut: the style document colors the GeoJSON viewport only; MVT tiles and overlays carry no attributes and stay single-symbol, upgrade when tiles encode style fields.
-const styled=(fallback:string)=>["coalesce",["get",COLOR_PROPERTY],fallback];
 type Kind="point"|"line"|"polygon";
 const empty=():GeoJSON.FeatureCollection=>({type:"FeatureCollection",features:[]});
 type Overlay={id:string;handle:string;name:string;style:LayerStyle};
@@ -297,9 +296,9 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     const m=map.current;if(!m||!ready||!layerStyle)return;
     const opacity=layerStyle.opacity*(view?.opacity??1);
     for(const prefix of ["local","mvt"]){
-      if(m.getLayer(prefix+"-fill")){m.setPaintProperty(prefix+"-fill","fill-color",styled(layerStyle.color));m.setPaintProperty(prefix+"-fill","fill-opacity",opacity)}
-      if(m.getLayer(prefix+"-line")){m.setPaintProperty(prefix+"-line","line-color",styled(layerStyle.stroke??layerStyle.color));m.setPaintProperty(prefix+"-line","line-width",layerStyle.size??2)}
-      if(m.getLayer(prefix+"-point")){m.setPaintProperty(prefix+"-point","circle-color",styled(layerStyle.color));m.setPaintProperty(prefix+"-point","circle-radius",layerStyle.size??5);m.setPaintProperty(prefix+"-point","circle-stroke-color",layerStyle.stroke??"#ffffff")}
+      if(m.getLayer(prefix+"-fill")){m.setPaintProperty(prefix+"-fill","fill-color",["coalesce",["get",COLOR_PROPERTY],layerStyle.color]);m.setPaintProperty(prefix+"-fill","fill-opacity",opacity)}
+      if(m.getLayer(prefix+"-line")){m.setPaintProperty(prefix+"-line","line-color",["coalesce",["get",COLOR_PROPERTY],layerStyle.stroke??layerStyle.color]);m.setPaintProperty(prefix+"-line","line-width",layerStyle.size??2)}
+      if(m.getLayer(prefix+"-point")){m.setPaintProperty(prefix+"-point","circle-color",["coalesce",["get",COLOR_PROPERTY],layerStyle.color]);m.setPaintProperty(prefix+"-point","circle-radius",layerStyle.size??5);m.setPaintProperty(prefix+"-point","circle-stroke-color",layerStyle.stroke??"#ffffff")}
       for(const suffix of ["fill","line","point"])if(m.getLayer(prefix+"-"+suffix))m.setLayerZoomRange(prefix+"-"+suffix,view?.minZoom??0,view?.maxZoom??24);
     }
   },[ready,tiles,layerStyle?.color,layerStyle?.opacity,layerStyle?.stroke,layerStyle?.size,view?.opacity,view?.minZoom,view?.maxZoom]);

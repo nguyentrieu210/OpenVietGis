@@ -17,6 +17,10 @@ const MAX_JOBS: usize = 16;
 
 #[derive(Clone,Serialize,serde::Deserialize)]
 pub struct LayerInfo {pub id:Uuid,pub name:String,pub source_epsg:Option<i32>,pub source_table:Option<String>}
+#[derive(serde::Deserialize)]
+pub struct AttributeUpdate{pub id:Uuid,pub revision:String,pub attributes:Value}
+/// Field calculator and join population bound (Web: 2000 rows per calculation).
+pub const MAX_ATTRIBUTE_BATCH:usize=2000;
 #[derive(Clone, Serialize)]
 pub struct Project { pub id: Uuid }
 #[derive(Serialize)]
@@ -482,6 +486,34 @@ impl Host {
         let rev=revision.parse().map_err(|_|"INVALID_REVISION")?;
         self.mutate(handle,|s|s.update_attributes(id,rev,attrs).map_err(store_err))
     }
+    /// Attribute-only rewrite for the field calculator and table join. Geometry is copied from
+    /// the stored row. Every chunk of 32 rows is one atomic edit command, so one undo step.
+    pub fn update_attributes_batch(&self,handle:Uuid,rows:&[AttributeUpdate])->Result<u32>{
+        if rows.is_empty()||rows.len()>MAX_ATTRIBUTE_BATCH{return Err("RESOURCE_LIMIT")}
+        let mut seen=std::collections::HashSet::new();let mut expected=Vec::with_capacity(rows.len());
+        for r in rows{
+            if !seen.insert(r.id)||!r.attributes.is_object()||r.attributes.to_string().len()>256*1024{return Err("INVALID_BATCH")}
+            expected.push(r.revision.parse::<u64>().map_err(|_|"INVALID_REVISION")?);
+        }
+        // Check every revision before the first write, so a stale table changes nothing.
+        let ids:Vec<Uuid>=rows.iter().map(|r|r.id).collect();
+        self.read(handle,|w|{
+            for (chunk,revs) in ids.chunks(128).zip(expected.chunks(128)){
+                let (inputs,_)=w._store.processing_inputs(chunk,&[]).map_err(store_err)?;
+                if inputs.iter().zip(revs).any(|(i,r)|!i.id.ends_with(&format!("@{r}"))){return Err("REVISION_CONFLICT")}
+            }
+            Ok(())
+        })?;
+        for (chunk,revs) in rows.chunks(32).zip(expected.chunks(32)){
+            let ids:Vec<Uuid>=chunk.iter().map(|r|r.id).collect();
+            self.mutate(handle,|s|{
+                let (inputs,_)=s.processing_inputs(&ids,&[]).map_err(store_err)?;
+                let edits:Vec<Edit>=chunk.iter().zip(revs).zip(inputs).map(|((r,rev),i)|Edit{feature_id:r.id,expected_revision:*rev,wkb:Some(i.wkb),attributes:r.attributes.clone()}).collect();
+                s.commit_edit(Uuid::new_v4(),&edits).map_err(store_err)
+            })?;
+        }
+        Ok(rows.len() as u32)
+    }
     pub fn history(&self,handle:Uuid,redo:bool)->Result<bool>{
         self.mutate(handle,|s|s.history_step(redo).map_err(store_err))
     }
@@ -769,6 +801,24 @@ mod tests{
         let r=h.open_layer(w.handle,id).unwrap();
         assert_eq!(h.attributes(r.handle,"0".into(),10,"".into()).unwrap()["rows"].as_array().unwrap().len(),1);
         assert_eq!(h.process(o.handle,req(),false,&cancel).unwrap_err(),"ROOT_WORKSPACE_REQUIRED");
+        h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn attribute_batch_checks_revisions_first_and_undoes_per_chunk(){
+        let root=std::env::temp_dir().join(format!("ovg-b-{}",Uuid::new_v4()));
+        let h=Host::new(root.clone()).unwrap();let p=h.create().unwrap();let w=h.open(p.id).unwrap();
+        let ids:Vec<Uuid>=(0..33).map(|_|Uuid::new_v4()).collect();
+        for (i,id) in ids.iter().enumerate(){h.edit(w.handle,Uuid::new_v4(),*id,"0".into(),Some("point".into()),vec![106.+i as f64*0.001,10.],json!({"n":i})).unwrap();}
+        let up=|rev:&str|ids.iter().enumerate().map(|(i,id)|AttributeUpdate{id:*id,revision:rev.into(),attributes:json!({"n":i,"label":format!("#{i}")})}).collect::<Vec<_>>();
+        assert_eq!(h.update_attributes_batch(w.handle,&up("2")).err(),Some("REVISION_CONFLICT"));
+        assert_eq!(h.update_attributes_batch(w.handle,&[]).err(),Some("RESOURCE_LIMIT"));
+        let mut dup=up("1");dup[1].id=dup[0].id;assert_eq!(h.update_attributes_batch(w.handle,&dup).err(),Some("INVALID_BATCH"));
+        assert_eq!(h.update_attributes_batch(w.handle,&up("1")).unwrap(),33);
+        let f=h.feature(w.handle,ids[32]).unwrap();assert_eq!(f["attributes"]["label"],"#32");assert_eq!(f["revision"],"2");
+        assert!(f["geometry"]["coordinates"].is_array());
+        // Two chunks (32 + 1): the last undo restores only the final row.
+        assert!(h.history(w.handle,false).unwrap());
+        assert!(h.feature(w.handle,ids[32]).unwrap()["attributes"].get("label").is_none());
+        assert_eq!(h.feature(w.handle,ids[0]).unwrap()["attributes"]["label"],"#0");
         h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
     }
     #[test] fn layer_rename_delete_restore_and_field_viewport(){
