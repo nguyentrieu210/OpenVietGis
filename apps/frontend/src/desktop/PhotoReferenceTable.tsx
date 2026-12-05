@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from "react";
 import type {PhotoGcpDraft} from "../platform/desktop";
-import {exampleReferenceTable as example,readMobileSurveyBook,readReferenceTable,validPhotoFrame,type PhotoReference} from "./photoSurveyBook";
+import {exampleReferenceTable as example,geographicFrame,readMobileSurveyBook,readReferenceTable,validSurveyFrame,type PhotoReference} from "./photoSurveyBook";
 
 export default function PhotoReferenceTable({marks,epsg,datum,apply}:{marks:PhotoGcpDraft["marks"];epsg:string;datum:string;apply:(rows:PhotoReference[])=>void}){
  const [text,setText]=useState(""),[notice,setNotice]=useState("");
@@ -14,7 +14,7 @@ export default function PhotoReferenceTable({marks,epsg,datum,apply}:{marks:Phot
   file.text().then(text=>{if(active)setContents({file,text})},()=>{if(active)setContents({file,error:"Không đọc được tệp GeoJSON."})});
   return ()=>{active=false};
  },[file]);
- const validFrame=validPhotoFrame(epsg,datum);
+ const validFrame=validSurveyFrame(epsg,datum);
  const result=useMemo<{rows?:PhotoReference[];skipped?:number;pending?:boolean;error?:string}|null>(()=>{
   if(!file)return null;
   if(contents?.file!==file)return {pending:true};
@@ -23,7 +23,7 @@ export default function PhotoReferenceTable({marks,epsg,datum,apply}:{marks:Phot
  },[file,contents,epsg,datum]);
  let rows:PhotoReference[]=[],error="";
  if(result) {rows=result.rows??[];error=result.error??"";}
- else if(text){try{rows=readReferenceTable(text)}catch(e){error=(e as Error).message}}
+ else if(text){try{rows=readReferenceTable(text,geographicFrame(epsg))}catch(e){error=(e as Error).message}}
  const existing=new Map(marks.map(m=>[m.id,m]));
  const updates=rows.filter(r=>existing.has(r.id)).length;
  const roleLabel=(role:PhotoReference["role"])=>role==="control"?"Khống chế":"Kiểm tra độc lập";
@@ -53,7 +53,7 @@ export default function PhotoReferenceTable({marks,epsg,datum,apply}:{marks:Phot
      <div>E {r.target[0]} · N {r.target[1]}</div><div>Z {r.target[2]} m · σ {r.sigma_m} m</div>
     </li>;
    })}</ul></details>}
-  <p>{validFrame?"Tọa độ nguồn phải thuộc EPSG:"+epsg+" · "+datum:"Điền EPSG UTM và mốc cao độ trong mục Hệ tọa độ trước khi nhập."}</p>
+  <p>{validFrame?"Tọa độ nguồn phải thuộc EPSG:"+epsg+" · "+datum:"Điền EPSG (UTM, VN-2000 hoặc WGS 84) và mốc cao độ trong mục Hệ tọa độ trước khi nhập."}</p>
   <button type="button" disabled={!validFrame||!rows.length||!!error} onClick={()=>{apply(rows);setNotice("Đã thêm bảng vào bản nháp. Chọn Lưu bản nháp để ghi vào dự án.");setText("");setFile(null);setContents(undefined)}}>Áp dụng bảng vào bản nháp</button>
   {notice&&<p role="status">{notice}</p>}
  </details>;
