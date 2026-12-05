@@ -1388,11 +1388,13 @@ pub fn analysis_sql(tool: AlgorithmId, overlay_geometry: &str) -> String {
                     {expr} AS geom, 0 AS ord FROM a"
         )
     };
-    // Keep the original feature when the reshaped one would be invalid (no data loss).
+    // Keep the original feature when the reshaped one would be invalid or lose a ring
+    // (PostGIS drops collapsed holes; geo keeps rings 1:1), so no silent data loss.
     let reshape = |expr: &str| {
         unary(&format!(
             "(SELECT CASE WHEN s IS NOT NULL AND NOT ST_IsEmpty(s) AND ST_IsValid(s)
-                       AND ST_GeometryType(s) = ST_GeometryType(ag) THEN s ELSE ag END
+                       AND ST_GeometryType(s) = ST_GeometryType(ag)
+                       AND ST_NRings(s) IS NOT DISTINCT FROM ST_NRings(ag) THEN s ELSE ag END
               FROM (SELECT {expr} AS s) AS reshaped)"
         ))
     };

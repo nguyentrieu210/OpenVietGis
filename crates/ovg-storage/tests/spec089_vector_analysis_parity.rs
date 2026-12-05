@@ -84,6 +84,117 @@ async fn limit_exceeded(
         .unwrap()
 }
 
+/// One fixture case inside its own savepoint; returns every mismatch as text.
+async fn check_case(
+    tx: &mut Transaction<'_, Postgres>,
+    case: &Value,
+    tolerance: f64,
+) -> Result<(), String> {
+    let text = |e: sqlx::Error| e.to_string();
+    let tool: AlgorithmId = serde_json::from_value(case["algorithm"].clone()).unwrap();
+    let epsg = case["epsg"].as_i64().unwrap() as i32;
+    let params =
+        validate_algorithm_parameters(tool, case["parameters"].as_object().unwrap()).unwrap();
+    let (p1, p2) = analysis_numbers(tool, &params).unwrap();
+    let scope = Scope {
+        org: Uuid::new_v4(),
+        project: Uuid::new_v4(),
+        input: Uuid::new_v4(),
+        overlay: if tool.requires_overlay() {
+            Uuid::new_v4()
+        } else {
+            Uuid::nil()
+        },
+    };
+    insert(tx, &scope, scope.input, &case["input"], epsg).await;
+    insert(tx, &scope, scope.overlay, &case["overlay"], epsg).await;
+    if limit_exceeded(tx, &scope, tool, p1).await {
+        return Err("refused by the vertex bound".into());
+    }
+    let family = tool.output_family().unwrap_or_else(|| {
+        match case["input"][0]["geometry"]["type"].as_str().unwrap() {
+            "Point" => "Point",
+            "LineString" => "LineString",
+            _ => "Polygon",
+        }
+    });
+    let sql = format!(
+        "SELECT aid, bid, extra, srid, wkb, ST_AsText(ST_GeomFromWKB(wkb)) AS wkt FROM ({}) q",
+        analysis_sql(tool, "ov.geometry")
+    );
+    let rows = sqlx::query(&sql)
+        .bind(scope.org)
+        .bind(scope.project)
+        .bind(scope.input)
+        .bind(scope.overlay)
+        .bind(50_001_i64)
+        .bind(p1)
+        .bind(p2)
+        .bind(format!("ST_{family}"))
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(text)?;
+    let expected = case["expected"].as_array().unwrap();
+    let mut unmatched: Vec<&Value> = expected.iter().collect();
+    let mut errors = Vec::new();
+    for row in &rows {
+        let aid: Option<String> = row.get("aid");
+        let bid: Option<String> = row.get("bid");
+        let extra: Option<Value> = row.get("extra");
+        let srid: i32 = row.get("srid");
+        let wkt: Option<String> = row.get("wkt");
+        let Some(wkb) = row.get::<Option<Vec<u8>>, _>("wkb") else {
+            errors.push(format!("{aid:?}/{bid:?}: geometry failed the output guard"));
+            continue;
+        };
+        if srid != epsg {
+            errors.push(format!("{aid:?}/{bid:?}: SRID {srid}, expected {epsg}"));
+        }
+        let mut found = None;
+        for (index, want) in unmatched.iter().enumerate() {
+            let (distance, same_vertices): (f64, bool) = sqlx::query_as(
+                "SELECT ST_HausdorffDistance(g, w), ST_NPoints(g) = ST_NPoints(w)
+                 FROM (SELECT ST_SetSRID(ST_GeomFromWKB($1), 0) AS g,
+                              ST_SetSRID(ST_GeomFromGeoJSON($2::text), 0) AS w) AS pair",
+            )
+            .bind(&wkb)
+            .bind(want["geometry"].to_string())
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(text)?;
+            let values_match = want["values"].as_object().is_none_or(|values| {
+                values.iter().all(|(k, v)| {
+                    let actual = extra.as_ref().and_then(|e| e.get(k));
+                    close(actual.unwrap_or(&Value::Null), v, tolerance)
+                })
+            });
+            if aid.as_deref() == want["source"].as_str()
+                && bid.as_deref() == want["overlay"].as_str()
+                && values_match
+                && distance <= tolerance
+                && (case["vertices"] != true || same_vertices)
+            {
+                found = Some(index);
+                break;
+            }
+        }
+        match found {
+            Some(index) => {
+                unmatched.remove(index);
+            }
+            None => errors.push(format!("unexpected row {aid:?}/{bid:?} {extra:?} {wkt:?}")),
+        }
+    }
+    for want in unmatched {
+        errors.push(format!("missing {want}"));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
 #[tokio::test]
 async fn postgis_executor_matches_shared_fixture() {
     let Ok(url) = std::env::var("OVG_POSTGIS_SCRATCH_URL") else {
@@ -103,94 +214,15 @@ async fn postgis_executor_matches_shared_fixture() {
     }
     let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
     let tolerance = fixture["tolerance"].as_f64().unwrap();
+    let mut failures = Vec::new();
     for case in fixture["cases"].as_array().unwrap() {
-        let name = case["name"].as_str().unwrap();
-        let tool: AlgorithmId = serde_json::from_value(case["algorithm"].clone()).unwrap();
-        let epsg = case["epsg"].as_i64().unwrap() as i32;
-        let params =
-            validate_algorithm_parameters(tool, case["parameters"].as_object().unwrap()).unwrap();
-        let (p1, p2) = analysis_numbers(tool, &params).unwrap();
-        let scope = Scope {
-            org: Uuid::new_v4(),
-            project: Uuid::new_v4(),
-            input: Uuid::new_v4(),
-            overlay: if tool.requires_overlay() {
-                Uuid::new_v4()
-            } else {
-                Uuid::nil()
-            },
-        };
-        insert(&mut tx, &scope, scope.input, &case["input"], epsg).await;
-        insert(&mut tx, &scope, scope.overlay, &case["overlay"], epsg).await;
-        assert!(!limit_exceeded(&mut tx, &scope, tool, p1).await, "{name}");
-        let family = tool.output_family().unwrap_or_else(|| {
-            match case["input"][0]["geometry"]["type"].as_str().unwrap() {
-                "Point" => "Point",
-                "LineString" => "LineString",
-                _ => "Polygon",
-            }
-        });
-        let sql = format!(
-            "SELECT aid, bid, extra, srid, wkb FROM ({}) q",
-            analysis_sql(tool, "ov.geometry")
-        );
-        let rows = sqlx::query(&sql)
-            .bind(scope.org)
-            .bind(scope.project)
-            .bind(scope.input)
-            .bind(scope.overlay)
-            .bind(50_001_i64)
-            .bind(p1)
-            .bind(p2)
-            .bind(format!("ST_{family}"))
-            .fetch_all(&mut *tx)
-            .await
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
-        let expected = case["expected"].as_array().unwrap();
-        assert_eq!(rows.len(), expected.len(), "{name}: row count");
-        let mut unmatched: Vec<&Value> = expected.iter().collect();
-        for row in &rows {
-            let aid: Option<String> = row.get("aid");
-            let bid: Option<String> = row.get("bid");
-            let extra: Option<Value> = row.get("extra");
-            let srid: i32 = row.get("srid");
-            let wkb: Option<Vec<u8>> = row.get("wkb");
-            assert_eq!(srid, epsg, "{name}: explicit CRS kept");
-            let wkb = wkb.unwrap_or_else(|| panic!("{name}: geometry failed the output guard"));
-            let mut found = None;
-            for (index, want) in unmatched.iter().enumerate() {
-                let (distance, same_vertices): (f64, bool) = sqlx::query_as(
-                    "SELECT ST_HausdorffDistance(g, w), ST_NPoints(g) = ST_NPoints(w)
-                     FROM (SELECT ST_SetSRID(ST_GeomFromWKB($1), 0) AS g,
-                                  ST_SetSRID(ST_GeomFromGeoJSON($2::text), 0) AS w) AS pair",
-                )
-                .bind(&wkb)
-                .bind(want["geometry"].to_string())
-                .fetch_one(&mut *tx)
-                .await
-                .unwrap();
-                let values_match = want["values"].as_object().is_none_or(|values| {
-                    values.iter().all(|(k, v)| {
-                        let actual = extra.as_ref().and_then(|e| e.get(k));
-                        close(actual.unwrap_or(&Value::Null), v, tolerance)
-                    })
-                });
-                if aid.as_deref() == want["source"].as_str()
-                    && bid.as_deref() == want["overlay"].as_str()
-                    && values_match
-                    && distance <= tolerance
-                    && (case["vertices"] != true || same_vertices)
-                {
-                    found = Some(index);
-                    break;
-                }
-            }
-            let index = found.unwrap_or_else(|| {
-                panic!("{name}: unexpected row {aid:?}/{bid:?} {extra:?}; left {unmatched:?}")
-            });
-            unmatched.remove(index);
+        let mut savepoint = tx.begin().await.unwrap();
+        if let Err(error) = check_case(&mut savepoint, case, tolerance).await {
+            failures.push(format!("{}: {error}", case["name"].as_str().unwrap()));
         }
+        savepoint.rollback().await.unwrap();
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 
     // The per-feature 4096 bound is refused before any work, as on desktop/mobile.
     let scope = Scope {
