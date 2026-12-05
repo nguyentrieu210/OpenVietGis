@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {joinKeyOf,joinLookup,stripTrailingNewlines} from "./join-contract";
+import {joinKeyOf,joinLookup,joinTable,stripTrailingNewlines} from "./join-contract";
 describe("spreadsheet join contract",()=>{
  it("preserves identifiers and rejects empty, null and imprecise keys",()=>{
   expect(joinKeyOf("001")).toBe("001");expect(joinKeyOf(1)).toBe("1");
@@ -11,5 +11,10 @@ describe("spreadsheet join contract",()=>{
   expect(()=>joinLookup([["a","1"],["a","2"]],0,1)).toThrow();
   expect(()=>joinLookup([["a"]],0,0)).toThrow();
   expect(stripTrailingNewlines("key\tvalue\na\t\n")).toBe("key\tvalue\na\t");
+ });
+ it("parses pasted TSV and quoted CSV with a unique header",()=>{
+  expect(joinTable("ma\tten\n001\tA\n")).toEqual({header:["ma","ten"],body:[["001","A"]]});
+  expect(joinTable('ma,ten\n002,"B, ""x"""').body).toEqual([["002",'B, "x"']]);
+  expect(()=>joinTable("ma,ma\n1,2")).toThrow();expect(()=>joinTable("ma,ten\n1")).toThrow();expect(()=>joinTable("ma")).toThrow();
  });
 });

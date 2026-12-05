@@ -12,3 +12,5 @@ export function joinLookup(rows:readonly string[][],key:number,value:number){
  return {map,blank};
 }
 export function stripTrailingNewlines(raw:string){return raw.replace(/(?:\r?\n)+$/,"")}
+/** Pasted Excel TSV or quoted CSV with a unique, non-empty header row. */
+export function joinTable(raw:string){const lines=stripTrailingNewlines(raw).split(/\r?\n/);if(lines.length<2||lines.length>10001)throw Error("Dán tối thiểu 2 dòng, tối đa 10.000 dòng từ Excel");const sep=lines[0].includes("\t")?"\t":",";const parse=(s:string)=>{if(sep==="\t")return s.split("\t");const cells:string[]=[];let v="",quoted=false;for(let i=0;i<s.length;i++){const c=s[i];if(c==='"'){if(quoted&&s[i+1]==='"'){v+='"';i++}else quoted=!quoted}else if(c===","&&!quoted){cells.push(v);v=""}else v+=c}if(quoted)throw Error("CSV chứa dấu nháy không đóng; dán TSV từ Excel");cells.push(v);return cells};const header=parse(lines[0]).map(x=>x.trim());if(header.some(x=>!x)||new Set(header).size!==header.length)throw Error("Tiêu đề trống hoặc trùng");const body=lines.slice(1).map(parse);if(body.some(x=>x.length!==header.length))throw Error("Số cột không đồng nhất");return {header,body}}
