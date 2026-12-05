@@ -103,6 +103,25 @@ fn epsg_reference(epsg: u32) -> Result<SpatialRef> {
     Ok(srs)
 }
 
+/// The raster CRS when it is a projected or geographic EPSG CRS (VN-2000 included) whose
+/// definition matches its code. Axes are in x, y (longitude, latitude) order.
+fn crs(ds: &Dataset) -> Result<(SpatialRef, i32)> {
+    let mut srs = ds.spatial_ref().map_err(|_| "CRS is missing")?;
+    srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    let _ = srs.auto_identify_epsg();
+    let code = srs.auth_code().unwrap_or(0);
+    if code <= 0
+        || srs.auth_name().as_deref() != Some("EPSG")
+        || !(srs.is_projected() || srs.is_geographic())
+    {
+        return Err("CRS must be a projected or geographic EPSG coordinate system".into());
+    }
+    if srs != epsg_reference(code as u32)? {
+        return Err("CRS definition does not match its EPSG code".into());
+    }
+    Ok((srs, code))
+}
+
 fn band_is_complex(band: &RasterBand<'_>) -> bool {
     // The safe wrapper maps complex data types to Unknown. Query the original GDAL type.
     // SAFETY: the band handle is valid for the duration of the call.
@@ -123,16 +142,7 @@ fn source(path: &Path) -> Result<(Dataset, i32)> {
     if affine.is_none() {
         return Err("North-up GeoTIFF with valid affine georeferencing required".into());
     }
-    let mut srs = ds.spatial_ref().map_err(|_| "CRS is missing")?;
-    srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
-    let _ = srs.auto_identify_epsg();
-    let code = srs.auth_code().unwrap_or(0);
-    if !matches!(code,4326|3857|32601..=32660|32701..=32760) {
-        return Err("Only WGS84 geographic, Web Mercator and WGS84 UTM are supported".into());
-    }
-    if srs != epsg_reference(code as u32)? {
-        return Err("CRS definition does not match its EPSG code".into());
-    }
+    let (_, code) = crs(&ds)?;
     let band = ds.rasterband(1)?;
     let complex = band_is_complex(&band);
     if ds.raster_count() != 1 || complex {
@@ -292,8 +302,12 @@ fn terrain(path: &Path) -> Result<Value> {
 fn run() -> Result<Value> {
     let mut args = std::env::args_os().skip(1);
     let first = args.next().ok_or("Expected a staged GeoTIFF")?;
+    let report = matches!(
+        first.to_str(),
+        Some("--zonal" | "--profile" | "--streams" | "--polygonize")
+    );
     let _limits = limits(
-        first == "--contour" || first == "--zonal" || first == "--store",
+        report || first == "--contour" || first == "--store",
         first == "--store",
     )?;
     for (key, value) in [
@@ -381,13 +395,17 @@ fn run() -> Result<Value> {
                 .map_err(|_| "Contour interval must be positive")?;
             analyze::contour(Path::new(&source), band, interval)
         }
-        (Some(source), Some(band), Some(config), None) if first == "--zonal" => {
+        (Some(source), Some(band), Some(config), None) if report => {
             let band = band
                 .to_str()
                 .ok_or("Band index outside raster")?
                 .parse::<usize>()
                 .map_err(|_| "Band index outside raster")?;
-            analyze::zonal(Path::new(&source), band, Path::new(&config))
+            match first.to_str() {
+                Some("--zonal") => analyze::zonal(Path::new(&source), band, Path::new(&config)),
+                Some(flag) => analyze::report(flag, Path::new(&source), band, Path::new(&config)),
+                None => Err("Unsupported operation".into()),
+            }
         }
         _ => Err("Expected a staged GeoTIFF or bounded GCP solve".into()),
     }
