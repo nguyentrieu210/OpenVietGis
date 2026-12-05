@@ -4,6 +4,7 @@ import PhotoGcpEditor,{type PhotoMarkReview} from "./PhotoGcpEditor";
 import PhotoCloudPanel from "./PhotoCloudPanel";
 import PhotoAccuracyReport from "./PhotoAccuracyReport";
 import PhotoTerrainPanel from "./PhotoTerrainPanel";
+import PhotoProductsPanel,{PRODUCT_STAGE,PRODUCT_PHASES,PRODUCT_REASONS} from "./PhotoProductsPanel";
 import {desktop,type Capabilities,type PhotoSparseReceipt,type PhotoAlignmentReceipt,type PhotoProduct,type PhotoSparseProgress,type PhotoRenderReceipt} from "../platform/desktop";
 import type {StudioDocumentLifecycle} from "./StudioShell";
 const defaultGrid={origin_x:"",origin_y:"",gsd:"0.05",width:"1000",height:"1000",min_coverage:"0.5"};
@@ -34,6 +35,7 @@ const REASONS:Record<string,string>={
  PHOTO_RECONSTRUCTION_LIMIT:"Đã đạt giới hạn kết quả được lưu trong dự án",
  PHOTO_JOB_BUSY:"Đang có tác vụ ảnh khác chạy",
  CANCELLED:"Đã hủy xử lý",
+ ...PRODUCT_REASONS,
 };
 const explain=(code:string)=>REASONS[code]?`${REASONS[code]} (${code})`:code;
 const SPARSE_PHASES=["Đang kiểm tra dữ liệu","Sao chép dữ liệu","COLMAP: đặc trưng, ghép ảnh, dựng mô hình","COLMAP: khử méo ảnh","Hoàn tất mô hình"];
@@ -65,7 +67,7 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
   try{await fn(id);await reload()}catch(e){if(alive.current)setError(explain(String(e)))}finally{clearInterval(timer);request.current=null;if(alive.current){onBusy(false);setStage("");setProgress(null)}}
  };
  const busy=blocked||!!stage;
- const phases=stage===DENSE_STAGE?DENSE_PHASES:SPARSE_PHASES;
+ const phases=stage===DENSE_STAGE?DENSE_PHASES:stage===PRODUCT_STAGE?PRODUCT_PHASES:SPARSE_PHASES;
  const currentSparse=sparse.find(r=>r.job_id===sparseId);
  const matchingAlignments=alignments.filter(r=>r.sparse_id===currentSparse?.job_id&&r.model_sha256===currentSparse.model_sha256);
  const currentAlignment=matchingAlignments.find(r=>r.job_id===alignmentId)??matchingAlignments[0];
@@ -100,7 +102,8 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  <div className="studio-product-viewport">{productId&&view==="cloud"&&<PhotoCloudPanel handle={handle} productId={productId}/>}{productId&&view==="terrain"&&<PhotoTerrainPanel handle={handle} productId={productId}/>}</div>
  </dialog>
  <label><input type="checkbox" checked={dtm} onChange={e=>setDtm(e.target.checked)}/> Thêm DTM ứng viên</label><label><input type="checkbox" checked={tiles} onChange={e=>setTiles(e.target.checked)}/> Thêm 3D Tiles ứng viên</label>
- <Button disabled={busy||!productId} onClick={()=>void run("Xuất DSM/DTM",async id=>{const r=await desktop.photoExportProducts(handle,id,productId,dtm,tiles);if(r)setNotice("Đã xuất "+r)})}>Xuất GeoTIFF / sản phẩm</Button><p>Không cam kết LAS/LAZ/COG hay mesh texture khi engine chưa có export.</p>
+ <Button disabled={busy||!productId} onClick={()=>void run("Xuất DSM/DTM",async id=>{const r=await desktop.photoExportProducts(handle,id,productId,dtm,tiles);if(r)setNotice("Đã xuất "+r)})}>Xuất GeoTIFF / sản phẩm</Button><p>Xuất nhanh DSM/DTM GeoTIFF như trước; sản phẩm đo đạc COG, LAS/LAZ và đường đồng mức ở phần dưới. Mesh có texture chưa có export.</p>
+ <PhotoProductsPanel handle={handle} productId={productId} busy={busy} run={run}/>
  </section>
  {stage&&<div role="status">{stage} · {progress?<>{phases[progress.phase]??"Đang xử lý"}{progress.total>0&&<> <progress aria-label="Tiến độ xử lý" max={progress.total} value={progress.completed}/> {phases===SPARSE_PHASES&&progress.phase===1?`${(progress.completed/1024**2).toFixed(1)}/${(progress.total/1024**2).toFixed(1)} MiB`:`${progress.completed}/${progress.total}`}</>}</>:"Đang xử lý…"}<Button disabled={cancelling} onClick={()=>{if(request.current){setCancelling(true);void desktop.photoCancel(handle,request.current).catch(e=>{setCancelling(false);setError(explain(String(e)))})}}}>{cancelling?"Đang hủy…":"Hủy xử lý"}</Button></div>}
  {notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}
