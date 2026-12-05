@@ -4,6 +4,7 @@ import PhotoGcpEditor,{type PhotoMarkReview} from "./PhotoGcpEditor";
 import PhotoCloudPanel from "./PhotoCloudPanel";
 import PhotoAccuracyReport from "./PhotoAccuracyReport";
 import PhotoTerrainPanel from "./PhotoTerrainPanel";
+import PhotoModelPanel from "./PhotoModelPanel";
 import {desktop,type Capabilities,type PhotoSparseReceipt,type PhotoAlignmentReceipt,type PhotoProduct,type PhotoSparseProgress,type PhotoRenderReceipt} from "../platform/desktop";
 import type {StudioDocumentLifecycle} from "./StudioShell";
 const defaultGrid={origin_x:"",origin_y:"",gsd:"0.05",width:"1000",height:"1000",min_coverage:"0.5"};
@@ -102,6 +103,7 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  <label><input type="checkbox" checked={dtm} onChange={e=>setDtm(e.target.checked)}/> Thêm DTM ứng viên</label><label><input type="checkbox" checked={tiles} onChange={e=>setTiles(e.target.checked)}/> Thêm 3D Tiles ứng viên</label>
  <Button disabled={busy||!productId} onClick={()=>void run("Xuất DSM/DTM",async id=>{const r=await desktop.photoExportProducts(handle,id,productId,dtm,tiles);if(r)setNotice("Đã xuất "+r)})}>Xuất GeoTIFF / sản phẩm</Button><p>Không cam kết LAS/LAZ/COG hay mesh texture khi engine chưa có export.</p>
  </section>
+ {productId&&<PhotoModelPanel handle={handle} productId={productId} blocked={busy} onBusy={onBusy}/>}
  {stage&&<div role="status">{stage} · {progress?<>{phases[progress.phase]??"Đang xử lý"}{progress.total>0&&<> <progress aria-label="Tiến độ xử lý" max={progress.total} value={progress.completed}/> {phases===SPARSE_PHASES&&progress.phase===1?`${(progress.completed/1024**2).toFixed(1)}/${(progress.total/1024**2).toFixed(1)} MiB`:`${progress.completed}/${progress.total}`}</>}</>:"Đang xử lý…"}<Button disabled={cancelling} onClick={()=>{if(request.current){setCancelling(true);void desktop.photoCancel(handle,request.current).catch(e=>{setCancelling(false);setError(explain(String(e)))})}}}>{cancelling?"Đang hủy…":"Hủy xử lý"}</Button></div>}
  {notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}
  </div>;
