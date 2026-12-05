@@ -23,6 +23,7 @@ export const MARKERS={
  "parcel-corner":{label:"Điểm góc thửa",parts:[["h",C5],["s",C5]]},
  gnss:{label:"Điểm GNSS",parts:[["h",C9],["s",C9],["f","M12 6L17.5 16H6.5Z"]]},
  traverse:{label:"Điểm đường chuyền",parts:[["h",C8],["s",C8],["f",C25]]},
+ "power-pole":{label:"Cột điện",parts:[["s","M12 3V21M6 7H18"],["h",C35],["s",C35]]},
  well:{label:"Giếng",parts:[["f",C8],["h",C35]]},
  tree:{label:"Cây độc lập",parts:[["s","M12 13V21"],["f","M12 3C14.76 3 17 5.24 17 8C17 10.76 14.76 13 12 13C9.24 13 7 10.76 7 8C7 5.24 9.24 3 12 3Z"]]},
 } as const satisfies Record<string,MarkerDef>;

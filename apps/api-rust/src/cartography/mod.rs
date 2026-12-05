@@ -4,7 +4,9 @@
 //! print preview/export manifests, and deterministic PNG/PDF print output.
 
 mod designer;
+mod pdf;
 pub(crate) mod renderer;
+mod symbols;
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -383,6 +385,9 @@ struct PreviewLayoutExportRequest {
     output_format: PrintFormat,
     #[serde(default = "default_dpi")]
     dpi: i32,
+    /// SPEC 093: draw at exactly 1:`scale_denominator` instead of fitting the extent.
+    #[serde(default)]
+    scale_denominator: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -394,6 +399,9 @@ struct ExportLayoutRequest {
     output_format: PrintFormat,
     #[serde(default = "default_dpi")]
     dpi: i32,
+    /// SPEC 093: draw at exactly 1:`scale_denominator` instead of fitting the extent.
+    #[serde(default)]
+    scale_denominator: Option<u32>,
     expected_revision_fingerprint: String,
 }
 
@@ -424,13 +432,13 @@ fn atlas_pages(
     let ids = request.feature_ids.as_ref();
     if ids.is_some_and(|v| {
         v.is_empty()
-            || v.len() > 16
+            || v.len() > renderer::ATLAS_MAX_PAGES
             || v.iter().collect::<HashSet<_>>().len() != v.len()
             || v.iter().any(|id| id.is_empty() || id.len() > 128)
     }) {
         return Err(AppError::validation(
             "ATLAS_LIMIT",
-            "provide 1–16 unique feature identifiers",
+            "provide 1–500 unique feature identifiers",
         ));
     }
     let mut features: Vec<_> = coverage
@@ -439,11 +447,13 @@ fn atlas_pages(
         .filter(|f| ids.is_none_or(|v| v.contains(&f.feature_id)))
         .collect();
     features.sort_by(|a, b| a.feature_id.cmp(&b.feature_id));
-    if features.is_empty() || features.len() > 16 || ids.is_some_and(|v| v.len() != features.len())
+    if features.is_empty()
+        || features.len() > renderer::ATLAS_MAX_PAGES
+        || ids.is_some_and(|v| v.len() != features.len())
     {
         return Err(AppError::validation(
             "ATLAS_LIMIT",
-            "coverage requires 1–16 available features",
+            "coverage requires 1–500 available features",
         ));
     }
     fn walk(value: &Value, bounds: &mut [f64; 4], depth: usize) -> Result<(), AppError> {
@@ -521,6 +531,7 @@ struct PreparedSnapshot {
     manifest: Value,
     revision_fingerprint: String,
     atlas_pages: Option<AtlasPages>,
+    fixed_scale: Option<u32>,
 }
 
 async fn prepare_print_manifest(
@@ -528,8 +539,15 @@ async fn prepare_print_manifest(
     layout_id: Uuid,
     output_format: PrintFormat,
     dpi: i32,
+    fixed_scale: Option<u32>,
     atlas: Option<&AtlasRequest>,
 ) -> Result<PreparedSnapshot, AppError> {
+    if fixed_scale.is_some_and(|scale| !(100..=10_000_000).contains(&scale)) {
+        return Err(AppError::validation(
+            "INVALID_SCALE",
+            "scale_denominator must be between 100 and 10000000",
+        ));
+    }
     if !matches!(dpi, 150 | 300) {
         return Err(AppError::validation(
             "INVALID_DPI",
@@ -549,15 +567,8 @@ async fn prepare_print_manifest(
                 "Atlas requires PDF at 150 DPI",
             ));
         }
-        let pages = atlas_pages(&snapshot, request)?;
-        let (w, h) = renderer::paper_dimensions_px(paper_size, orientation, dpi_u16)?;
-        if u64::from(w) * u64::from(h) * pages.len() as u64 > 40_000_000 {
-            return Err(AppError::validation(
-                "ATLAS_LIMIT",
-                "Atlas exceeds total pixel budget",
-            ));
-        }
-        Some(pages)
+        // Vector pages: the renderer bounds the output size instead of a pixel budget.
+        Some(atlas_pages(&snapshot, request)?)
     } else {
         None
     };
@@ -600,6 +611,7 @@ async fn prepare_print_manifest(
         snapshot.layout.crs_code,
         snapshot.layout.show_legend,
         &use_extent,
+        fixed_scale,
     )?;
 
     let layout_revision = json!({
@@ -655,21 +667,25 @@ async fn prepare_print_manifest(
         "scale_denominator": frame.scale_denominator,
         "scale_accuracy_note": frame.scale_accuracy_note,
         "renderer_profile": {
-            "id": "rust-print-v1",
+            "id": "rust-print-v2",
             "engine": "openvietgis-cartography",
             "font": "Noto Sans Regular 10px",
+            "pdf": "vector",
         },
         "layers": manifest_layers,
     });
     if let (Some(request), Some(pages)) = (atlas, &atlas_pages) {
         let details: Result<Vec<_>, AppError> = pages.iter().map(|(fid, extent)| {
             let metrics = renderer::describe_print_frame(paper_size, orientation, dpi_u16,
-                snapshot.layout.crs_code, snapshot.layout.show_legend, extent)?;
+                snapshot.layout.crs_code, snapshot.layout.show_legend, extent, fixed_scale)?;
             Ok(json!({"feature_id":fid,"extent":extent,"effective_extent":metrics.effective_extent,
                 "scale_denominator":metrics.scale_denominator}))
         }).collect();
         manifest["atlas"] = json!({"coverage_layer_id":request.coverage_layer_id,"page_count":pages.len(),
-            "pages":details?,"margin_percent":15,"profile":"rust-atlas-v1"});
+            "pages":details?,"margin_percent":15,"profile":"rust-atlas-v2"});
+    }
+    if let Some(scale) = fixed_scale {
+        manifest["fixed_scale_denominator"] = json!(scale);
     }
     let revision_fingerprint = print_revision_fingerprint(&manifest);
     Ok(PreparedSnapshot {
@@ -682,6 +698,7 @@ async fn prepare_print_manifest(
         manifest,
         revision_fingerprint,
         atlas_pages,
+        fixed_scale,
     })
 }
 
@@ -710,6 +727,7 @@ async fn preview_layout_export(
         layout_id,
         body.output_format,
         body.dpi,
+        body.scale_denominator,
         body.atlas.as_ref(),
     )
     .await
@@ -750,6 +768,7 @@ async fn export_layout(
         layout_id,
         body.output_format,
         body.dpi,
+        body.scale_denominator,
         body.atlas.as_ref(),
     )
     .await
@@ -777,6 +796,7 @@ async fn export_layout(
                 prepared.snapshot.layout.show_north_arrow,
                 prepared.snapshot.layout.show_scale_bar,
                 prepared.snapshot.layout.show_legend,
+                prepared.fixed_scale,
                 pages,
                 &prepared.snapshot.layers,
             )
@@ -793,6 +813,7 @@ async fn export_layout(
                 prepared.snapshot.layout.show_scale_bar,
                 prepared.snapshot.layout.show_legend,
                 &prepared.use_extent,
+                prepared.fixed_scale,
                 &prepared.snapshot.layers,
             )
         };
@@ -1108,6 +1129,16 @@ fn validate_and_build_legend(
     style_spec: &Map<String, Value>,
     layer_name: &str,
 ) -> Result<(Value, Value), AppError> {
+    let (mut spec, legend) = validate_mode_style(mode, style_spec, layer_name)?;
+    symbols::clean_symbol_keys(style_spec, &mut spec)?;
+    Ok((spec, legend))
+}
+
+fn validate_mode_style(
+    mode: StyleMode,
+    style_spec: &Map<String, Value>,
+    layer_name: &str,
+) -> Result<(Value, Value), AppError> {
     match mode {
         StyleMode::Single => {
             let fill = check_color(style_spec.get("fill_color"), "#2563eb")?;
@@ -1389,6 +1420,23 @@ mod tests {
         let (spec, _) = validate_and_build_legend(StyleMode::Range, &range, "x").unwrap();
         assert_eq!(spec["breaks"][0]["label"], "0 – 12.5");
         assert_eq!(spec["breaks"][1]["label"], "1e+06 – 2e+06");
+    }
+
+    #[test]
+    fn style_symbol_keys_are_validated_for_every_mode() {
+        let spec = serde_json::from_value::<Map<String, Value>>(json!({
+            "field": "kind", "categories": [{"value": "a"}], "marker": "gnss", "blend_mode": "screen"
+        }))
+        .unwrap();
+        let (clean, _) = validate_and_build_legend(StyleMode::Categorical, &spec, "x").unwrap();
+        assert_eq!(clean["marker"], "gnss");
+        assert_eq!(clean["blend_mode"], "screen");
+        let (plain, _) = validate_and_build_legend(StyleMode::Single, &Map::new(), "x").unwrap();
+        assert!(plain.get("marker").is_none() && plain.get("blend_mode").is_none());
+        let bad =
+            serde_json::from_value::<Map<String, Value>>(json!({"line_dash": "zigzag"})).unwrap();
+        let error = validate_and_build_legend(StyleMode::Single, &bad, "x").unwrap_err();
+        assert_eq!(error.code(), "INVALID_STYLE");
     }
 
     #[test]
