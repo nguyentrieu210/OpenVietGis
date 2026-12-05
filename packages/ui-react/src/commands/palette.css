@@ -9,3 +9,12 @@
 .ovg-command-palette-search .arco-input:focus-visible{outline:0}
 .ovg-command-palette-search .arco-input-inner-wrapper:focus-within{outline:2px solid rgb(var(--primary-6,22,93,255));outline-offset:1px}
 [data-ovg-density="touch"] .ovg-command-palette .ovg-palette-result{min-height:var(--ovg-arco-size-12,48px)}
+
+/* The upstream zoom easing overshoots scale(1), making a viewport-sized
+ * command palette briefly wider than the phone screen. Preserve the transition
+ * and reduced-motion duration, but keep its transform inside the viewport. */
+@media(max-width:640px){
+ .ovg-command-palette:is(.zoomModal-appear-active,.zoomModal-enter-active,.zoomModal-exit-active){
+  transition-timing-function:ease-out
+ }
+}

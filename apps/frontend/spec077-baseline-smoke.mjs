@@ -78,6 +78,10 @@ try{
  await table.getByRole("button",{name:"Đóng bảng thuộc tính",exact:true}).click();
  console.log("PASS shared TanStack row window and GIS selection across scrolling");
  if(new URL(process.env.OVG_TEST_URL||page.url()).searchParams.get("dockview")!=="0"){
+  // Use the existing user-facing collapse action before exercising dock
+  // placement; the unrelated floating chat rail can cover comparison controls.
+  const foldChat=page.getByRole("button",{name:"Thu thanh chat",exact:true});
+  if(await foldChat.isVisible()){await foldChat.click();await foldChat.waitFor({state:"hidden"})}
   const workbench=page.getByTestId("studio-dockview");
   await workbench.waitFor();
   const canvas=workbench.locator(".maplibregl-canvas").first();await canvas.waitFor();
@@ -116,6 +120,8 @@ try{
   await layoutAction("Thêm bản đồ");
   const second=workbench.locator('[data-slot="comparison2"] .ovg-secondary-map');
   await page.keyboard.press("Escape");
+  await layoutTrigger.and(page.locator('[aria-expanded="false"]')).waitFor();
+  assert.equal(await controls.isVisible(),false,"Closing layout tools must not leave clickable exit-animation controls");
   await second.waitFor();await second.locator(".maplibregl-canvas").waitFor();
   await second.getByRole("checkbox",{name:"Theo góc nhìn chính"}).check();
   assert.equal(await secondary.getByRole("checkbox",{name:"Theo góc nhìn chính"}).isChecked(),false);
