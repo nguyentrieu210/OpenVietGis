@@ -199,17 +199,19 @@ fn native_window(epsg: u32, b: [f64; 6], actual: [f64; 6]) -> R<Option<[f64; 6]>
 fn u32out(out: &mut Vec<u8>, n: usize) {
     out.extend((n as u32).to_le_bytes());
 }
+// v2 record (36 bytes): XYZ f64, RGB u16x3, intensity u16, ASPRS class u8, return number u8, 2 zero bytes.
+type Row = ([f64; 3], Option<[u16; 3]>, u16, u8, u8);
 fn packet(
-    points: &[([f64; 3], Option<[u16; 3]>)],
+    points: &[Row],
     rgb: bool,
     s: &ovg_native_providers::remote_copc::QueryStats,
 ) -> R<Vec<u8>> {
     if points.len() > MAX_POINTS || s.target_level < 0 || s.target_level > 24 {
         return Err("INVALID_COPC_FRAME");
     }
-    let mut out = Vec::with_capacity(HEADER as usize + points.len() * 32);
+    let mut out = Vec::with_capacity(HEADER as usize + points.len() * 36);
     out.extend(b"OVGC");
-    out.extend(1u16.to_le_bytes());
+    out.extend(2u16.to_le_bytes());
     out.extend(HEADER.to_le_bytes());
     out.extend((u32::from(s.limited) | u32::from(rgb) << 1).to_le_bytes());
     u32out(&mut out, points.len());
@@ -221,7 +223,7 @@ fn packet(
     out.extend(0u32.to_le_bytes());
     out.extend(s.compressed_bytes.to_le_bytes());
     out.extend((s.cache_bytes as u64).to_le_bytes());
-    for (xyz, color) in points {
+    for (xyz, color, intensity, class, returns) in points {
         if rgb != color.is_some() {
             return Err("INVALID_COPC_COLOR");
         }
@@ -231,7 +233,8 @@ fn packet(
         for v in color.unwrap_or([0; 3]) {
             out.extend(v.to_le_bytes());
         }
-        out.extend(0u16.to_le_bytes());
+        out.extend(intensity.to_le_bytes());
+        out.extend([*class, *returns, 0, 0]);
     }
     Ok(out)
 }
@@ -370,7 +373,7 @@ impl Scene {
                     let [lon, lat] = lonlat(epsg, p.xyz[0], p.xyz[1])?;
                     let xyz = [lon, lat, p.xyz[2]];
                     if (0..3).all(|k| xyz[k] >= bounds[k] && xyz[k] <= bounds[k + 3]) {
-                        points.push((xyz, p.rgb));
+                        points.push((xyz, p.rgb, p.intensity, p.classification, p.return_number));
                     }
                 }
                 if cancel.load(Ordering::Acquire) {
@@ -417,7 +420,7 @@ mod tests {
     #[test]
     fn frame_is_bounded_and_little_endian() {
         let p = packet(
-            &[([105., 10., 120.], Some([65535, 257, 0]))],
+            &[([105., 10., 120.], Some([65535, 257, 0]), 300, 2, 1)],
             true,
             &ovg_native_providers::remote_copc::QueryStats {
                 limited: true,
@@ -427,10 +430,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(&p[..4], b"OVGC");
-        assert_eq!(p.len(), 88);
+        assert_eq!(p.len(), 92);
+        assert_eq!(u16::from_le_bytes(p[4..6].try_into().unwrap()), 2);
         assert_eq!(u32::from_le_bytes(p[8..12].try_into().unwrap()), 3);
         assert_eq!(f64::from_le_bytes(p[56..64].try_into().unwrap()), 105.);
         assert_eq!(u16::from_le_bytes(p[80..82].try_into().unwrap()), 65535);
-        assert!(packet(&[([0.; 3], None)], true, &Default::default()).is_err());
+        assert_eq!(u16::from_le_bytes(p[86..88].try_into().unwrap()), 300);
+        assert_eq!(p[88..92], [2, 1, 0, 0]);
+        assert!(packet(&[([0.; 3], None, 0, 0, 0)], true, &Default::default()).is_err());
     }
 }

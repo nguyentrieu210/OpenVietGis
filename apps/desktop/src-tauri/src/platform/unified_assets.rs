@@ -234,3 +234,106 @@ pub async fn unified_tiff_tile(window:WebviewWindow,u:State<'_,Unified>,handle:U
  }
  #[cfg(not(feature="native-ogr"))]{let _=(u,handle,id,band,z,x,y,stretch,request_id);trusted(&window)?;Err("NATIVE_OGR_NOT_LINKED".into())}
 }
+#[derive(serde::Deserialize)]
+pub struct GroundRequest{pub gsd:f64,pub tolerance:f64,pub object:f64,pub dtm:bool,pub las:bool}
+#[derive(Serialize,Debug)]
+pub struct GroundReceipt{pub points:u64,pub ground:Option<u64>,pub width:u32,pub height:u32,pub accepted:u64,pub rejected:u64,pub unsupported:u64}
+const MAX_GROUND_POINTS:u64=50_000_000;
+fn stage(path:&Path)->R<tempfile::NamedTempFile>{tempfile::NamedTempFile::new_in(path.parent().ok_or("INVALID_STORAGE")?).map_err(|_|"STORAGE_UNAVAILABLE")}
+/// PMF ground classification of a LAS/LAZ asset in two streaming passes: ground grid
+/// (DTM GeoTIFF), then per-point classes into LAS 1.2. Outputs persist only if every step passes.
+pub fn ground_run(open:impl Fn()->R<las::Reader>,epsg:u32,q:&GroundRequest,dtm:Option<&Path>,out:Option<&Path>,cancel:&AtomicBool)->R<GroundReceipt>{
+ use ovg_processing::photogrammetry::{geotiff,las_export as le,pmf,point_ground as pg};
+ use std::io::Write as _;
+ if !pg::metric_crs(epsg){return Err("GROUND_CRS_METRIC_REQUIRED")}
+ if !(0.1..=100.).contains(&q.gsd)||!(0.01..=10.).contains(&q.tolerance)||!(q.gsd..=2000.).contains(&q.object)||(dtm.is_none()&&out.is_none()){return Err("INVALID_GROUND_REQUEST")}
+ let stop=||cancel.load(Ordering::Acquire);
+ let mut r=open()?;
+ let (count,b,t)={let h=r.header();(h.number_of_points(),h.bounds(),*h.transforms())};
+ if count==0||count>MAX_GROUND_POINTS{return Err("RESOURCE_LIMIT")}
+ let mut failed=None;
+ let points=std::iter::from_fn(||loop{match r.read_point(){
+  Ok(Some(p)) if pg::noise(u8::from(p.classification))=>continue,
+  Ok(Some(p))=>return Some([p.x,p.y,p.z]),Ok(None)=>return None,
+  Err(_)=>{failed=Some("INVALID_POINT_CLOUD");return None}
+ }});
+ // PDAL-style PMF defaults; the window covers the largest object to remove.
+ let policy=pg::Policy{gsd:q.gsd,tolerance_m:q.tolerance,max_cells:4_000_000,max_points:count,
+  pmf:pmf::Policy{max_radius:(q.object/q.gsd/2.).ceil().clamp(1.,256.) as u16,initial_threshold_m:0.15,slope:1.,max_threshold_m:2.5,max_work_bytes:256<<20,max_cell_passes:1<<31}};
+ let g=pg::analyse(points,[b.min.x,b.min.y],[b.max.x,b.max.y],policy,stop).map_err(|e|match e{
+  pg::Error::Cancelled=>"CANCELLED",pg::Error::Limit=>"GROUND_GRID_LIMIT",pg::Error::NoGround=>"NO_GROUND_FOUND",pg::Error::Invalid=>"INVALID_POINT_CLOUD"})?;
+ if let Some(e)=failed{return Err(e)}
+ drop(r);
+ let mut staged=Vec::new();
+ if let Some(path)=dtm{
+  let tif=geotiff::elevation(g.grid,epsg as u16,&g.dtm,256<<20).map_err(|_|"DTM_EXPORT_FAILED")?;
+  let mut s=stage(path)?;s.write_all(&tif).and_then(|_|s.as_file().sync_all()).map_err(|_|"STORAGE_UNAVAILABLE")?;staged.push((s,path));
+ }
+ let mut ground=None;
+ if let Some(path)=out{
+  let mut s=stage(path)?;let mut r=open()?;let mut n=0u64;
+  let mut w=le::SurveyWriter::new(s.as_file_mut(),epsg as u16,t.x.scale.min(t.y.scale).min(t.z.scale),[t.x.offset,t.y.offset,t.z.offset]).map_err(|_|"LAS_EXPORT_FAILED")?;
+  for (i,p) in r.points().enumerate(){
+   if i%65536==0&&stop(){return Err("CANCELLED")}
+   let p=p.map_err(|_|"INVALID_POINT_CLOUD")?;let class=g.classify([p.x,p.y,p.z],u8::from(p.classification));
+   if class==pg::GROUND{n+=1}
+   w.push(le::SurveyPoint{xyz:[p.x,p.y,p.z],intensity:p.intensity,return_number:p.return_number,returns:p.number_of_returns,class,rgb:p.color.map(|c|[c.red,c.green,c.blue])})
+    .map_err(|e|if matches!(e,le::StreamError::Invalid){"LAS12_ATTRIBUTE_RANGE"}else{"LAS_EXPORT_FAILED"})?;
+  }
+  if w.finish().map_err(|_|"LAS_EXPORT_FAILED")?.points!=count{return Err("TRUNCATED_POINT_CLOUD")}
+  s.as_file().sync_all().map_err(|_|"STORAGE_UNAVAILABLE")?;staged.push((s,path));ground=Some(n);
+ }
+ if stop(){return Err("CANCELLED")}
+ for (s,path) in staged{s.persist_noclobber(path).map_err(|_|"DESTINATION_UNAVAILABLE")?;}
+ Ok(GroundReceipt{points:count,ground,width:g.grid.width,height:g.grid.height,accepted:g.accepted,rejected:g.rejected,unsupported:g.unsupported})
+}
+#[tauri::command]
+pub async fn unified_point_ground(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,id:Uuid,expected:String,request_id:Uuid,request:GroundRequest)->Reply<Option<GroundReceipt>>{
+ trusted(&window)?;let read=ReadPermit::acquire(request_id)?;let app=window.app_handle().clone();
+ work(window,u.inner().clone(),move|s|{
+  s.with(handle,|_|Ok(()))?;
+  let pick=|on:bool,label:&str,ext:&str,name:&str|->R<Option<std::path::PathBuf>>{
+   if !on{return Ok(None)}
+   let file=app.dialog().file().add_filter(label,&[ext]).set_file_name(name).blocking_save_file().ok_or("CANCELLED")?;
+   let p=file.into_path().map_err(|_|"INVALID_STORAGE")?;
+   if !p.extension().and_then(|x|x.to_str()).is_some_and(|x|x.eq_ignore_ascii_case(ext)){return Err("UNSUPPORTED_FORMAT")}Ok(Some(p))
+  };
+  let dtm=match pick(request.dtm,"GeoTIFF DTM","tif","dtm.tif"){Err("CANCELLED")=>return Ok(None),v=>v?};
+  let las=match pick(request.las,"LAS 1.2 classified","las","classified.las"){Err("CANCELLED")=>return Ok(None),v=>v?};
+  // shortcut: holds the project lock for both passes, like other streamed imports/exports; move to a snapshot reader if long runs must not block other project calls.
+  s.with_asset_revision(handle,id,unified::number(&expected)?,|e|{
+   let epsg=e.info.epsg.ok_or("GROUND_CRS_METRIC_REQUIRED")?;let asset=&e.asset;
+   let open=||match asset{Asset::Las(a)=>a.reader(),Asset::Cloud(a)=>a.reader(),_=>Err("POINT_ASSET_REQUIRED")};
+   ground_run(open,epsg,&request,dtm.as_deref(),las.as_deref(),&read.token.flag).map(Some)
+  })
+ }).await
+}
+#[cfg(test)]
+mod ground_tests{
+ use super::*;
+ #[test]fn las_ground_dtm_and_classified_export(){
+  let d=tempfile::tempdir().unwrap();let src=d.path().join("cloud.las");
+  let mut w=las::Writer::from_path(&src,las::Header::default()).unwrap();
+  // 20 x 20 m ground at 10 m, 0.5 m spacing, a 4 x 4 m roof at 18 m and one low-noise point.
+  for i in 0..40{for j in 0..40{
+   let (x,y)=(f64::from(i)*0.5+0.25,f64::from(j)*0.5+0.25);let roof=(8. ..12.).contains(&x)&&(8. ..12.).contains(&y);
+   w.write_point(las::Point{x:500000.+x,y:1200000.+y,z:if roof{18.}else{10.},intensity:7,return_number:1,number_of_returns:1,..Default::default()}).unwrap();
+  }}
+  w.write_point(las::Point{x:500005.25,y:1200005.25,z:-40.,classification:las::point::Classification::new(7).unwrap(),..Default::default()}).unwrap();
+  w.close().unwrap();drop(w);
+  let e=Entry::open(&src,"las",Some(32648)).unwrap();let Asset::Las(a)=&e.asset else{panic!("las asset")};
+  let q=GroundRequest{gsd:1.,tolerance:0.3,object:10.,dtm:true,las:true};
+  let (tif,out)=(d.path().join("dtm.tif"),d.path().join("classified.las"));
+  let r=ground_run(||a.reader(),32648,&q,Some(&tif),Some(&out),&AtomicBool::new(false)).unwrap();
+  assert_eq!((r.points,r.ground,r.width,r.height,r.rejected,r.unsupported),(1601,Some(1536),20,20,16,0));
+  let mut back=las::Reader::from_path(&out).unwrap();assert_eq!(back.header().number_of_points(),1601);
+  let mut classes=[0u32;32];
+  for p in back.points(){let p=p.unwrap();classes[usize::from(u8::from(p.classification))]+=1;if p.z>0.{assert_eq!((p.intensity,p.return_number,p.number_of_returns),(7,1,1))}}
+  assert_eq!((classes[2],classes[1],classes[7]),(1536,64,1));
+  assert_eq!(&std::fs::read(&tif).unwrap()[..4],b"II*\0");
+  assert_eq!(ground_run(||a.reader(),32648,&q,Some(&tif),None,&AtomicBool::new(false)).unwrap_err(),"DESTINATION_UNAVAILABLE");
+  assert_eq!(ground_run(||a.reader(),4326,&q,Some(&d.path().join("x.tif")),None,&AtomicBool::new(false)).unwrap_err(),"GROUND_CRS_METRIC_REQUIRED");
+  assert_eq!(ground_run(||a.reader(),32648,&q,Some(&d.path().join("y.tif")),None,&AtomicBool::new(true)).unwrap_err(),"CANCELLED");
+  assert!(!d.path().join("y.tif").exists());
+ }
+}

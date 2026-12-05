@@ -59,15 +59,15 @@ try{
    if(v.kind==="release")return new ArrayBuffer(0);
    if(!v.assert_ellipsoid)throw Error("missing datum confirmation");
    const n=window.__empty?0:4096;
-   const b=new ArrayBuffer(56+n*32),d=new DataView(b);
-   d.setUint32(0,0x4f564743,false);d.setUint16(4,1,true);d.setUint16(6,56,true);
+   const b=new ArrayBuffer(56+n*36),d=new DataView(b);
+   d.setUint32(0,0x4f564743,false);d.setUint16(4,2,true);d.setUint16(6,56,true);
    d.setUint32(8,2,true);d.setUint32(12,n,true);d.setUint32(16,3,true);
    d.setUint32(20,n?1:0,true);d.setUint32(24,n,true);d.setUint32(28,n,true);
    // A small visible surface centered at the requested bounds; source color
    // alternates red/green. Heights above ellipsoid keep points unoccluded.
    const cx=(v.bounds[0]+v.bounds[3])/2,cy=(v.bounds[1]+v.bounds[4])/2;
    for(let i=0;i<n;i++){
-    const at=56+i*32;
+    const at=56+i*36;
     d.setFloat64(at,cx+((i%64)-31.5)*0.000003,true);
     d.setFloat64(at+8,cy+(Math.floor(i/64)-31.5)*0.000003,true);
     d.setFloat64(at+16,3,true);
