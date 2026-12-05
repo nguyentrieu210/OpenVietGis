@@ -23,5 +23,5 @@ pub(crate) fn unpack_with_limits(
     max_entries: usize,
     max_bytes: usize,
 ) -> Result<Groups, InputError> {
-    Ok(ovg_formats::shp::unpack(data, max_entries, max_bytes)?)
+    ovg_formats::shp::unpack(data, max_entries, max_bytes).map_err(InputError::from)
 }

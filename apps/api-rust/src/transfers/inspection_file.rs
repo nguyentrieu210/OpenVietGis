@@ -185,3 +185,59 @@ fn run<R: serde::de::DeserializeOwned>(
     serde_json::to_writer(io::stdout().lock(), &response)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn convert_bytes(format: &str, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+        let dir = std::env::temp_dir().join(format!("ovg-convert-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let input = dir.join("source.bin");
+        std::fs::write(&input, bytes).unwrap();
+        let mut out = BoundedWriter {
+            inner: BufWriter::new(File::create(dir.join("inspection.json")).unwrap()),
+            remaining: REPORT_LIMIT,
+        };
+        let result = convert(
+            &input,
+            Conversion {
+                format: format.into(),
+            },
+            &mut out,
+        );
+        out.flush().unwrap();
+        drop(out);
+        let json = std::fs::read(dir.join("inspection.json")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        result.map(|()| json)
+    }
+    fn code(result: Result<Vec<u8>, Error>) -> &'static str {
+        match result {
+            Err(Error::Input(e)) => e.code,
+            _ => "",
+        }
+    }
+
+    #[test]
+    fn converted_files_enter_the_geojson_profile_or_are_refused() {
+        let kml = r#"<kml xmlns="http://www.opengis.net/kml/2.2"><Folder><name>Mốc</name>
+            <Placemark><name>M1</name><Point><coordinates>106.7,10.8</coordinates></Point></Placemark>
+            </Folder></kml>"#
+        .as_bytes();
+        let parsed =
+            super::super::codec::parse_geojson(&convert_bytes("kml", kml).unwrap()).unwrap();
+        assert!(parsed.findings.is_empty());
+        assert_eq!((parsed.family, parsed.records.len()), ("Point", 1));
+        // Every record must carry geometry, and only WGS 84 is accepted on the Web.
+        let csv = b"ten,WKT\nA,POINT (106.7 10.8)\nB,\n";
+        assert_eq!(code(convert_bytes("csv", csv)), "NULL_GEOMETRY");
+        let point = ovg_formats::Feature {
+            geometry: ovg_formats::Geometry::Point([500000.0, 1200000.0]),
+            properties: Default::default(),
+        };
+        let fgb = ovg_formats::write(ovg_formats::Format::FlatGeobuf, "a", &[point], 5899).unwrap();
+        assert_eq!(code(convert_bytes("fgb", &fgb)), "CRS_MISMATCH");
+        assert_eq!(code(convert_bytes("kml", b"<html/>")), "INVALID_KML");
+    }
+}
