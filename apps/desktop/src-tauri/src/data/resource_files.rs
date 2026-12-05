@@ -166,6 +166,8 @@ impl Las{
    if scale.iter().any(|v|!v.is_finite()||*v<=0.)||origin.iter().any(|v|!v.is_finite()){return Err("INVALID_LAS")}
    Ok(Self{file:f,offset,record,count,scale,origin})
  }
+ // Shares the snapshot cursor: callers hold the asset lock, as chunk() does.
+ pub fn reader(&self)->Result<las::Reader>{let mut f=self.file.try_clone().map_err(|_|"STORAGE_UNAVAILABLE")?;f.seek(SeekFrom::Start(0)).map_err(|_|"INVALID_LAS")?;las::Reader::new(std::io::BufReader::new(f)).map_err(|_|"INVALID_LAS")}
  pub fn count(&self)->u64{self.count}
  pub fn chunk(&mut self,n:u32)->Result<Vec<u8>>{
    let start=u64::from(n)*CHUNK;if start>=self.count{return Err("INVALID_CHUNK")}

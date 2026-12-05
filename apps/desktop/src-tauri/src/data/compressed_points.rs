@@ -156,6 +156,7 @@ impl Cloud{
   let scene=if copc.is_some(){index.as_ref().and_then(|i|copc_scene::Scene::open(file.path(),size,&i.header).ok())}else{None};
   Ok(Self{scene,file,count,copc,index})
  }
+ pub fn reader(&self)->Result<las::Reader>{las::Reader::from_path(self.file.path()).map_err(|_|"INVALID_LAZ")}
  pub fn count(&self)->u64{self.count}
  pub fn scene_metadata(&self,epsg:u32)->Option<copc_scene::Metadata>{
   self.scene.as_ref()?.metadata(epsg).ok()

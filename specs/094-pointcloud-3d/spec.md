@@ -33,12 +33,15 @@ line-of-sight and sun/shadow studies, without unbounded memory on large clouds.
   horizontal offset is within half the width; rows are sorted by station; chart and CSV
   (`station_m,offset_m,height_m,classification,longitude,latitude`).
 - **FR-006** Desktop ground filter streams the source twice. Pass 1 builds a lower-envelope grid with
-  `surface::rasterize`; `pmf::filter` accepts ground cells; pass 2 classifies points (ASPRS 2 / 1) within a
-  height tolerance of the accepted cell. Memory is bounded by the grid, not by point count.
-- **FR-007** DTM GeoTIFF: ground points are rasterised with `surface::rasterize` (DTM product), written with
-  `geotiff::elevation`; NaN marks empty cells; no interpolation. Projected WGS84 UTM metre CRS only.
+  `surface::rasterize` from non-noise points (ASPRS 7/18 excluded); `pmf::filter` accepts ground cells; pass 2
+  sets class 2 for points within a height tolerance of an accepted cell, class 1 for other points of class 0–2,
+  and keeps noise and every other class. Memory is bounded by the grid (≤4 M cells), not by point count.
+- **FR-007** DTM GeoTIFF: the accepted lower envelope (the minimum ground height per cell) is written with
+  `geotiff::elevation`; NaN marks rejected or empty cells; no interpolation. Metre CRS only: WGS84 UTM or a
+  native VN-2000 zone.
 - **FR-008** LAS export reuses `las_export` (LAS 1.2, format 2) and keeps XYZ, intensity, returns, class, RGB of
-  the filtered/classified points; counts and bounds are back-patched after streaming.
+  the classified points; point, per-return counts and bounds are back-patched after streaming. Outputs are
+  staged next to the destination and never overwrite an existing file.
 - **FR-009** Line of sight samples the straight 3D segment against scene geometry heights and reports
   visible / first obstruction; the segment is drawn green up to the obstruction and red after it.
 - **FR-010** Sun/shadow sets the scene clock to a user date-time, enables globe lighting and the shadow map;

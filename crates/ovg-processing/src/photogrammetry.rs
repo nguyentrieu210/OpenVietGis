@@ -80,6 +80,7 @@ pub mod octree;
 pub mod ortho;
 pub mod pipeline;
 pub mod pmf;
+pub mod point_ground;
 pub mod poisson;
 pub mod prepared_render;
 pub mod preview;
