@@ -198,6 +198,10 @@ impl Host {
     }
     pub fn list_layers(&self,handle:Uuid)->Result<Vec<LayerInfo>>{self.read(handle,|w|self.list_layers_for(w.project))}
     pub fn create_layer(&self,handle:Uuid,name:String,catalog:Option<(Uuid,String,bool)>)->Result<LayerInfo>{
+        self.create_layer_with(handle,name,catalog,|_|Ok(()))
+    }
+    /// `seed` fills the staged store before the layer becomes visible, so a failure publishes nothing.
+    fn create_layer_with(&self,handle:Uuid,name:String,catalog:Option<(Uuid,String,bool)>,seed:impl FnOnce(&LocalStore)->Result<()>)->Result<LayerInfo>{
         if name.trim().is_empty()||name.len()>256{return Err("INVALID_LAYER_NAME")}
         let mut s=self.lock()?;let w=s.open.get_mut(&handle).ok_or("STALE_HANDLE")?;
         if w.layer.is_some(){return Err("ROOT_WORKSPACE_REQUIRED")}
@@ -219,6 +223,7 @@ impl Host {
                 let (_,c)=w.catalog.as_ref().filter(|(id,_)|id==grant).ok_or("STALE_HANDLE")?;
                 if *preserve_schema{c.import_with_schema(&store,table)?;}else{c.import(&store,table)?;}
             }
+            seed(&store)?;
             store.checkpoint().map_err(store_err)?;
         }
         let mut meta=fs::OpenOptions::new().write(true).create_new(true).open(stage.path().join("layer.json")).map_err(|_|"STORAGE_UNAVAILABLE")?;
@@ -226,6 +231,34 @@ impl Host {
         meta.sync_all().map_err(|_|"STORAGE_UNAVAILABLE")?;drop(meta);
         fs::rename(stage.path(),dir.join(info.id.to_string())).map_err(|_|"STORAGE_UNAVAILABLE")?;
         Ok(info)
+    }
+    /// Shared-engine processing over features of open project layers. Preview never writes.
+    pub fn process(&self,root:Uuid,req:crate::local_processing::Request,publish:bool,cancel:&std::sync::atomic::AtomicBool)->Result<Value>{
+        req.validate()?;
+        let (left,right)={
+            let s=self.lock()?;let w=s.open.get(&root).ok_or("STALE_HANDLE")?;
+            if w.layer.is_some(){return Err("ROOT_WORKSPACE_REQUIRED")}
+            let project=w.project;
+            let read=|refs:&[crate::local_processing::FeatureRef]|->Result<Vec<ovg_mobile_engine::processing::Input>>{
+                let mut groups:Vec<(&str,Vec<Uuid>)>=Vec::new();
+                for r in refs{if let Some(i)=groups.iter().position(|(l,_)|*l==r.layer){groups[i].1.push(r.feature)}else{groups.push((r.layer.as_str(),vec![r.feature]))}}
+                let mut out=Vec::new();
+                for (layer,ids) in groups{
+                    let key=if layer=="root"{None}else{Some(Uuid::parse_str(layer).map_err(|_|"INVALID_LAYER")?)};
+                    let open=s.open.values().find(|o|o.project==project&&o.layer==key).ok_or("LAYER_NOT_OPEN")?;
+                    out.extend(open._store.processing_inputs(&ids,&[]).map_err(store_err)?.0);
+                }
+                Ok(out)
+            };
+            (read(&req.left)?,read(&req.right)?)
+        };
+        let rows=crate::local_processing::execute(&req,&left,&right,cancel)?;
+        if cancel.load(std::sync::atomic::Ordering::Acquire){return Err("CANCELLED")}
+        if !publish{return Ok(json!({"count":rows.len(),"data":crate::local_processing::preview(&rows)?}))}
+        if rows.is_empty(){return Err("EMPTY_PROCESSING_RESULT")}
+        let count=rows.len();let batch=crate::local_processing::mutations(rows);
+        let info=self.create_layer_with(root,req.name.trim().to_owned(),None,|store|store.apply_batch(&batch).map(|_|()).map_err(store_err))?;
+        Ok(json!({"layer":info.id,"count":count}))
     }
     pub fn open_layer(&self,root:Uuid,layer:Uuid)->Result<Opened>{
         let mut s=self.lock()?;
@@ -652,6 +685,26 @@ mod tests{
         h.close(w.handle).unwrap();let w=h.open(p.id).unwrap();
         assert_eq!(h.feature(w.handle,id).unwrap()["attributes"]["name"],"changed");
         assert!(h.attributes(w.handle,"0".into(),200,"".into()).unwrap()["rows"].as_array().unwrap().len()==1);
+        h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn processing_reads_open_layers_and_publishes_new_layer(){
+        let root=std::env::temp_dir().join(format!("ovg-p-{}",Uuid::new_v4()));
+        let h=Host::new(root.clone()).unwrap();let p=h.create().unwrap();let w=h.open(p.id).unwrap();
+        let (a,b)=(Uuid::new_v4(),Uuid::new_v4());
+        h.edit(w.handle,Uuid::new_v4(),a,"0".into(),Some("polygon".into()),vec![106.,10.,106.02,10.,106.02,10.02,106.,10.02],json!({"name":"A"})).unwrap();
+        let mask=h.create_layer(w.handle,"mask".into(),None).unwrap();let o=h.open_layer(w.handle,mask.id).unwrap();
+        h.edit(o.handle,Uuid::new_v4(),b,"0".into(),Some("polygon".into()),vec![106.01,10.01,106.03,10.01,106.03,10.03,106.01,10.03],json!({"name":"B"})).unwrap();
+        let cancel=std::sync::atomic::AtomicBool::new(false);
+        let req=||serde_json::from_value::<crate::local_processing::Request>(json!({"operation":"intersection","left":[{"layer":"root","feature":a}],"right":[{"layer":mask.id,"feature":b}],"distance":null,"name":"cut"})).unwrap();
+        let preview=h.process(w.handle,req(),false,&cancel).unwrap();
+        assert_eq!(preview["count"],1);assert_eq!(preview["data"]["features"][0]["properties"]["name"],"A");
+        assert_eq!(h.list_layers(w.handle).unwrap().len(),1);
+        let done=h.process(w.handle,req(),true,&cancel).unwrap();assert_eq!(done["count"],1);
+        assert_eq!(h.list_layers(w.handle).unwrap().len(),2);
+        let id:Uuid=serde_json::from_value(done["layer"].clone()).unwrap();
+        let r=h.open_layer(w.handle,id).unwrap();
+        assert_eq!(h.attributes(r.handle,"0".into(),10,"".into()).unwrap()["rows"].as_array().unwrap().len(),1);
+        assert_eq!(h.process(o.handle,req(),false,&cancel).unwrap_err(),"ROOT_WORKSPACE_REQUIRED");
         h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
     }
     #[test] fn local_lifecycle_and_real_transform(){

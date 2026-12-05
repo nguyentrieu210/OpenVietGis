@@ -160,6 +160,9 @@ export const desktop={
   importGPKG:(handle:string)=>host().core.invoke<number|null>("desktop_import_gpkg",{handle}),
   importCSV:(handle:string,options:{x:string;y:string;epsg:number;delimiter:","|";"|"tab"})=>host().core.invoke<number|null>("desktop_import_csv",{handle,options}),
   compactLayer:(handle:string)=>host().core.invoke<boolean>("desktop_compact_layer",{handle}),
+  // Shared registry algorithms on open GeoPackage project layers; handle is the project root.
+  processingRegistry:()=>host().core.invoke<ProcessingCapability[]>("desktop_processing_registry"),
+  process:(handle:string,request:ProcessingRequest,publish:boolean,requestId:string)=>host().core.invoke<Omit<ProcessingResult,"revision">>("desktop_process",{handle,request,publish,requestId}),
   importGeoJSON:(handle:string)=>host().core.invoke<number|null>("desktop_import_geojson",{handle}),
   exportFile:(handle:string,format:"geojson"|"gpkg"|"gpkg_layer")=>host().core.invoke<boolean>("desktop_export",{handle,format}),
   exportLayoutPdf:(handle:string,layers:[string,string][],jpeg:number[])=>host().core.invoke<boolean>("desktop_export_layout_pdf",{handle,layers,jpeg}),
@@ -216,9 +219,9 @@ export const nativeProviders={
  rasterPreview:(handle:string,band:number)=>host().core.invoke<{width:number;height:number;bands:number;epsg:number|null;geotransform:number[];sample_width:number;sample_height:number;values:(number|null)[];display_samples?:(number|null)[];display_compute?:string}|null>("native_raster_preview",{handle,band})
 };
 export type ProcessingRef={layer:string;feature:string};
-export type ProcessingOp="buffer"|"clip"|"union"|"intersect"|"dissolve"|"spatial_join";
-export type ProcessingRequest={operation:ProcessingOp;left:ProcessingRef[];right:ProcessingRef[];distance:number|null;name:string};
-export type ProcessingCapability={id:string;enabled:boolean;input?:string;coordinate_model?:string;reason?:string};
+export type ProcessingOp="buffer"|"clip"|"union"|"intersect"|"dissolve"|"spatial_join"|"difference"|"intersection"|"reproject";
+export type ProcessingRequest={operation:ProcessingOp;left:ProcessingRef[];right:ProcessingRef[];distance:number|null;name:string;field?:string};
+export type ProcessingCapability={id:string;enabled:boolean;name?:string;input?:string;coordinate_model?:string;reason?:string;max_features?:number;parameters_schema?:Record<string,unknown>};
 export type ProcessingResult={revision:string;count:number;layer?:string;data?:GeoJSON.FeatureCollection};
 export const unified={
  exportLayoutPdf:(handle:string,expected:string,jpeg:number[])=>host().core.invoke<boolean>("unified_export_layout_pdf",{handle,expected,jpeg}),
