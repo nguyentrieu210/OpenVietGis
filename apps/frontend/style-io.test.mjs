@@ -184,6 +184,20 @@ test("SPEC 093: ArcGIS .lyrx simple renderer maps colour, points to pixels, hatc
  assert.equal(outline.fillPattern,"none");assert.equal(outline.color,"#333333");assert.equal(outline.width,1);
  const point=parseLyrx(lyrx({type:"CIMSimpleRenderer",symbol:{type:"CIMSymbolReference",symbol:{type:"CIMPointSymbol",symbolLayers:[{type:"CIMVectorMarker",enable:true,size:6,markerGraphics:[{type:"CIMMarkerGraphic",symbol:polygon(stroke(rgb(255,255,255),0.75),{type:"CIMSolidFill",color:{type:"CIMHSVColor",values:[120,100,50,100]}})}]}]}}}));
  assert.deepEqual([point.family,point.color,point.radius,point.width],["Point","#008000",4,1]);
+ assert.equal(point.marker,undefined,"no geometry keeps the circle");
+ // Pro's built-in marker outlines in its 10-unit frame.
+ const shape=(geometry,rotation)=>parseLyrx(lyrx({type:"CIMSimpleRenderer",symbol:{type:"CIMSymbolReference",symbol:{type:"CIMPointSymbol",symbolLayers:[{type:"CIMVectorMarker",size:8,rotation,markerGraphics:[{type:"CIMMarkerGraphic",geometry,symbol:polygon({type:"CIMSolidFill",color:rgb(0,0,0)})}]}]}}})).marker;
+ const square={rings:[[[-5,-5],[-5,5],[5,5],[5,-5],[-5,-5]]]};
+ assert.equal(shape(square),"square");assert.equal(shape(square,45),"diamond");
+ assert.equal(shape({rings:[[[0,5],[5,0],[0,-5],[-5,0],[0,5]]]}),"diamond");
+ assert.equal(shape({rings:[[[-5,-4],[0,5],[5,-4],[-5,-4]]]}),"triangle");
+ const star=Array.from({length:10},(_,i)=>{const t=Math.PI/2+i*Math.PI/5,r=i%2?2:5;return [r*Math.cos(t),r*Math.sin(t)]});
+ assert.equal(shape({rings:[[...star,star[0]]]}),"star");
+ const plus=[[-1,5],[1,5],[1,1],[5,1],[5,-1],[1,-1],[1,-5],[-1,-5],[-1,-1],[-5,-1],[-5,1],[-1,1]];
+ assert.equal(shape({rings:[[...plus,plus[0]]]}),"cross");assert.equal(shape({rings:[[...plus,plus[0]]]},45),"x");
+ assert.equal(shape({paths:[[[-5,-5],[5,5]],[[-5,5],[5,-5]]]}),"x");
+ assert.equal(shape({curveRings:[[[0,5],{a:[[0,5],[0,0],0,1]}]]}),undefined);
+ assert.equal(shape({rings:[[[0,0],["x",1],[1,1],[0,0]]]}),undefined);
  const line=parseLyrx(lyrx({type:"CIMSimpleRenderer",symbol:{type:"CIMSymbolReference",symbol:{type:"CIMLineSymbol",symbolLayers:[stroke({type:"CIMCMYKColor",values:[0,100,100,0,50]},3,[3,6,15,6])]}}}));
  assert.deepEqual([line.family,line.color,line.opacity,line.width,line.dash],["LineString","#ff0000",0.5,4,"dash-dot"]);
 });

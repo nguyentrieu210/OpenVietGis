@@ -238,7 +238,7 @@ const PT=96/72,LYRX_CLASSES=1000;
 type Cim=Record<string,unknown>;
 const obj=(x:unknown):Cim|undefined=>x&&typeof x==="object"&&!Array.isArray(x)?x as Cim:undefined;
 const arr=(x:unknown):unknown[]=>Array.isArray(x)?x:[];
-type CimSymbol={family:string;color?:string;opacity?:number;width?:number;radius?:number;fillPattern?:FillPattern;dash?:LineDash};
+type CimSymbol={family:string;color?:string;opacity?:number;width?:number;radius?:number;fillPattern?:FillPattern;dash?:LineDash;marker?:MarkerId};
 function cimColor(raw:unknown):{color:string;alpha:number}|undefined{
   const c=obj(raw);if(!c)return undefined;
   const v=arr(c.values).map(Number);if(!v.length||v.some(n=>!Number.isFinite(n)))throw Error("Màu ArcGIS không hợp lệ.");
@@ -257,7 +257,21 @@ function hatchPattern(hatches:readonly Cim[]):FillPattern|undefined{
   if(angles.size>1)return angles.has(0)||angles.has(2)?"cross":"diagonal-cross";
   return HATCH_BY_ANGLE[[...angles][0]!];
 }
-/** One CIM symbol (or CIMSymbolReference) as OVG colour, size, hatch and dash. Marker shapes are not mapped. */
+// Pro's built-in vector markers by outline: corners (closing point dropped) 3 triangle, 4 square/diamond,
+// 10 star, 12 cross/x, or two 2-point paths for cross/x. Axis-aligned edges (after the marker rotation) pick
+// square/cross; curve rings (circle) and anything else keep the default circle.
+function cimMarkerShape(m:Cim|undefined):MarkerId|undefined{
+  const g=m?.type==="CIMVectorMarker"?obj(obj(arr(m.markerGraphics)[0])?.geometry):undefined;
+  const paths=arr(g?.paths),line=paths.length===2&&paths.every(p=>arr(p).length===2);
+  const pts=arr(line?paths[0]:arr(g?.rings)[0]).map(p=>arr(p).slice(0,2).map(Number));
+  if(pts.length<2||pts.length>64||pts.some(p=>p.length!==2||p.some(n=>!Number.isFinite(n))))return undefined;
+  const [a,b]=pts as [number[],number[]],last=pts[pts.length-1]!,closed=!line&&last[0]===a[0]&&last[1]===a[1];
+  const deg=Math.atan2(b[1]!-a[1]!,b[0]!-a[0]!)*180/Math.PI+Number(m?.rotation??0),r=((deg%90)+90)%90,upright=r<10||r>80;
+  const corners=pts.length-(closed?1:0);
+  if(line||corners===12)return upright?"cross":"x";
+  return corners===3?"triangle":corners===4?(upright?"square":"diamond"):corners===10?"star":undefined;
+}
+/** One CIM symbol (or CIMSymbolReference) as OVG colour, size, hatch, dash and built-in marker shape. */
 function cimSymbol(raw:unknown,nested=false):CimSymbol{
   const s=obj(obj(raw)?.symbol)??obj(raw),type=s?.type;
   const layers=arr(s?.symbolLayers).map(obj).filter((l):l is Cim=>!!l&&l.enable!==false);
@@ -277,7 +291,8 @@ function cimSymbol(raw:unknown,nested=false):CimSymbol{
     const m=layers.find(l=>l.type==="CIMVectorMarker"||l.type==="CIMCharacterMarker"||l.type==="CIMPictureMarker");
     const inner=m?.type==="CIMVectorMarker"?obj(arr(m.markerGraphics).map(obj)[0]?.symbol):obj(m?.symbol);
     const body=inner?cimSymbol(inner,true):undefined,size=typeof m?.size==="number"&&Number.isFinite(m.size)?m.size*PT/2:undefined;
-    return {family:"Point",color:body?.color,opacity:body?.opacity,width:body?.width,radius:size};
+    const marker=cimMarkerShape(m);
+    return {family:"Point",color:body?.color,opacity:body?.opacity,width:body?.width,radius:size,...(marker?{marker}:{})};
   }
   throw Error("Ký hiệu ArcGIS chưa được hỗ trợ: "+String(type));
 }

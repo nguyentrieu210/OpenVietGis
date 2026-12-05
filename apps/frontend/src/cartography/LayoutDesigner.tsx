@@ -101,7 +101,7 @@ export function LayoutDesigner({rows,views,map,layers,styleFor,close,client,org,
  async function exportAtlas(){
   if(busy||atlasRunning.current||!atlasReady||!coverageLayer||!selectedAtlasMap||!map.current)return;
   const original=docRef.current,pin=layerPin(coverageLayer),layer=coverageLayer,frame=selectedAtlasMap,expected=[...layers],rows=atlasRows.filter(f=>atlasPicked.has(f.feature_id)),previousShots=shots;
-  if(expected.length>20||!expected.every(atlasReadable)||rows.length>ATLAS_LIMIT||original.items.filter(i=>i.kind==="map").length>2){setError("Atlas giới hạn 20 lớp vector hiển thị, 2 khung bản đồ và 8 trang.");return}
+  if(expected.length>20||!expected.every(atlasReadable)||rows.length>ATLAS_LIMIT||original.items.filter(i=>i.kind==="map").length>2){setError(`Atlas giới hạn 20 lớp vector hiển thị, 2 khung bản đồ và ${ATLAS_LIMIT} trang.`);return}
   // Use 150 DPI for bounded memory and keep the saved template untouched.
   if(Math.round(w*150/25.4)*Math.round(h*150/25.4)*rows.length>60_000_000){setError("Atlas vượt giới hạn tổng 60 triệu pixel. Giảm khổ giấy hoặc số trang.");return}
   atlasRunning.current=true;atlasStop.current=false;setBusy("Đang xác minh Atlas…");setError("");let success=false;
