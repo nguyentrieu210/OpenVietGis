@@ -8,9 +8,12 @@
 
 pub mod branches;
 pub mod domain;
+pub mod field_calc;
 pub mod managed;
 mod rebase;
+pub mod rules;
 pub mod team;
+pub mod topology;
 mod versions;
 
 use std::collections::HashSet;
@@ -1484,6 +1487,8 @@ impl<'a> EditScope<'a> {
                 "source field schema does not match its current revision",
             ));
         }
+        // SPEC 092: project data rules apply to every entry point that reaches this commit.
+        let rules = self.source_rules(source_id, &fields).await?;
         if rebase_attributes {
             if stored_crs != 4326 {
                 return Err(EditError::validation(
@@ -1582,7 +1587,11 @@ impl<'a> EditScope<'a> {
                     }
                     let wkt = geometry_wkt(op.geometry.as_ref(), &family)?;
                     let after_wkb = self.validated_wkb(&wkt, stored_crs).await?;
-                    let props = Value::Object(typed_attributes(op.properties.as_ref(), &fields)?);
+                    let defaulted = rules
+                        .as_ref()
+                        .and_then(|r| r.with_defaults(op.properties.as_ref()));
+                    let raw = defaulted.as_ref().or(op.properties.as_ref());
+                    let props = Value::Object(typed_attributes(raw, &fields)?);
                     fingerprint
                         .push(json!({"op": "create", "fid": fid, "props": props, "wkt": wkt}));
                     prepared.push(Prepared {
@@ -1631,6 +1640,17 @@ impl<'a> EditScope<'a> {
                         before_props: Some(get(&current, "attributes")?),
                         after_props: None,
                     });
+                }
+            }
+        }
+        if let Some(rules) = rules.as_ref().filter(|r| !r.is_empty()) {
+            let at = ovg_core::expr::now_rfc3339(now);
+            self.enforce_rules(rules, &mut prepared, &fields, &at)
+                .await?;
+            // Calculated values are part of the content the revision fingerprints.
+            for (entry, item) in fingerprint.iter_mut().zip(&prepared) {
+                if let Some(props) = &item.after_props {
+                    entry["props"] = props.clone();
                 }
             }
         }
@@ -1825,6 +1845,16 @@ impl<'a> EditScope<'a> {
                     .with_details(json!({"draft_preserved": true})));
                 }
             }
+        }
+
+        // SPEC 092: saved at-commit topology rules, over the geometries this changeset wrote.
+        if let Some(rules) = rules.as_ref() {
+            let changed: Vec<String> = prepared
+                .iter()
+                .filter(|item| item.after_wkb.is_some() && item.before_wkb != item.after_wkb)
+                .map(|item| item.feature_id.clone())
+                .collect();
+            self.enforce_topology(source_id, rules, &changed).await?;
         }
 
         sqlx::query(
