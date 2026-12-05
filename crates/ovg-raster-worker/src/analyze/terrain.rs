@@ -241,7 +241,7 @@ pub(super) fn viewshed(
             band.c_rasterband(),
             c"MEM".as_ptr(),
             c"".as_ptr(),
-            ptr::null(),
+            ptr::null_mut(),
             p[0],
             p[1],
             height,
@@ -257,7 +257,7 @@ pub(super) fn viewshed(
             None,
             ptr::null_mut(),
             gdal_sys::GDALViewshedOutputType::GVOT_NORMAL,
-            ptr::null(),
+            ptr::null_mut(),
         )
     };
     if raw.is_null() {
