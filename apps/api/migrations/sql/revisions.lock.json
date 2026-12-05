@@ -324,6 +324,10 @@
     "0071_region_history_fork_lineage": {
       "up_sha256": "30c3f522a87860e69a0cba51274af7e704032e085fc74518dc416700f7af522c",
       "down_sha256": "9fea3f0074d862be3cba71bf952364aa6285e4e3f7dc42ceedf79c360b4ff4af"
+    },
+    "0073_vn2000_exchange_crs": {
+      "up_sha256": "959793ce672fe055e1a2fb5ddc26bfe5020c904c64f1c018972a934ed358bfe4",
+      "down_sha256": "14a16c698cb640cb65b510a878d20475428dbbc5e06815343ba2cfc56a1c3ba6"
     }
   }
 }

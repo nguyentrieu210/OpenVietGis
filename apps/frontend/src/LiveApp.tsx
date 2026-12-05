@@ -30,6 +30,7 @@ import {sameKeys,selectionLayerCurrent} from "./query-selection";
 import {layerRanges,layerRangeKey,renderPlan,rankMap,groupByLayer,readCamera,type LayerRange} from "./map-render-plan";
 import {ruleFor,ruleLegend} from "./symbology/rule-style";
 import {uiConfirm} from "./ui-dialog";
+import {EXCHANGE_CRS} from "./crs-display";
 
 import React,{lazy,Suspense,useEffect,useRef,useState,useMemo,useCallback,type FormEvent,type ReactNode} from "react";
 import * as ml from "./map-surface";
@@ -1088,9 +1089,8 @@ function DataSourceManager({tab,setTab,panes,canRaster,canWrite}:{tab:DsmTab;set
 }
 const NAME_FIELDS=["name","ten","title","label","ten_duong","so_nha","ma","code","id","fid","objectid"];
 function displayName(r:Row,rows:Row[]){const a=r.feature.attributes;const keys=Object.keys(a);for(const want of NAME_FIELDS){const k=keys.find(x=>x.toLowerCase()===want||x.toLowerCase().startsWith(want+"_"));const v=k?a[k]:undefined;if(v!==null&&v!==undefined&&String(v).trim()!=="")return String(v).trim().slice(0,80)}const first=keys.map(k=>a[k]).find(v=>typeof v==="string"&&v.trim()&&v.length<=60);if(typeof first==="string")return first.trim();const n=rows.filter(x=>x.layer.id===r.layer.id).findIndex(x=>x.key===r.key);return "Đối tượng #"+(n>=0?n+1:"?")}
-const importCrsOptions=[
- [4326,"WGS 84"],[3857,"Web Mercator"],[4756,"VN-2000"],[5899,"VN-2000 / TM-3 107-45"],
-] as const;
+// SPEC 086: every VN-2000 zone (by province), WGS 84, Web Mercator and WGS 84 UTM 48N/49N as source.
+const crsOption=(c:{code:number;label:string})=><option key={c.code} value={c.code}>EPSG:{c.code} · {c.label}</option>;
 const importFamilies:Record<string,string>={Point:"Điểm",LineString:"Đường",Polygon:"Vùng"};
 const importFamilyName=(family:string|null)=>family?(importFamilies[family]??family):"";
 const importTypes:Record<string,string>={text:"Văn bản",integer:"Số nguyên",decimal:"Số thập phân",boolean:"Đúng / sai",timestamp:"Ngày giờ"};
@@ -1126,12 +1126,12 @@ export function ImportPanel({org,pid,busy,action,refresh,file,hidePicker}:{org:s
      <div className="import-coordinate-systems"><label>CRS nguồn (EPSG)
        {assignSource?<select value={crs} disabled={busy} onChange={e=>{setCrs(e.target.value);setDirty(true)}}>
          <option value="">Chọn hệ tọa độ của dữ liệu</option>
-         {importCrsOptions.map(([code,title])=><option key={code} value={code}>EPSG:{code} · {title}</option>)}
+         {EXCHANGE_CRS.map(crsOption)}
        </select>:<input readOnly value={crs}/>}
      </label>
      <label>CRS đích (EPSG)<select disabled={busy} value={target} onChange={e=>{setTarget(e.target.value);setDirty(true)}}>
        <option value="">Giữ hệ tọa độ nguồn</option>
-       {importCrsOptions.map(([code,title])=><option key={code} value={code}>EPSG:{code} · {title}</option>)}
+       {EXCHANGE_CRS.filter(c=>c.storage).map(crsOption)}
      </select></label></div>
      {i.detected_format==="shapefile_zip"&&selectedMetadata?.eligible&&<label>Bảng mã thuộc tính DBF
        {selectedMetadata.detected_encoding?<input readOnly value={selectedMetadata.detected_encoding}/>:
@@ -1148,6 +1148,7 @@ export function ImportPanel({org,pid,busy,action,refresh,file,hidePicker}:{org:s
          <tbody>{i.fields.map(field=><tr key={field.field_id}><td>{field.source_name}</td><td>{field.field_id}</td><td>{importTypes[field.type]??field.type}</td></tr>)}</tbody>
        </table>
      </details>}
+     {!dirty&&i.conversions.filter(c=>c.code==="CRS_TRANSFORMATION"&&!c.requires_approval).map(c=><p className="live-note" key={c.code} data-testid="import-crs-transformation">{c.message}</p>)}
      {!dirty&&i.conversions.filter(c=>c.requires_approval).map(c=><label className="live-layer" key={c.code}>
        <input disabled={busy||dirty} type="checkbox" checked={approved.includes(c.code)} onChange={e=>setApproved(p=>e.target.checked?[...p,c.code]:p.filter(x=>x!==c.code))}/>{c.message}
      </label>)}

@@ -1301,9 +1301,9 @@ fn render_supported(
         .and_then(|v| u32::try_from(v).ok())
         .is_some_and(ovg_core::crs::is_extended_native_vn2000)
     {
-        // Technical rendering support only; every WGS84 read independently
-        // verifies the complete immutable regional chain, or fails closed.
-        return kind == "derived_processing"
+        // Technical rendering support only; every WGS84 read verifies the regional
+        // chain or the national EPSG:6960 area for the whole layer, or fails closed.
+        return matches!(kind, "derived_processing" | "imported_file")
             && matches!(geometry_family, "Point" | "LineString" | "Polygon")
             && dimensions == "XY"
             && feature_count.is_some_and(|n| n <= 50_000);
@@ -1499,5 +1499,27 @@ mod tests {
             schema_digest(&fields, "XY", "Point", "known").unwrap(),
             "d1d7799610ab050af49d6429e328d3e5bfbff4aa2450c5f23a68a61ed2deee6a",
         );
+    }
+
+    #[test]
+    fn imported_vn2000_zone_layers_render_through_the_national_route() {
+        let renders =
+            |kind, crs| render_supported(kind, None, Some(crs), "Point", "XY", Some(10), None);
+        for crs in [9212, 3405, 5897] {
+            assert!(renders("imported_file", crs), "{crs}");
+            assert!(renders("derived_processing", crs), "{crs}");
+            assert!(!renders("manual", crs), "{crs}");
+        }
+        assert!(renders("imported_file", 5899) && renders("imported_file", 4756));
+        assert!(!renders("imported_file", 32648));
+        assert!(!render_supported(
+            "imported_file",
+            None,
+            Some(9212),
+            "Point",
+            "XY",
+            Some(50_001),
+            None
+        ));
     }
 }
