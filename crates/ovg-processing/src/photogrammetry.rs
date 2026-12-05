@@ -88,6 +88,7 @@ pub mod poisson;
 pub mod prepared_render;
 pub mod preview;
 pub mod product_crs;
+pub mod products;
 pub mod quality;
 pub mod scheduler;
 pub mod schur;

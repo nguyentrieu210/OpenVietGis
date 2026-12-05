@@ -74,7 +74,7 @@ pub fn build(
         || !output.is_absolute()
         || output.exists()
         || !super::digest(input.sha256)
-        || !((32601..=32660).contains(&input.epsg) || (32701..=32760).contains(&input.epsg))
+        || !super::product_crs::supported(input.epsg)
         || input.vertical_datum.trim().is_empty()
         || g.width == 0
         || g.height == 0
