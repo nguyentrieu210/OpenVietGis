@@ -143,3 +143,29 @@ pub(crate) fn write(name: &str, features: &[Feature], epsg: i32) -> Result<Vec<u
     fgb.write(&mut out).map_err(|_| failed)?;
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{Feature, Geometry};
+    use serde_json::json;
+
+    #[test]
+    fn mixed_layers_keep_each_feature_type() {
+        let f = |v| Feature {
+            geometry: Geometry::from_geojson(&v).unwrap(),
+            properties: json!({"n": 1}).as_object().unwrap().clone(),
+        };
+        let features = [
+            f(json!({"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]})),
+            f(
+                json!({"type":"MultiPolygon","coordinates":[[[[2,0],[3,0],[3,1],[2,0]]],[[[4,0],[5,0],[5,1],[4,0]]]]}),
+            ),
+            f(json!({"type":"Point","coordinates":[9,9]})),
+        ];
+        let back = super::read(&super::write("mixed", &features, 3857).unwrap()).unwrap();
+        let mut kinds: Vec<_> = back.features.iter().map(|f| f.geometry.kind()).collect();
+        kinds.sort_unstable();
+        assert_eq!(kinds, ["MultiPolygon", "Point", "Polygon"]);
+        assert_eq!(back.epsg, Some(3857));
+    }
+}
