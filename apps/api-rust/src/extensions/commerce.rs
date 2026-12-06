@@ -17,9 +17,9 @@ use axum::{
     Json, Router,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use chrono::Utc;
 use ed25519_dalek::{Signature, VerifyingKey};
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use ovg_module_sdk::commerce::{Quote, SandboxEvent};
 use serde::Deserialize;
 use serde_json::Value;
@@ -137,7 +137,7 @@ async fn snapshot(
     let actor = authenticate_actor(&state, &mut parts, &org).await?;
     let mut tx = open_org_scope(&state, &actor, parse_uuid(&org)?).await?;
     let v = tx
-        .sandbox_snapshot(parse_uuid(&id)?, &k, Utc::now())
+        .sandbox_snapshot(parse_uuid(&id)?, &k, Timestamp::now())
         .await
         .map_err(ExtensionError::Domain)?;
     tx.commit().await.map_err(ExtensionError::Domain)?;
@@ -174,7 +174,7 @@ async fn event(
     let sig = Signature::from_slice(&bytes).map_err(|_| ExtensionError::InvalidRequest)?;
     let mut tx = open_org_scope(&state, &actor, org_id).await?;
     let v = tx
-        .record_sandbox_event(body.event, &sig, &k, Utc::now())
+        .record_sandbox_event(body.event, &sig, &k, Timestamp::now())
         .await
         .map_err(ExtensionError::Domain)?;
     tx.commit().await.map_err(ExtensionError::Domain)?;
@@ -191,7 +191,7 @@ async fn settlement(
     let actor = authenticate_actor(&state, &mut parts, &org).await?;
     let mut tx = open_org_scope(&state, &actor, parse_uuid(&org)?).await?;
     let report = tx
-        .sandbox_settlement(parse_uuid(&id)?, &k, Utc::now())
+        .sandbox_settlement(parse_uuid(&id)?, &k, Timestamp::now())
         .await
         .map_err(ExtensionError::Domain)?;
     tx.commit().await.map_err(ExtensionError::Domain)?;
@@ -212,7 +212,7 @@ async fn reconcile(
     let statement: ovg_module_sdk::settlement::Settlement = decode_body(body)?;
     let mut tx = open_org_scope(&state, &actor, parse_uuid(&org)?).await?;
     let report = tx
-        .sandbox_settlement(parse_uuid(&id)?, &k, Utc::now())
+        .sandbox_settlement(parse_uuid(&id)?, &k, Timestamp::now())
         .await
         .map_err(ExtensionError::Domain)?;
     let comparison = report.reconcile(&statement);
@@ -255,12 +255,12 @@ async fn reconcile_signed(
         &k,
         org_id,
         order,
-        Utc::now(),
+        Timestamp::now(),
     )
     .map_err(ExtensionError::Domain)?;
     let mut tx = open_org_scope(&state, &actor, org_id).await?;
     let report = tx
-        .sandbox_settlement(order, &k, Utc::now())
+        .sandbox_settlement(order, &k, Timestamp::now())
         .await
         .map_err(ExtensionError::Domain)?;
     let comparison = report.reconcile(&body.statement.report);
@@ -349,7 +349,7 @@ async fn offer_operation(
         &sig,
         &offer_key,
         audience,
-        Utc::now(),
+        Timestamp::now(),
     )
     .map_err(ExtensionError::Domain)?;
     let rows = load_verified(
@@ -372,7 +372,7 @@ async fn offer_operation(
     }
     let mut tx = open_org_scope(&state, &actor, org_id).await?;
     let result = if accept {
-        tx.accept_sandbox_offer(&proof, &sig, &offer_key, Utc::now())
+        tx.accept_sandbox_offer(&proof, &sig, &offer_key, Timestamp::now())
             .await
             .map_err(ExtensionError::Domain)?
     } else {

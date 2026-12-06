@@ -19,6 +19,7 @@ mod xml;
 
 use axum::http::StatusCode;
 use json::{PyStr, J};
+use ovg_core::Timestamp;
 use serde_json::{json, Map, Value};
 use unicode_general_category::{get_general_category, GeneralCategory};
 
@@ -518,11 +519,9 @@ fn records(context: &Value) -> Option<(Conn, Allow)> {
                 uuid::Uuid::parse_str(value.as_str()?).ok()?;
             } else if name.ends_with("_at") {
                 let s = value.as_str()?;
-                chrono::DateTime::parse_from_rfc3339(s)
+                Timestamp::parse_rfc3339(s)
                     .map(|_| ())
-                    .or_else(|_| {
-                        chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f").map(|_| ())
-                    })
+                    .or_else(|_| Timestamp::parse_naive_utc(s, "%Y-%m-%dT%H:%M:%S%.f").map(|_| ()))
                     .ok()?;
             }
         }

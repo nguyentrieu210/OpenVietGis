@@ -1092,7 +1092,7 @@ pub fn decimal_normalize(text: &str) -> String {
 }
 
 fn valid_timestamp(s: &str) -> bool {
-    let wall = chrono::NaiveDateTime::parse_from_str(&s[..19], "%Y-%m-%dT%H:%M:%S").is_ok();
+    let wall = ovg_core::Timestamp::parse_naive_utc(&s[..19], "%Y-%m-%dT%H:%M:%S").is_ok();
     let offset_ok = match s.rfind(['+', '-']).filter(|&at| at > 19) {
         Some(at) => {
             let hh: u32 = s[at + 1..at + 3].parse().unwrap_or(99);

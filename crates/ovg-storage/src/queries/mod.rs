@@ -14,11 +14,11 @@ pub mod domain;
 
 use std::fmt::Write;
 
-use chrono::{DateTime, Utc};
 use ovg_core::crs::{
     reference_transformation, FixtureRequirement, WEB_MERCATOR_MAX_COORDINATE_METRE,
 };
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde_json::{json, Value};
 use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::query::Query;
@@ -835,12 +835,8 @@ fn python_strip(value: &str) -> &str {
 }
 
 /// Python `datetime.isoformat()` of a UTC timestamp.
-fn isoformat(value: DateTime<Utc>) -> String {
-    if value.timestamp_subsec_micros() == 0 {
-        value.format("%Y-%m-%dT%H:%M:%S+00:00").to_string()
-    } else {
-        value.format("%Y-%m-%dT%H:%M:%S%.6f+00:00").to_string()
-    }
+fn isoformat(value: Timestamp) -> String {
+    value.isoformat()
 }
 
 fn saved_wire(row: &PgRow) -> Result<Value, sqlx::Error> {
@@ -930,7 +926,7 @@ pub async fn create_saved_query(
         .bind(input.sort_field.as_deref())
         .bind(&input.sort_direction)
         .bind(actor_id)
-        .bind(Utc::now())
+        .bind(Timestamp::now())
         .fetch_one(&mut **write.transaction())
         .await
         .map_err(internal)?;
@@ -1021,9 +1017,7 @@ mod tests {
     #[test]
     fn strips_like_python_and_formats_isoformat() {
         assert_eq!(python_strip("\u{1f} tên\u{3000}\n"), "tên");
-        let ts = DateTime::parse_from_rfc3339("2026-11-26T01:02:03.004500Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let ts = Timestamp::parse_rfc3339("2026-11-26T01:02:03.004500Z").unwrap();
         assert_eq!(isoformat(ts), "2026-11-26T01:02:03.004500+00:00");
         assert_eq!(hex(&[0, 255, 16]), "00ff10");
     }

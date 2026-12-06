@@ -318,6 +318,7 @@ async fn export(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ovg_core::Timestamp;
     use uuid::Uuid;
     #[test]
     fn verifies_publisher_bundle_and_rejects_tampering() {
@@ -345,7 +346,7 @@ mod tests {
                 status: "approved".into(),
                 review_note: None,
                 reviewed_at: None,
-                created_at: chrono::Utc::now(),
+                created_at: Timestamp::now(),
                 publisher_name: "Fixture".into(),
                 public_key: v["publishers"][0]["public_key"].as_str().unwrap().into(),
             };

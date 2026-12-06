@@ -19,7 +19,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::Duration;
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_storage::transfers::{
     now_micros, Asset, JobUpdate, NewArtifact, NewImportedSource, NewJob, TransferError,
     TransferScope,
@@ -398,7 +398,7 @@ struct ImportConfirmBody {
     #[serde(default)]
     approved_conversions: Vec<String>,
     inspection_fingerprint: String,
-    scheduled_at: Option<chrono::DateTime<chrono::Utc>>,
+    scheduled_at: Option<Timestamp>,
 }
 
 async fn upload_import_asset(
@@ -1651,7 +1651,7 @@ struct PrepareDelegation {
     grant_id: Uuid,
     principal_id: Uuid,
     credential_id: Uuid,
-    expires_at: chrono::DateTime<chrono::Utc>,
+    expires_at: Timestamp,
     max_attempt: i32,
     acknowledge_staged_only: bool,
 }
@@ -1872,7 +1872,7 @@ async fn download_derived_artifact(
 ) -> Reply {
     let (mut scope, artifact_id, artifact) =
         artifact_prelude(&state, &auth, &headers, &params).await?;
-    if artifact.state == "expired" || chrono::Utc::now() >= artifact.expires_at {
+    if artifact.state == "expired" || Timestamp::now() >= artifact.expires_at {
         if artifact.state != "expired" {
             scope.mark_artifact_state(artifact_id, "expired").await?;
             scope.commit().await?;
@@ -1983,9 +1983,7 @@ mod transfer_unit_tests {
     }
     #[test]
     fn scheduled_and_interrupted_import_dispatch_policy() {
-        let now = "2026-01-01T10:00:00Z"
-            .parse::<chrono::DateTime<chrono::Utc>>()
-            .unwrap();
+        let now = "2026-01-01T10:00:00Z".parse::<Timestamp>().unwrap();
         let mut j = ovg_storage::transfers::Job {
             id: Uuid::new_v4(),
             kind: "import".into(),

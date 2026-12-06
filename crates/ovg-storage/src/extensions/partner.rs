@@ -1,7 +1,7 @@
 //! E14 persistent partner contributions and project-scoped integration event journal.
 
-use chrono::{DateTime, Utc};
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
@@ -38,7 +38,7 @@ pub async fn list_contributions(read: &mut ProjectRead<'_>) -> Result<Vec<Value>
                 "manifest_id": row.try_get::<Uuid, _>("manifest_id").map_err(db_error)?,
                 "document": row.try_get::<Value, _>("document").map_err(db_error)?,
                 "revision": row.try_get::<i32, _>("revision").map_err(db_error)?,
-                "updated_at": iso_z(row.try_get::<DateTime<Utc>, _>("updated_at").map_err(db_error)?),
+                "updated_at": iso_z(row.try_get::<Timestamp, _>("updated_at").map_err(db_error)?),
                 "display_name": row.try_get::<String, _>("display_name").map_err(db_error)?,
             }))
         })
@@ -112,7 +112,7 @@ pub async fn save_contributions(
         "manifest_id": row.try_get::<Uuid, _>("manifest_id").map_err(db_error)?,
         "document": row.try_get::<Value, _>("document").map_err(db_error)?,
         "revision": row.try_get::<i32, _>("revision").map_err(db_error)?,
-        "updated_at": iso_z(row.try_get::<DateTime<Utc>, _>("updated_at").map_err(db_error)?),
+        "updated_at": iso_z(row.try_get::<Timestamp, _>("updated_at").map_err(db_error)?),
         "display_name": display_name,
     }))
 }
@@ -159,7 +159,7 @@ pub async fn list_events(
             "resource_type": row.try_get::<String, _>("resource_type").map_err(db_error)?,
             "resource_id": row.try_get::<Uuid, _>("resource_id").map_err(db_error)?,
             "revision_ref": row.try_get::<Option<String>, _>("revision_ref").map_err(db_error)?,
-            "created_at": iso_z(row.try_get::<DateTime<Utc>, _>("created_at").map_err(db_error)?),
+            "created_at": iso_z(row.try_get::<Timestamp, _>("created_at").map_err(db_error)?),
         }));
     }
 

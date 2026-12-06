@@ -14,7 +14,6 @@ workspace = true
 sqlx = ["dep:sqlx", "dep:sqlx-postgres"]
 
 [dependencies]
-chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx = { workspace = true, optional = true }

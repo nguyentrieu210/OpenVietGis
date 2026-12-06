@@ -1,6 +1,6 @@
 //! Run only with the existing disposable SPEC075 commerce fixture + 0055.
-use chrono::{Duration, Utc};
 use ed25519_dalek::{Signer, SigningKey};
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_module_sdk::{
     commerce::{EventKind, Quote, SandboxEvent},
     payment_offer::{verify_offer, PriceOffer},
@@ -25,7 +25,7 @@ async fn signed_checkout_atomic_acceptance_and_expiry() {
     let session = id("71000000-0000-0000-0000-000000000001");
     let price = SigningKey::from_bytes(&[111; 32]);
     let provider = SigningKey::from_bytes(&[112; 32]);
-    let now = Utc::now() - Duration::seconds(1);
+    let now = Timestamp::now() - Duration::seconds(1);
     let mut offer = PriceOffer {
         schema: "openvietgis.checkout.sandbox.offer.v1".into(),
         audience: "fixture".into(),
@@ -50,14 +50,14 @@ async fn signed_checkout_atomic_acceptance_and_expiry() {
         &sig,
         &price.verifying_key(),
         "fixture",
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     let open = || OrgExtensionScope::begin_human(&pool, org, user, session);
     let run = || async {
         let mut tx = open().await.unwrap();
         let v = tx
-            .accept_sandbox_offer(&proof, &sig, &price.verifying_key(), Utc::now())
+            .accept_sandbox_offer(&proof, &sig, &price.verifying_key(), Timestamp::now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -79,12 +79,17 @@ async fn signed_checkout_atomic_acceptance_and_expiry() {
         &modified_sig,
         &price.verifying_key(),
         "fixture",
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     let mut tx = open().await.unwrap();
     assert!(tx
-        .accept_sandbox_offer(&modified, &modified_sig, &price.verifying_key(), Utc::now())
+        .accept_sandbox_offer(
+            &modified,
+            &modified_sig,
+            &price.verifying_key(),
+            Timestamp::now()
+        )
         .await
         .is_err());
     drop(tx);
@@ -122,19 +127,19 @@ async fn signed_checkout_atomic_acceptance_and_expiry() {
             premature.clone(),
             &sign(&premature),
             &provider.verifying_key(),
-            Utc::now()
+            Timestamp::now()
         )
         .await
         .is_err());
     drop(tx);
-    let capture = event("capture-signed", Utc::now(), 101, EventKind::Capture);
+    let capture = event("capture-signed", Timestamp::now(), 101, EventKind::Capture);
     let mut tx = open().await.unwrap();
     let r = tx
         .record_sandbox_event(
             capture.clone(),
             &sign(&capture),
             &provider.verifying_key(),
-            Utc::now(),
+            Timestamp::now(),
         )
         .await
         .unwrap();
@@ -148,13 +153,21 @@ async fn signed_checkout_atomic_acceptance_and_expiry() {
         .await
         .unwrap();
     let snap = tx
-        .sandbox_snapshot(offer.quote.order_id, &provider.verifying_key(), Utc::now())
+        .sandbox_snapshot(
+            offer.quote.order_id,
+            &provider.verifying_key(),
+            Timestamp::now(),
+        )
         .await
         .unwrap();
     assert_eq!(snap["checkout_offer_digest"], proof.digest());
     assert_eq!(snap["outstanding_minor"], 101);
     let report = tx
-        .sandbox_settlement(offer.quote.order_id, &provider.verifying_key(), Utc::now())
+        .sandbox_settlement(
+            offer.quote.order_id,
+            &provider.verifying_key(),
+            Timestamp::now(),
+        )
         .await
         .unwrap();
     assert_eq!(report.clearing_minor, 101);
@@ -163,7 +176,7 @@ async fn signed_checkout_atomic_acceptance_and_expiry() {
         .await
         .unwrap();
     assert!(tx
-        .accept_sandbox_offer(&proof, &sig, &price.verifying_key(), Utc::now())
+        .accept_sandbox_offer(&proof, &sig, &price.verifying_key(), Timestamp::now())
         .await
         .is_err());
     drop(tx);
@@ -176,7 +189,7 @@ async fn signed_checkout_atomic_acceptance_and_expiry() {
     .await
     .unwrap();
     assert!(tx
-        .accept_sandbox_offer(&proof, &sig, &price.verifying_key(), Utc::now())
+        .accept_sandbox_offer(&proof, &sig, &price.verifying_key(), Timestamp::now())
         .await
         .is_err());
     drop(tx);

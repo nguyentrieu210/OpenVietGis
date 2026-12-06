@@ -26,6 +26,6 @@ pkcs8 = { version = "0.11", features = ["pem"] }
 zeroize = "1"
 serde_json.workspace = true
 uuid.workspace = true
-chrono.workspace = true
+ovg-core.workspace = true
 sha2.workspace = true
 ovg-module-sdk.workspace = true

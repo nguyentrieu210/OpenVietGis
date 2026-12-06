@@ -3,6 +3,7 @@
 use crate::commerce::{Account, LedgerReceipt};
 use crate::release_v2::canonical;
 use crate::trust::fingerprint;
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_core::AppError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -124,7 +125,7 @@ pub struct SignedStatement {
     pub schema: String,
     pub organization_id: uuid::Uuid,
     pub order_id: uuid::Uuid,
-    pub observed_at: chrono::DateTime<chrono::Utc>,
+    pub observed_at: Timestamp,
     pub report: Settlement,
 }
 pub fn verify_statement(
@@ -133,7 +134,7 @@ pub fn verify_statement(
     key: &ed25519_dalek::VerifyingKey,
     org: uuid::Uuid,
     order: uuid::Uuid,
-    now: chrono::DateTime<chrono::Utc>,
+    now: Timestamp,
 ) -> Result<(), AppError> {
     let deny = || AppError::forbidden("invalid signed sandbox statement");
     if key.is_weak()
@@ -142,8 +143,8 @@ pub fn verify_statement(
         || s.order_id != order
         || org.is_nil()
         || order.is_nil()
-        || s.observed_at > now + chrono::Duration::seconds(30)
-        || s.observed_at < now - chrono::Duration::minutes(5)
+        || s.observed_at > now + Duration::seconds(30)
+        || s.observed_at < now - Duration::minutes(5)
         || !crate::entitlement::valid_hash(&s.report.event_digest)
         || s.report.currency.len() != 3
         || !s.report.currency.bytes().all(|b| b.is_ascii_uppercase())
@@ -175,7 +176,7 @@ mod tests {
     #[test]
     fn statement_signature_scope_and_freshness() {
         use ed25519_dalek::{Signer, SigningKey};
-        let now = chrono::Utc::now();
+        let now = Timestamp::now();
         let key = SigningKey::from_bytes(&[106; 32]);
         let org = uuid::Uuid::new_v4();
         let order = uuid::Uuid::new_v4();
@@ -203,7 +204,7 @@ mod tests {
             &key.verifying_key(),
             org,
             order,
-            now + chrono::Duration::minutes(6)
+            now + Duration::minutes(6)
         )
         .is_err());
         s.report.clearing_minor = 1;

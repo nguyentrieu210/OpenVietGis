@@ -2,8 +2,8 @@
 //! All calls require the existing human organization administrator proof.
 use super::{db_error, OrgExtensionScope};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signature, VerifyingKey};
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_core::AppError;
 use ovg_module_sdk::commerce::{verify_sandbox, OrderLedger, Quote, SandboxEvent};
 use ovg_module_sdk::payment_offer::{verify_offer, PriceOffer, VerifiedOffer};
@@ -33,7 +33,7 @@ struct AcceptedOffer {
     authority_public_key: String,
 }
 impl AcceptedOffer {
-    fn verify(&self, created: DateTime<Utc>) -> Result<(), AppError> {
+    fn verify(&self, created: Timestamp) -> Result<(), AppError> {
         if self.schema != "openvietgis.sandbox.accepted-offer.v1" {
             return Err(corrupt());
         }
@@ -58,7 +58,7 @@ impl AcceptedOffer {
         }
         Ok(())
     }
-    fn check_event(&self, event: &SandboxEvent, created: DateTime<Utc>) -> Result<(), AppError> {
+    fn check_event(&self, event: &SandboxEvent, created: Timestamp) -> Result<(), AppError> {
         if event.occurred_at < created
             || (event.kind == ovg_module_sdk::commerce::EventKind::Capture
                 && event.occurred_at >= self.offer.expires_at)
@@ -134,7 +134,7 @@ impl OrgExtensionScope<'_> {
         proof: &VerifiedOffer,
         sig: &Signature,
         key: &VerifyingKey,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Value, AppError> {
         self.sandbox_admin().await?;
         let offer = proof.offer();
@@ -142,11 +142,11 @@ impl OrgExtensionScope<'_> {
             return Err(invalid());
         }
         // Recheck signature after acquiring organization lock and use DB clock.
-        let created: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+        let created: Timestamp = sqlx::query_scalar("SELECT clock_timestamp()")
             .fetch_one(&mut *self.tx)
             .await
             .map_err(db_error)?;
-        if created < now - chrono::Duration::seconds(30) {
+        if created < now - Duration::seconds(30) {
             return Err(invalid());
         }
         let checked = verify_offer(offer.clone(), sig, key, &offer.audience, created)?;
@@ -190,13 +190,13 @@ impl OrgExtensionScope<'_> {
         &mut self,
         id: Uuid,
         key: &VerifyingKey,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<
         (
             OrderLedger,
             String,
             Vec<Value>,
-            Option<(AcceptedOffer, DateTime<Utc>)>,
+            Option<(AcceptedOffer, Timestamp)>,
         ),
         AppError,
     > {
@@ -205,7 +205,7 @@ impl OrgExtensionScope<'_> {
             .ok_or_else(||AppError::not_found("sandbox order not found"))?;
         let stored: Value = row.try_get("quote").map_err(db_error)?;
         let digest: String = row.try_get("release_digest").map_err(db_error)?;
-        let created: DateTime<Utc> = row.try_get("created_at").map_err(db_error)?;
+        let created: Timestamp = row.try_get("created_at").map_err(db_error)?;
         let (quote, accepted) = if stored.get("schema").is_some() {
             let a: AcceptedOffer = serde_json::from_value(stored).map_err(|_| corrupt())?;
             a.verify(created)?;
@@ -235,7 +235,7 @@ impl OrgExtensionScope<'_> {
                 return Err(corrupt());
             }
             let sig: String = row.try_get("signature").map_err(db_error)?;
-            let recorded: DateTime<Utc> = row.try_get("recorded_at").map_err(db_error)?;
+            let recorded: Timestamp = row.try_get("recorded_at").map_err(db_error)?;
             let sig = Signature::from_slice(&STANDARD.decode(sig).map_err(|_| corrupt())?)
                 .map_err(|_| corrupt())?;
             let proof =
@@ -256,7 +256,7 @@ impl OrgExtensionScope<'_> {
         &mut self,
         id: Uuid,
         key: &VerifyingKey,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Value, AppError> {
         self.sandbox_admin().await?;
         let (ledger, digest, receipts, accepted) = self.replay_sandbox(id, key, now).await?;
@@ -268,7 +268,7 @@ impl OrgExtensionScope<'_> {
         &mut self,
         id: Uuid,
         key: &VerifyingKey,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<ovg_module_sdk::settlement::Settlement, AppError> {
         self.sandbox_admin().await?;
         let (ledger, _, receipts, _) = self.replay_sandbox(id, key, now).await?;
@@ -289,7 +289,7 @@ impl OrgExtensionScope<'_> {
         event: SandboxEvent,
         signature: &Signature,
         key: &VerifyingKey,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Value, AppError> {
         self.sandbox_admin().await?;
         if event.organization_id != self.organization_id {

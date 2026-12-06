@@ -1,7 +1,7 @@
 //! E14 marketplace publisher & submission review storage over canonical RLS tables.
 
-use chrono::{DateTime, Utc};
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde_json::{json, Value};
 use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
@@ -17,7 +17,7 @@ pub struct PublisherRow {
     pub id: String,
     pub name: String,
     pub public_key: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub key_revision: i64,
 }
 
@@ -43,8 +43,8 @@ pub struct SubmissionRow {
     pub signature: String,
     pub status: String,
     pub review_note: Option<String>,
-    pub reviewed_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
+    pub reviewed_at: Option<Timestamp>,
+    pub created_at: Timestamp,
     pub publisher_name: String,
     pub public_key: String,
 }

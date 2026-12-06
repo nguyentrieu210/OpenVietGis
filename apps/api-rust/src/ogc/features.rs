@@ -3,7 +3,7 @@
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::response::Response;
-use chrono::{SecondsFormat, Utc};
+use ovg_core::timestamp::{SecondsFormat, Timestamp};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -169,7 +169,7 @@ pub(super) async fn items(
             }
             let body = json!({
                 "type": "FeatureCollection",
-                "timeStamp": Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+                "timeStamp": Timestamp::now().to_rfc3339_opts(SecondsFormat::Secs, true),
                 "numberReturned": features.len(),
                 "features": features,
                 "links": links,

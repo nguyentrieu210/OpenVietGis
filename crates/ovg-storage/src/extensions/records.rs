@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use chrono::{DateTime, Utc};
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde_json::{json, Map, Value};
 use sqlx::Row;
 use uuid::Uuid;
@@ -35,8 +35,8 @@ fn record_wire(row: &sqlx::postgres::PgRow) -> Result<Value, AppError> {
         "payload": row.try_get::<Value, _>("payload").map_err(db_error)?,
         "linked_layer_id": linked_layer_id,
         "linked_feature_id": linked_feature_id,
-        "created_at": iso(row.try_get::<DateTime<Utc>, _>("created_at").map_err(db_error)?),
-        "updated_at": iso(row.try_get::<DateTime<Utc>, _>("updated_at").map_err(db_error)?),
+        "created_at": iso(row.try_get::<Timestamp, _>("created_at").map_err(db_error)?),
+        "updated_at": iso(row.try_get::<Timestamp, _>("updated_at").map_err(db_error)?),
         "manifest_id": row.try_get::<Uuid, _>("manifest_id").map_err(db_error)?,
         "revision": row.try_get::<i32, _>("revision").map_err(db_error)?,
         "operation_id": operation_id,
@@ -196,7 +196,7 @@ async fn append_revision(
     .bind(actor_id)
     .bind(event)
     .bind(
-        row.try_get::<DateTime<Utc>, _>("updated_at")
+        row.try_get::<Timestamp, _>("updated_at")
             .map_err(db_error)?,
     )
     .bind(import_origin)
@@ -221,7 +221,7 @@ async fn insert_record(
     operation_id: Option<Uuid>,
 ) -> Result<Value, AppError> {
     let cleaned = validate_record_against_schema(entity_name, payload, &manifest.entity_schemas)?;
-    let now = Utc::now();
+    let now = Timestamp::now();
     let row = sqlx::query(
         "INSERT INTO extensions.records (
             id, organization_id, project_id, extension_key, entity_name,
@@ -439,7 +439,7 @@ pub async fn update_record(
         return record_wire(&old);
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let row = sqlx::query(
         "UPDATE extensions.records
          SET payload = $4, revision = revision + 1, manifest_id = $5,
@@ -541,7 +541,7 @@ async fn history_items(
                 "linked_feature_id": linked_feature_id,
                 "link_context": r.try_get::<Option<Value>, _>("link_context").map_err(db_error)?,
                 "actor_id": r.try_get::<Uuid, _>("actor_id").map_err(db_error)?.to_string(),
-                "occurred_at": iso(r.try_get::<DateTime<Utc>, _>("occurred_at").map_err(db_error)?),
+                "occurred_at": iso(r.try_get::<Timestamp, _>("occurred_at").map_err(db_error)?),
                 "event": r.try_get::<String, _>("event").map_err(db_error)?,
                 "import_origin": r.try_get::<Option<Value>, _>("import_origin").map_err(db_error)?,
             }))
@@ -995,7 +995,7 @@ pub async fn import_bundle(
     }
 
     let receipt_id = Uuid::new_v4();
-    let now = Utc::now();
+    let now = Timestamp::now();
     let mappings_val = Value::Array(mappings.clone());
     sqlx::query(
         "INSERT INTO extensions.import_receipts (

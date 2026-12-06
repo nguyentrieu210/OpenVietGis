@@ -6,7 +6,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::{SubsecRound, Utc};
+use ovg_core::timestamp::Timestamp;
 use ovg_core::AppError;
 use ovg_storage::catalog::ProjectReadPolicy;
 use ovg_storage::editing::domain::{validate_operation_id, EditOperation, OpType};
@@ -672,7 +672,7 @@ async fn sync_outbox(
         .authorize(Permission::Edit)
         .await
         .map_err(|e| FieldError::EditFailure(Failure::Edit(e)))?;
-    let now = Utc::now().trunc_subsecs(6);
+    let now = Timestamp::now().trunc_subsecs(6);
     field_packages::verify_package_lease(&mut scope2, package_id, now)
         .await
         .map_err(|e| FieldError::EditFailure(Failure::Edit(e)))?;

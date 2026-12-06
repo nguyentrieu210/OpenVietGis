@@ -7,7 +7,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use chrono::{DateTime, Duration, Utc};
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_core::AppError;
 use ovg_storage::tenancy::{
     organization_role_permissions, GrantInput, InvitationInput, InvitationProof, InvitationResult,
@@ -1187,11 +1187,9 @@ async fn issue_service_credential(
     };
     let expires_at = match body.0.get("expires_at") {
         None | Some(Value::Null) => None,
-        Some(Value::String(value)) => Some(
-            DateTime::parse_from_rfc3339(value)
-                .map_err(|_| TenancyError::InvalidRequest)?
-                .with_timezone(&Utc),
-        ),
+        Some(Value::String(value)) => {
+            Some(Timestamp::parse_rfc3339(value).map_err(|_| TenancyError::InvalidRequest)?)
+        }
         _ => return Err(TenancyError::InvalidRequest),
     };
     let mut tx = begin(&state, &session).await?;
@@ -1313,7 +1311,7 @@ async fn email_invitation(
         "target": {"kind": "email", "email": recipient},
         "organization_role": request.organization_role,
         "resource_grant": request.resource_grant,
-        "expires_at": Utc::now() + Duration::hours(48)
+        "expires_at": Timestamp::now() + Duration::hours(48)
     });
     let input = InvitationInput::parse(payload.to_string().as_bytes())?;
     let issued = tx.issue_invitation(organization_id, input).await?;

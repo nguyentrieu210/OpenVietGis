@@ -18,6 +18,7 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::{Signature, VerifyingKey};
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use ovg_module_sdk::{
     entitlement::{verify_grant, CommercialPolicy, LicenseGrant},
     trust::fingerprint,
@@ -163,7 +164,7 @@ async fn import(
     let sig = Signature::from_slice(&raw).map_err(|_| ExtensionError::InvalidRequest)?;
     let k = authority(&state, &p).map_err(domain)?;
     let verified =
-        verify_grant(body.certificate, &sig, &k, &p, org_id, chrono::Utc::now()).map_err(domain)?;
+        verify_grant(body.certificate, &sig, &k, &p, org_id, Timestamp::now()).map_err(domain)?;
     if p.revokes(verified.grant()) {
         return Err(domain(AppError::conflict(
             "LICENSE_CENTRALLY_REVOKED",

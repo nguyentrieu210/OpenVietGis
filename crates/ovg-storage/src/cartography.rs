@@ -4,12 +4,12 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
-use chrono::{DateTime, Utc};
 use ovg_core::crs::{
     reference_transformation, WEB_MERCATOR_MAX_COORDINATE_METRE, WEB_MERCATOR_MAX_LATITUDE,
     WEB_MERCATOR_PIPELINE,
 };
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::PgRow;
@@ -25,12 +25,8 @@ fn db_error(error: sqlx::Error) -> AppError {
 
 /// Python `datetime.isoformat()` of a UTC timestamp.
 #[must_use]
-pub fn iso(ts: DateTime<Utc>) -> String {
-    if ts.timestamp_subsec_micros() == 0 {
-        ts.format("%Y-%m-%dT%H:%M:%S+00:00").to_string()
-    } else {
-        ts.format("%Y-%m-%dT%H:%M:%S%.6f+00:00").to_string()
-    }
+pub fn iso(ts: Timestamp) -> String {
+    ts.isoformat()
 }
 
 /// Append Python's `repr(float)` (shortest round-trip, Python exponent rules).
@@ -174,7 +170,7 @@ fn style_wire(row: &PgRow) -> Result<Value, AppError> {
         "label_field": label_field,
         "legend_items": row.try_get::<Value, _>("legend_items").map_err(db_error)?,
         "revision": row.try_get::<i32, _>("revision").map_err(db_error)?,
-        "updated_at": iso(row.try_get::<DateTime<Utc>, _>("updated_at").map_err(db_error)?),
+        "updated_at": iso(row.try_get::<Timestamp, _>("updated_at").map_err(db_error)?),
     }))
 }
 
@@ -192,7 +188,7 @@ fn layout_wire(row: &PgRow) -> Result<Value, AppError> {
         "show_legend": row.try_get::<bool, _>("show_legend").map_err(db_error)?,
         "layer_ids": row.try_get::<Value, _>("layer_ids").map_err(db_error)?,
         "extent": row.try_get::<Option<Value>, _>("extent").map_err(db_error)?,
-        "created_at": iso(row.try_get::<DateTime<Utc>, _>("created_at").map_err(db_error)?),
+        "created_at": iso(row.try_get::<Timestamp, _>("created_at").map_err(db_error)?),
     }))
 }
 
@@ -301,7 +297,7 @@ pub async fn upsert_layer_style(
         }
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let row = sqlx::query(
         "INSERT INTO cartography.layer_styles (
             id, organization_id, project_id, layer_id, mode, style_spec,
@@ -381,7 +377,7 @@ pub async fn create_layout(
         }
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let layer_ids = Value::Array(
         input
             .layer_ids
@@ -432,7 +428,7 @@ fn export_wire(row: &PgRow) -> Result<Value, AppError> {
         "revision_manifest": row.try_get::<Value, _>("revision_manifest").map_err(db_error)?,
         "sha256": row.try_get::<String, _>("sha256").map_err(db_error)?,
         "byte_size": row.try_get::<i64, _>("byte_size").map_err(db_error)?,
-        "created_at": iso(row.try_get::<DateTime<Utc>, _>("created_at").map_err(db_error)?),
+        "created_at": iso(row.try_get::<Timestamp, _>("created_at").map_err(db_error)?),
     }))
 }
 
@@ -471,7 +467,7 @@ pub struct PrintLayoutRow {
     pub show_legend: bool,
     pub layer_ids: Vec<String>,
     pub extent: Option<BTreeMap<String, f64>>,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone)]
@@ -890,7 +886,7 @@ pub struct PrintExportInsert {
     pub sha256: String,
     pub byte_size: i64,
     pub created_by_actor_id: Uuid,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 pub async fn insert_print_export(
@@ -978,8 +974,8 @@ fn designer_wire(row: &PgRow) -> Result<Value, DesignerStoreError> {
         "name": row.try_get::<String, _>("name").map_err(designer_db_error)?,
         "document": row.try_get::<Value, _>("document").map_err(designer_db_error)?,
         "revision": row.try_get::<i32, _>("revision").map_err(designer_db_error)?,
-        "created_at": iso(row.try_get::<DateTime<Utc>, _>("created_at").map_err(designer_db_error)?),
-        "updated_at": iso(row.try_get::<DateTime<Utc>, _>("updated_at").map_err(designer_db_error)?),
+        "created_at": iso(row.try_get::<Timestamp, _>("created_at").map_err(designer_db_error)?),
+        "updated_at": iso(row.try_get::<Timestamp, _>("updated_at").map_err(designer_db_error)?),
     }))
 }
 
@@ -1006,7 +1002,7 @@ async fn designer_audit(
     .bind(action)
     .bind(resource_id)
     .bind(json!({"name": name}))
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .bind(actor_type)
     .execute(&mut **edit.transaction())
     .await
@@ -1165,13 +1161,9 @@ mod tests {
 
     #[test]
     fn python_isoformat_uses_explicit_utc_offset() {
-        let value = DateTime::parse_from_rfc3339("2026-11-26T01:02:03+00:00")
-            .unwrap()
-            .with_timezone(&Utc);
+        let value = Timestamp::parse_rfc3339("2026-11-26T01:02:03+00:00").unwrap();
         assert_eq!(iso(value), "2026-11-26T01:02:03+00:00");
-        let with_micros = DateTime::parse_from_rfc3339("2026-11-26T01:02:03.123000+00:00")
-            .unwrap()
-            .with_timezone(&Utc);
+        let with_micros = Timestamp::parse_rfc3339("2026-11-26T01:02:03.123000+00:00").unwrap();
         assert_eq!(iso(with_micros), "2026-11-26T01:02:03.123000+00:00");
     }
 

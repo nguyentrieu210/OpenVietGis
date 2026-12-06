@@ -11,7 +11,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{SecondsFormat, Utc};
+use ovg_core::timestamp::{SecondsFormat, Timestamp};
 use ovg_core::AppError;
 use ovg_storage::tenancy::{ORGANIZATION_MANAGE_SETTINGS, ORGANIZATION_READ};
 use serde_json::{json, Value};
@@ -55,7 +55,7 @@ pub async fn readiness(State(state): State<AppState>) -> (StatusCode, Json<Value
             "artifact_store": availability(artifacts_ok),
             "scope": "dependency_probe_only",
             "production_ready": false,
-            "checked_at": Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false),
+            "checked_at": Timestamp::now().to_rfc3339_opts(SecondsFormat::Micros, false),
         })),
     )
 }

@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use chrono::{DateTime, Utc};
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -83,7 +83,7 @@ struct CatalogEvidence<'a> {
     prior_revision: Option<Value>,
     new_revision: Value,
     changes: Value,
-    now: DateTime<Utc>,
+    now: Timestamp,
 }
 
 impl ProjectRead<'_> {
@@ -193,7 +193,7 @@ impl ProjectRead<'_> {
         verify_native_postgis(self.tx.tx_mut(), &mat, &records_json).await?;
 
         let source_id = Uuid::new_v4();
-        let now = Utc::now();
+        let now = Timestamp::now();
         let reason_wire = mat.validation_reason.map(|r| r.to_wire());
         let inserted: Option<Uuid> = sqlx::query_scalar(
             "INSERT INTO spatial.data_sources (
@@ -461,7 +461,7 @@ impl ProjectRead<'_> {
             schema_revision: &schema_rev,
         });
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let prior_rev_wire = json!({
             "catalog_revision": prior_rev,
             "content_revision": prior_content_rev,
@@ -717,7 +717,7 @@ impl ProjectRead<'_> {
         }
 
         let next_rev = prior_rev + 1;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let updated: Option<Uuid> = sqlx::query_scalar(
             "UPDATE spatial.data_sources
              SET lifecycle = 'retired', catalog_revision = $4, updated_at = $5, retired_at = $5
@@ -888,7 +888,7 @@ impl ProjectRead<'_> {
         }
 
         let layer_id = Uuid::new_v4();
-        let now = Utc::now();
+        let now = Timestamp::now();
         sqlx::query(
             "INSERT INTO spatial.layers (
                  id, organization_id, project_id, source_id, name, lifecycle,
@@ -1043,7 +1043,7 @@ impl ProjectRead<'_> {
             "XY",
         );
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let inserted: Option<Uuid> = sqlx::query_scalar(
             "INSERT INTO spatial.data_sources (
                  id, organization_id, project_id, name, kind, reference_key,
@@ -1241,7 +1241,7 @@ impl ProjectRead<'_> {
 
         let source_id: Uuid = row.try_get("source_id").map_err(db_error)?;
         let next_rev = prior_rev + 1;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let updated: Option<Uuid> = sqlx::query_scalar(
             "UPDATE spatial.layers
              SET name = $4, layer_revision = $5, updated_at = $6
@@ -1342,7 +1342,7 @@ impl ProjectRead<'_> {
         let name: String = row.try_get("name").map_err(db_error)?;
         let source_id: Uuid = row.try_get("source_id").map_err(db_error)?;
         let next_rev = prior_rev + 1;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let updated: Option<Uuid> = sqlx::query_scalar(
             "UPDATE spatial.layers
              SET lifecycle = 'retired', layer_revision = $4, updated_at = $5, retired_at = $5

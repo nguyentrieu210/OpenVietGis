@@ -1,6 +1,7 @@
 //! Administrative hierarchy (areas) and route catalog writes.
 
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
@@ -181,7 +182,7 @@ pub async fn update_area(
     .bind(input.source_id)
     .bind(input.feature_id)
     .bind(actor.id)
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .fetch_one(&mut **edit.transaction())
     .await
     .map_err(db_error)?;
@@ -421,7 +422,7 @@ pub async fn create_route(
     .bind(input.status)
     .bind(Value::Array(links))
     .bind(actor.id)
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .fetch_one(&mut **edit.transaction())
     .await
     .map_err(db_error)?;
@@ -485,7 +486,7 @@ pub async fn update_route(
     .bind(input.direction_state)
     .bind(input.status)
     .bind(actor.id)
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .fetch_one(&mut **edit.transaction())
     .await
     .map_err(db_error)?;

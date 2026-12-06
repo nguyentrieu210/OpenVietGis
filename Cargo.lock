@@ -392,7 +392,6 @@ checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
  "num-traits",
- "serde",
  "windows-link",
 ]
 
@@ -1874,7 +1873,6 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "bigdecimal",
- "chrono",
  "crc32fast",
  "ed25519-dalek",
  "futures-util",
@@ -1931,7 +1929,6 @@ dependencies = [
 name = "ovg-core"
 version = "0.2.0"
 dependencies = [
- "chrono",
  "serde",
  "serde_json",
  "sqlx",
@@ -1987,7 +1984,6 @@ name = "ovg-module-sdk"
 version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
- "chrono",
  "ed25519-dalek",
  "hex",
  "ovg-core",
@@ -2080,7 +2076,6 @@ dependencies = [
  "arrow-ipc",
  "arrow-schema",
  "base64 0.22.1",
- "chrono",
  "ed25519-dalek",
  "getrandom 0.2.17",
  "ovg-core",
@@ -2247,9 +2242,9 @@ name = "plugin-key-rotation"
 version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
- "chrono",
  "ed25519-dalek",
  "getrandom 0.4.3",
+ "ovg-core",
  "ovg-module-sdk",
  "pkcs8",
  "serde",
@@ -3014,7 +3009,6 @@ checksum = "ee6798b1838b6a0f69c007c133b8df5866302197e404e8b6ee8ed3e3a5e68dc6"
 dependencies = [
  "base64 0.22.1",
  "bytes",
- "chrono",
  "crc",
  "crossbeam-queue",
  "either",
@@ -3089,7 +3083,6 @@ dependencies = [
  "base64 0.22.1",
  "bitflags 2.13.2",
  "byteorder",
- "chrono",
  "crc",
  "dotenvy",
  "etcetera",

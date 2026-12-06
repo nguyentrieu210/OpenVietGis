@@ -820,7 +820,6 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
- "serde",
  "wasm-bindgen",
  "windows-link 0.2.1",
 ]
@@ -4852,7 +4851,6 @@ dependencies = [
 name = "ovg-core"
 version = "0.2.0"
 dependencies = [
- "chrono",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -4865,7 +4863,6 @@ name = "ovg-module-sdk"
 version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
- "chrono",
  "ed25519-dalek",
  "hex",
  "ovg-core",
@@ -4881,7 +4878,6 @@ name = "ovg-native-accelerator-candidates"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "chrono",
  "cubecl",
  "datafusion",
  "ed25519-dalek",

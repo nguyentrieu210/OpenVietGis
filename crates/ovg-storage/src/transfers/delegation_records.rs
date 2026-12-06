@@ -1,7 +1,7 @@
 //! Human-managed immutable delegation intents. These records DO NOT enable
 //! service execution. RLS deliberately denies service access in this revision.
 use super::{delegation::ImportDelegation, now_micros, Job, Result, TransferError, TransferScope};
-use chrono::{DateTime, Utc};
+use ovg_core::Timestamp;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -45,7 +45,7 @@ impl TransferScope<'_> {
         job: &Job,
         principal: Uuid,
         credential: Uuid,
-        expires: DateTime<Utc>,
+        expires: Timestamp,
         max_attempt: i32,
         grant_id: Uuid,
     ) -> Result<Value> {
@@ -63,7 +63,7 @@ impl TransferScope<'_> {
         }
         let asset_id = job.source_asset_id.ok_or_else(bad)?;
         let asset = self.get_source_asset(asset_id).await?.ok_or_else(bad)?;
-        let due: DateTime<Utc> = job.options["scheduled_at"]
+        let due: Timestamp = job.options["scheduled_at"]
             .as_str()
             .ok_or_else(bad)?
             .parse()

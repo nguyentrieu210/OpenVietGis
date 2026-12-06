@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_core::AppError;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -440,7 +441,7 @@ pub async fn create_preview(
     if let Some(row) = existing {
         return wire(&row);
     }
-    let now = chrono::Utc::now();
+    let now = Timestamp::now();
     let row = sqlx::query(
         "WITH inserted AS (
             INSERT INTO house_numbering.previews (
@@ -459,7 +460,7 @@ pub async fn create_preview(
     .bind(input.base_revisions)
     .bind(input.changes)
     .bind(input.warnings)
-    .bind(now + chrono::Duration::minutes(15))
+    .bind(now + Duration::minutes(15))
     .bind(actor.id)
     .bind(now)
     .fetch_one(&mut **edit.transaction())
@@ -662,7 +663,7 @@ pub async fn apply_preview(
                 "number became occupied or building already numbered",
             ));
         }
-        let now = chrono::Utc::now();
+        let now = Timestamp::now();
         sqlx::query(
             "UPDATE house_numbering.address_numbers SET retired_at=$4,
                  revision=revision+1,updated_by_actor_id=$5,updated_at=$4
@@ -713,7 +714,7 @@ pub async fn apply_preview(
     .bind(edit.project_id())
     .bind(preview_id)
     .bind(Value::Array(applied_changes))
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .execute(&mut **edit.transaction())
     .await
     .map_err(db_error)?;

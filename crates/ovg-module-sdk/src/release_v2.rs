@@ -3,7 +3,7 @@
 //! authenticated persistence, never from the plugin or its request body.
 use crate::entitlement::valid_hash;
 use ed25519_dalek::{Signature, VerifyingKey};
-use ovg_core::AppError;
+use ovg_core::{AppError, Timestamp};
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -120,7 +120,7 @@ impl ContributionEnvelope {
             || !valid_hash(&self.manifest_digest)
             || !valid_hash(&self.contribution_digest)
             || self.issued_at.len() > 64
-            || chrono::DateTime::parse_from_rfc3339(&self.issued_at).is_err()
+            || Timestamp::parse_rfc3339(&self.issued_at).is_err()
             || self.platforms.is_empty()
             || self.platforms.len() > 7
             || self.permissions.len() > 64

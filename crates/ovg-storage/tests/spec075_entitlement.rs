@@ -1,6 +1,6 @@
 //! Only run against an isolated fresh commerce fixture and exact 0061 DDL.
-use chrono::{Duration, Utc};
 use ed25519_dalek::{Signer, SigningKey};
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_module_sdk::{
     entitlement::{verify_grant, CommercialPolicy, GrantKind, LicenseGrant, LicenseState},
     release_v2::canonical,
@@ -30,7 +30,7 @@ async fn immutable_certificate_lifecycle_and_tenant_denial() {
         licensed_release_digests: vec!["a".repeat(64), "b".repeat(64)],
         revocation_floors: vec![],
     };
-    let now = Utc::now() - Duration::seconds(1);
+    let now = Timestamp::now() - Duration::seconds(1);
     let mut g = LicenseGrant {
         schema: "openvietgis.license.grant.v1".into(),
         audience: p.audience.clone(),
@@ -49,7 +49,7 @@ async fn immutable_certificate_lifecycle_and_tenant_denial() {
     let sign = |g: &LicenseGrant| {
         let sig = k.sign(&canonical(g).unwrap());
         (
-            verify_grant(g.clone(), &sig, &key, &p, org, Utc::now()).unwrap(),
+            verify_grant(g.clone(), &sig, &key, &p, org, Timestamp::now()).unwrap(),
             sig,
         )
     };

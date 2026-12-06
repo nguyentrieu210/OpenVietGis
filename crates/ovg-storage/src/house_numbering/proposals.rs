@@ -1,6 +1,7 @@
 //! Numbering proposals: creation, queue, detail and the approval state machine.
 
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
@@ -109,7 +110,7 @@ pub async fn create_proposal(
             row.try_get("number_text").map_err(db_error)?,
         ));
     }
-    let now = chrono::Utc::now();
+    let now = Timestamp::now();
     let proposal_id = Uuid::new_v4();
     let proposal = sqlx::query(
         "WITH inserted AS (
@@ -280,7 +281,7 @@ async fn move_numbers(
     proposal_id: Uuid,
     from: &str,
     to: &str,
-    now: chrono::DateTime<chrono::Utc>,
+    now: Timestamp,
 ) -> Result<(), AppError> {
     sqlx::query(
         "UPDATE house_numbering.address_numbers n SET kind=$5,revision=revision+1,
@@ -331,7 +332,7 @@ pub async fn transition_proposal(
         ));
     }
     let state = proposal["status"].as_str().unwrap_or_default().to_owned();
-    let now = chrono::Utc::now();
+    let now = Timestamp::now();
     let invalid_item = || {
         AppError::conflict(
             "INVALID_PROPOSAL_ITEM",
@@ -340,9 +341,9 @@ pub async fn transition_proposal(
     };
     let (new_state, submitted_at, keep_submitted, decided_at): (
         &str,
-        Option<chrono::DateTime<chrono::Utc>>,
+        Option<Timestamp>,
         bool,
-        Option<chrono::DateTime<chrono::Utc>>,
+        Option<Timestamp>,
     ) = match (action, state.as_str(), reviewer) {
         ("submit", "draft", _) => {
             if invalid_items(&items, "proposed") {

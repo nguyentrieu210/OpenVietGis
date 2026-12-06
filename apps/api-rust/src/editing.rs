@@ -181,11 +181,11 @@ async fn list_activities(
         .map_err(platform)?;
     let cutoff = position.map_or(now, |cursor| cursor.cutoff);
     let after = position.map(|cursor| ActivityPosition {
-        created_at: cursor.created_at.into(),
+        created_at: cursor.created_at,
         stream: cursor.stream as i32,
         id: cursor.id,
     });
-    let Some(mut rows) = scope.list_activities(cutoff.into(), after, limit).await? else {
+    let Some(mut rows) = scope.list_activities(cutoff, after, limit).await? else {
         return Err(platform(AppError::validation(
             "INVALID_ACTIVITY_CURSOR",
             "activity continuation unavailable; refresh the activity list",
@@ -204,7 +204,7 @@ async fn list_activities(
         };
         let cursor = ActivityCursor {
             cutoff,
-            created_at: last.position.created_at.into(),
+            created_at: last.position.created_at,
             stream,
             id: last.position.id,
         };

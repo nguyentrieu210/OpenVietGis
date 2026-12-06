@@ -6,8 +6,8 @@ use std::{
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use chrono::{DateTime, SecondsFormat, Utc};
 use ed25519_dalek::{pkcs8::DecodePrivateKey, Signer, SigningKey};
+use ovg_core::timestamp::{SecondsFormat, Timestamp};
 use pkcs8::{EncodePrivateKey, PrivateKeyInfoRef, SecretDocument};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -222,12 +222,10 @@ fn sign_license(private: &Path, input: &Path, output: &Path) -> Result<(), Strin
     for field in ["issued_at", "valid_from", "valid_until", "grace_until"] {
         let time = certificate[field]
             .as_str()
-            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-            .filter(|time| time.timestamp_subsec_nanos() == 0)
+            .and_then(|value| Timestamp::parse_rfc3339(value).ok())
+            .filter(|time| time.nanosecond() == 0)
             .ok_or_else(|| format!("use timezone-aware whole-second times for {field}"))?;
-        certificate[field] = json!(time
-            .with_timezone(&Utc)
-            .to_rfc3339_opts(SecondsFormat::Secs, true));
+        certificate[field] = json!(time.to_rfc3339_opts(SecondsFormat::Secs, true));
     }
     let signature = sign(&key, &certificate)?;
     write_json(

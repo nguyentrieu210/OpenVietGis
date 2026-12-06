@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
+use ovg_core::timestamp::{Duration, Timestamp};
 use serde_json::{json, Map, Value};
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
@@ -43,8 +43,8 @@ pub struct NewSession {
     pub expires_in_hours: i64,
 }
 
-pub(super) fn now() -> DateTime<Utc> {
-    Utc::now().trunc_subsecs(6)
+pub(super) fn now() -> Timestamp {
+    Timestamp::now().trunc_subsecs(6)
 }
 
 fn reset(reason: &str, last_cursor: i64, epoch: i64) -> Value {
@@ -82,7 +82,7 @@ fn geometry(text: Option<String>) -> Result<Value, EditError> {
 }
 
 fn session_wire(row: &PgRow, current_cursor: Option<i64>) -> Result<Value, EditError> {
-    let revoked_at: Option<DateTime<Utc>> = get(row, "revoked_at")?;
+    let revoked_at: Option<Timestamp> = get(row, "revoked_at")?;
     let mut wire = json!({
         "id": get::<Uuid>(row, "id")?,
         "organization_id": get::<Uuid>(row, "organization_id")?,
@@ -111,7 +111,7 @@ fn session_wire(row: &PgRow, current_cursor: Option<i64>) -> Result<Value, EditE
 
 fn command_wire(row: &PgRow) -> Result<Value, EditError> {
     let result: Option<Value> = get(row, "result")?;
-    let resolved_at: Option<DateTime<Utc>> = get(row, "resolved_at")?;
+    let resolved_at: Option<Timestamp> = get(row, "resolved_at")?;
     Ok(json!({
         "id": get::<Uuid>(row, "id")?,
         "session_id": get::<Uuid>(row, "session_id")?,
@@ -167,7 +167,7 @@ impl EditScope<'_> {
         resource_type: &str,
         resource_id: Uuid,
         metadata: Value,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<(), EditError> {
         let organization = self.tx.organization_id();
         sqlx::query(
@@ -239,14 +239,14 @@ impl EditScope<'_> {
             }
         }
         let state: String = get(&row, "state")?;
-        let revoked_at: Option<DateTime<Utc>> = get(&row, "revoked_at")?;
+        let revoked_at: Option<Timestamp> = get(&row, "revoked_at")?;
         if state != "active" || revoked_at.is_some() {
             return Err(EditError::detail(
                 403,
                 "Managed session is revoked or inactive.",
             ));
         }
-        if get::<DateTime<Utc>>(&row, "expires_at")? <= Utc::now() {
+        if get::<Timestamp>(&row, "expires_at")? <= Timestamp::now() {
             return Err(EditError::detail(401, "Managed session has expired."));
         }
         if require_current_epoch
@@ -350,7 +350,7 @@ impl EditScope<'_> {
         .bind(capabilities)
         .bind(epoch)
         .bind(last_cursor)
-        .bind(at + TimeDelta::hours(new.expires_in_hours))
+        .bind(at + Duration::hours(new.expires_in_hours))
         .bind(at)
         .fetch_one(&mut **self.tx.tx_mut())
         .await
@@ -859,7 +859,7 @@ impl EditScope<'_> {
             if delivered > 5000 {
                 return Ok(reset("delta_delivery_budget", last_cursor, epoch));
             }
-            let committed_at: DateTime<Utc> = get(event, "committed_at")?;
+            let committed_at: Timestamp = get(event, "committed_at")?;
             for (layer_id, revision) in &layers {
                 changes.push(json!({
                     "cursor": get::<i64>(event, "cursor")?,
@@ -1126,13 +1126,13 @@ impl EditScope<'_> {
             return Err(not_found());
         }
         let retired: bool = get::<String>(&old, "state")? == "revoked"
-            && get::<Option<DateTime<Utc>>>(&old, "revoked_at")?.is_some();
+            && get::<Option<Timestamp>>(&old, "revoked_at")?.is_some();
         if !retired {
             self.revoke_managed_session(previous_session, false).await?;
         }
         let row = self.session_row(previous_session).await?;
         if get::<String>(&row, "state")? != "revoked"
-            || get::<Option<DateTime<Utc>>>(&row, "revoked_at")?.is_none()
+            || get::<Option<Timestamp>>(&row, "revoked_at")?.is_none()
             || self.event_counter().await?.1 != epoch
         {
             return Err(not_found());
@@ -1182,7 +1182,7 @@ impl EditScope<'_> {
         .bind(tool_name)
         .bind(arguments)
         .bind(self.actor_id)
-        .bind(at + TimeDelta::seconds(ttl_seconds))
+        .bind(at + Duration::seconds(ttl_seconds))
         .bind(at)
         .fetch_one(&mut **self.tx.tx_mut())
         .await

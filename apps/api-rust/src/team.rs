@@ -11,7 +11,7 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, patch, post};
 use axum::Router;
-use chrono::NaiveDate;
+use ovg_core::timestamp::CalendarDate;
 use ovg_storage::editing::team::NewTask;
 use ovg_storage::editing::{EditError, EditScope, Guard};
 use serde::Deserialize;
@@ -274,7 +274,7 @@ fn task(body: TaskBody) -> Result<NewTask, Failure> {
     let feature = body.feature_id.as_deref().unwrap_or("x");
     let due_date = body
         .due_date
-        .map(|date| NaiveDate::parse_from_str(&date, "%Y-%m-%d"))
+        .map(|date| CalendarDate::parse_from_str(&date, "%Y-%m-%d"))
         .transpose()
         .map_err(|_| invalid())?;
     let valid = body.description.chars().count() <= 2000

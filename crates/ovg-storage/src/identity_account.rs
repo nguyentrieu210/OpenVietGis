@@ -3,8 +3,8 @@
 //! with the migration tool, the operator ID is self-declared and the audit also
 //! records the execution context.
 
-use chrono::Utc;
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Postgres, Transaction};
@@ -217,7 +217,7 @@ pub async fn provision_account(
     }
     let user_id = Uuid::new_v4();
     let link_id = Uuid::new_v4();
-    let now = Utc::now();
+    let now = Timestamp::now();
     sqlx::query(
         "INSERT INTO identity.users (id, display_name, email_snapshot, status, created_at, updated_at)
          VALUES ($1, $2, $3, 'active', $4, $4)",

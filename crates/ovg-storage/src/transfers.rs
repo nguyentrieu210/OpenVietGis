@@ -8,7 +8,7 @@
 pub mod delegation;
 mod delegation_records;
 
-use chrono::{DateTime, Utc};
+use ovg_core::Timestamp;
 use ovg_core::{ActorContext, ActorType, AppError, TenantScope};
 use serde_json::{json, Value};
 use sqlx::postgres::{PgRow, Postgres};
@@ -101,23 +101,18 @@ where
 
 /// Python `datetime.isoformat()` of a UTC timestamp.
 #[must_use]
-pub fn iso(ts: DateTime<Utc>) -> String {
-    if ts.timestamp_subsec_micros() == 0 {
-        ts.format("%Y-%m-%dT%H:%M:%S+00:00").to_string()
-    } else {
-        ts.format("%Y-%m-%dT%H:%M:%S%.6f+00:00").to_string()
-    }
+pub fn iso(ts: Timestamp) -> String {
+    ts.isoformat()
 }
 
-fn iso_opt(ts: Option<DateTime<Utc>>) -> Value {
+fn iso_opt(ts: Option<Timestamp>) -> Value {
     ts.map_or(Value::Null, |ts| Value::String(iso(ts)))
 }
 
 /// PostgreSQL stores microseconds; keep in-memory values identical to persisted ones.
 #[must_use]
-pub fn now_micros() -> DateTime<Utc> {
-    let now = Utc::now();
-    DateTime::from_timestamp_micros(now.timestamp_micros()).unwrap_or(now)
+pub fn now_micros() -> Timestamp {
+    Timestamp::now().trunc_subsecs(6)
 }
 
 const GIS_SCOPED: &str = "Thao tác chưa được cấp quyền trong phạm vi GIS";
@@ -169,7 +164,7 @@ pub struct Asset {
     pub sha256: String,
     pub storage_key: String,
     pub uploaded_by_display: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 pub struct Job {
@@ -185,7 +180,7 @@ pub struct Job {
 
 pub struct Artifact {
     pub state: String,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     pub storage_key: String,
     pub sha256: String,
     pub filename: String,
@@ -205,7 +200,7 @@ pub struct NewJob {
     pub source_schema_revision: Option<String>,
     pub options: Value,
     pub inspection_report: Value,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub deferred: bool,
 }
 
@@ -221,7 +216,7 @@ pub struct JobUpdate {
     pub result_report: Option<Value>,
     pub error_code: Option<&'static str>,
     pub error_message: Option<String>,
-    pub completed_at: Option<DateTime<Utc>>,
+    pub completed_at: Option<Timestamp>,
 }
 
 pub struct NewArtifact {
@@ -239,8 +234,8 @@ pub struct NewArtifact {
     pub sha256: String,
     pub storage_key: String,
     pub comparison_report: Value,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 pub struct NewImportedSource {
@@ -256,7 +251,7 @@ pub struct NewImportedSource {
     pub extent: Option<Value>,
     pub content_revision: String,
     pub schema_revision: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// Verified project scope for transfer requests.
@@ -899,7 +894,7 @@ impl<'a> TransferScope<'a> {
     pub async fn list_dispatchable_imports(
         &mut self,
         limit: i64,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Vec<Value>> {
         self.checked()?;
         let rows = sqlx::query(include_str!("sql/transfer_dispatchable_imports.sql"))
@@ -948,7 +943,7 @@ impl<'a> TransferScope<'a> {
         &mut self,
         job_id: Uuid,
         attempt_number: i32,
-        started_at: DateTime<Utc>,
+        started_at: Timestamp,
     ) -> Result<()> {
         self.checked()?;
         sqlx::query(
@@ -1059,8 +1054,8 @@ impl<'a> TransferScope<'a> {
         let Some(row) = row else {
             return Ok(None);
         };
-        let created_at: DateTime<Utc> = col(&row, "created_at")?;
-        let expires_at: DateTime<Utc> = col(&row, "expires_at")?;
+        let created_at: Timestamp = col(&row, "created_at")?;
+        let expires_at: Timestamp = col(&row, "expires_at")?;
         let wire = json!({
             "id": col::<Uuid>(&row, "id")?,
             "organization_id": col::<Uuid>(&row, "organization_id")?,
@@ -1555,7 +1550,7 @@ impl<'a> TransferScope<'a> {
         ),
         operation: &'static str,
         action: &'static str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         new_revision: Value,
         changes: Value,
     ) -> Result<()> {
@@ -1605,7 +1600,7 @@ impl<'a> TransferScope<'a> {
         action: &'static str,
         resource_type: &'static str,
         resource_id: Uuid,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
         metadata: Value,
     ) -> Result<()> {
         self.audit_with_id(
@@ -1625,7 +1620,7 @@ impl<'a> TransferScope<'a> {
         action: &'static str,
         resource_type: &'static str,
         resource_id: Uuid,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
         metadata: Value,
     ) -> Result<()> {
         sqlx::query(
@@ -1707,9 +1702,9 @@ mod tests {
 
     #[test]
     fn isoformat_matches_python_utc_rendering() {
-        let whole = DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+        let whole = Timestamp::from_timestamp(1_700_000_000, 0).unwrap();
         assert_eq!(iso(whole), "2023-11-14T22:13:20+00:00");
-        let micro = DateTime::from_timestamp(1_700_000_000, 1_000).unwrap();
+        let micro = Timestamp::from_timestamp(1_700_000_000, 1_000).unwrap();
         assert_eq!(iso(micro), "2023-11-14T22:13:20.000001+00:00");
     }
 

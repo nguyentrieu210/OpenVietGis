@@ -1,8 +1,8 @@
 //! Signed offline lease verification primitive, not an offline authorization
 //! grant. Native runtime remains disabled until host trust/time/revocation gates.
 use crate::{entitlement::valid_hash, release_v2::canonical};
-use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::{Signature, VerifyingKey};
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_core::AppError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -19,8 +19,8 @@ pub struct Lease {
     pub manifest_id: Uuid,
     pub release_digest: String,
     pub catalog_epoch: u64,
-    pub issued_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub issued_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 pub struct LeaseTrust<'a> {
     pub key: &'a VerifyingKey,
@@ -32,8 +32,8 @@ pub struct LeaseTrust<'a> {
     pub manifest_id: Uuid,
     pub release_digest: &'a str,
     pub minimum_epoch: u64,
-    pub now: DateTime<Utc>,
-    pub last_trusted_time: DateTime<Utc>,
+    pub now: Timestamp,
+    pub last_trusted_time: Timestamp,
     pub revoked: &'a BTreeSet<Uuid>,
 }
 #[derive(Serialize)]
@@ -73,7 +73,7 @@ pub fn verify_lease(
         || trust.now < trust.last_trusted_time
         || lease.issued_at > trust.now
         || lease.expires_at <= trust.now
-        || lease.expires_at.signed_duration_since(lease.issued_at) > Duration::hours(24)
+        || (lease.expires_at - lease.issued_at) > Duration::hours(24)
         || lease.expires_at <= lease.issued_at
         || trust.revoked.contains(&lease.lease_id)
     {
@@ -98,9 +98,7 @@ mod tests {
     fn lease_scope_expiry_revocation_and_rollback() {
         let key = SigningKey::from_bytes(&[31; 32]);
         let pubkey = key.verifying_key();
-        let now = DateTime::parse_from_rfc3339("2026-11-29T00:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let now = Timestamp::parse_rfc3339("2026-11-29T00:00:00Z").unwrap();
         let l = Lease {
             lease_id: Uuid::new_v4(),
             issuer: "fixture".into(),

@@ -9,6 +9,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use ovg_core::Timestamp;
 use ovg_module_house_numbering::domain::{
     classify_reconciliation, classify_unlinked_reconciliation, match_certificate, EvidenceCandidate,
 };
@@ -370,9 +371,9 @@ struct PrivateBody {
 
 /// Pydantic `datetime` input: ISO 8601 with or without offset.
 fn valid_datetime(value: &str) -> bool {
-    chrono::DateTime::parse_from_rfc3339(value).is_ok()
-        || chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
-        || chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f").is_ok()
+    Timestamp::parse_rfc3339(value).is_ok()
+        || Timestamp::parse_naive_utc(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
+        || Timestamp::parse_naive_utc(value, "%Y-%m-%d %H:%M:%S%.f").is_ok()
 }
 
 async fn upsert_private(

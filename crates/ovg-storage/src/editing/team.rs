@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use ovg_core::timestamp::{CalendarDate, Timestamp};
 use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
 use sqlx::postgres::PgRow;
@@ -39,8 +39,8 @@ pub(crate) fn row_json(row: &PgRow) -> Result<Value, EditError> {
         let name = column.name();
         let value = match column.type_info().name() {
             "UUID" => json!(get::<Option<Uuid>>(row, name)?),
-            "TIMESTAMPTZ" => json!(get::<Option<DateTime<Utc>>>(row, name)?.map(iso)),
-            "DATE" => json!(get::<Option<NaiveDate>>(row, name)?.map(|d| d.to_string())),
+            "TIMESTAMPTZ" => json!(get::<Option<Timestamp>>(row, name)?.map(iso)),
+            "DATE" => json!(get::<Option<CalendarDate>>(row, name)?.map(|d| d.to_string())),
             "FLOAT8" => json!(get::<Option<f64>>(row, name)?),
             "INT2" => json!(get::<Option<i16>>(row, name)?),
             "INT4" => json!(get::<Option<i32>>(row, name)?),
@@ -59,7 +59,7 @@ fn rows_json(rows: &[PgRow]) -> Result<Vec<Value>, EditError> {
 }
 
 fn review_wire(row: &PgRow) -> Result<Value, EditError> {
-    let decided_at: Option<DateTime<Utc>> = get(row, "decided_at")?;
+    let decided_at: Option<Timestamp> = get(row, "decided_at")?;
     Ok(json!({
         "id": get::<Uuid>(row, "id")?,
         "source_id": get::<Uuid>(row, "source_id")?,
@@ -169,7 +169,7 @@ pub struct NewTask {
     pub source_id: Option<Uuid>,
     pub feature_id: Option<String>,
     pub priority: String,
-    pub due_date: Option<NaiveDate>,
+    pub due_date: Option<CalendarDate>,
     pub longitude: Option<f64>,
     pub latitude: Option<f64>,
 }

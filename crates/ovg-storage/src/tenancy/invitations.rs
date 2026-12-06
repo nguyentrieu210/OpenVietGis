@@ -27,7 +27,7 @@ pub struct InvitationInput {
     target: Target,
     organization_role: String,
     resource_grant: Option<Resource>,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
 }
 
 #[derive(Deserialize)]
@@ -116,7 +116,7 @@ impl TenantTx {
                 "Owner authority is required to invite an Owner",
             ));
         }
-        if input.expires_at <= Utc::now() {
+        if input.expires_at <= Timestamp::now() {
             return Err(AppError::bad_request(
                 "invitation expiry must be in the future",
             ));
@@ -208,8 +208,8 @@ impl TenantTx {
             FROM org.invitations WHERE organization_id=$1 AND target_kind='email' ORDER BY created_at DESC LIMIT 100")
             .bind(org).fetch_all(&mut *self.tx).await.map_err(db_error)?;
         rows.iter().map(|row|->Result<Value,sqlx::Error>{
-            let expiry:DateTime<Utc>=row.try_get("expires_at")?;
-            let created:DateTime<Utc>=row.try_get("created_at")?;
+            let expiry:Timestamp=row.try_get("expires_at")?;
+            let created:Timestamp=row.try_get("created_at")?;
             Ok(json!({"id":row.try_get::<Uuid,_>("id")?,"email":row.try_get::<String,_>("email")?,
               "organization_role":row.try_get::<String,_>("organization_role")?,"project_id":row.try_get::<Option<Uuid>,_>("project_id")?,
               "resource_role":row.try_get::<Option<String>,_>("resource_role")?,"status":row.try_get::<String,_>("status")?,
@@ -304,9 +304,9 @@ impl TenantTx {
         };
         if row.try_get::<String, _>("status").map_err(db_error)? != "pending"
             || row
-                .try_get::<DateTime<Utc>, _>("expires_at")
+                .try_get::<Timestamp, _>("expires_at")
                 .map_err(db_error)?
-                <= Utc::now()
+                <= Timestamp::now()
             || !valid_secret(&row, proof)?
         {
             return Ok("invalid");
@@ -342,9 +342,9 @@ impl TenantTx {
         {
             return Err(invalid());
         }
-        let now = Utc::now();
+        let now = Timestamp::now();
         if row
-            .try_get::<DateTime<Utc>, _>("expires_at")
+            .try_get::<Timestamp, _>("expires_at")
             .map_err(db_error)?
             <= now
         {
@@ -393,7 +393,7 @@ impl TenantTx {
             let workspace: Option<Uuid> = row.try_get("resource_workspace_id").map_err(db_error)?;
             let project: Option<Uuid> = row.try_get("resource_project_id").map_err(db_error)?;
             let resource_role: String = row.try_get("resource_role").map_err(db_error)?;
-            let existing:Option<(Uuid,DateTime<Utc>)>=sqlx::query_as("SELECT id,created_at FROM org.resource_grants WHERE organization_id=$1 AND subject_kind='membership' AND membership_id=$2 AND scope_kind=$3 AND workspace_id IS NOT DISTINCT FROM $4 AND project_id IS NOT DISTINCT FROM $5 AND role=$6 AND revoked_at IS NULL")
+            let existing:Option<(Uuid,Timestamp)>=sqlx::query_as("SELECT id,created_at FROM org.resource_grants WHERE organization_id=$1 AND subject_kind='membership' AND membership_id=$2 AND scope_kind=$3 AND workspace_id IS NOT DISTINCT FROM $4 AND project_id IS NOT DISTINCT FROM $5 AND role=$6 AND revoked_at IS NULL")
                 .bind(org).bind(mid).bind(&scope).bind(workspace).bind(project).bind(&resource_role).fetch_optional(&mut *self.tx).await.map_err(db_error)?;
             let (gid, created) = if let Some(existing) = existing {
                 existing

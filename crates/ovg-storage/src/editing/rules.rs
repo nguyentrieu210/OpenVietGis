@@ -6,8 +6,8 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{SubsecRound, Utc};
 use ovg_core::expr::{self, Ast};
+use ovg_core::timestamp::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
@@ -1012,7 +1012,7 @@ impl EditScope<'_> {
             "sources": document.sources.len(),
             "dropped_retired_sources": retired,
         }))
-        .bind(Utc::now().trunc_subsecs(6))
+        .bind(Timestamp::now().trunc_subsecs(6))
         .execute(&mut **self.tx_mut())
         .await
         .map_err(db_error)?;
@@ -1057,7 +1057,7 @@ impl EditScope<'_> {
             .await
             .map_err(db_error)?;
         let truncated = rows.len() > AUDIT_MAX_FEATURES as usize;
-        let now = expr::now_rfc3339(Utc::now().into());
+        let now = expr::now_rfc3339(Timestamp::now());
         let mut items = Vec::new();
         for row in rows.iter().take(AUDIT_MAX_FEATURES as usize) {
             let feature_id: String = get(row, "feature_id")?;
