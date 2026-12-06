@@ -68,6 +68,8 @@ pub struct CameraRef {
     pub captured_ns: Option<i64>,
     pub drone: Option<xmp::Drone>,
     pub prior: Option<xmp::PositionPrior>,
+    /// Malformed metadata left out of this row: EXIF_INVALID, EXIF_TIME_INVALID, XMP_INVALID.
+    pub warnings: Vec<String>,
 }
 pub const HEADER_BYTES: u64 = 256 << 10;
 /// All `count` staged photos (`image_NNNNNN.jpg`, the ingest naming) in order.
@@ -87,15 +89,29 @@ pub fn camera_refs(
             }
             let name = format!("image_{i:06}.jpg");
             let b = read_file(&images.join(&name), HEADER_BYTES, true)?;
-            // Metadata is optional: unreadable headers leave the row empty.
-            let meta = exif::jpeg(&b, HEADER_BYTES as usize).ok().flatten();
-            let drone = xmp::jpeg(&b, HEADER_BYTES as usize).ok().flatten();
+            // Metadata is optional: unreadable parts are left empty and reported per image.
+            let meta = exif::jpeg(&b, HEADER_BYTES as usize);
+            let drone = xmp::jpeg(&b, HEADER_BYTES as usize);
+            let warnings = [
+                (meta.is_err(), "EXIF_INVALID"),
+                (
+                    matches!(meta, Ok(Some(m)) if m.captured_error.is_some()),
+                    "EXIF_TIME_INVALID",
+                ),
+                (drone.is_err(), "XMP_INVALID"),
+            ]
+            .into_iter()
+            .filter(|w| w.0)
+            .map(|w| w.1.to_owned())
+            .collect();
+            let (meta, drone) = (meta.ok().flatten(), drone.ok().flatten());
             Ok(CameraRef {
                 view_id: views.iter().find(|v| v.name == name).map(|v| v.id),
                 captured_ns: meta.and_then(|m| m.captured_ns),
                 prior: xmp::prior(meta.and_then(|m| m.gps), drone),
                 drone,
                 name,
+                warnings,
             })
         })
         .collect()
@@ -303,6 +319,7 @@ mod tests {
                 captured_ns: Some(((gpst_unix_s as f64 + t + 7. * 3600. - 18.) * 1e9) as i64),
                 drone: None,
                 prior: None,
+                warnings: Vec::new(),
             })
             .collect();
         let o = PpkOptions {
@@ -371,6 +388,20 @@ mod tests {
         );
         let refs = camera_refs(&dir, 1, &views, || false);
         assert_eq!(refs.err(), Some(Error::Io));
+        // Malformed EXIF is reported on its row; the XMP position still makes a prior.
+        let xmp = br#"drone-dji:GpsLatitude="21" drone-dji:GpsLongitude="105""#;
+        let ns = b"http://ns.adobe.com/xap/1.0/\0";
+        let mut j = vec![0xff, 0xd8, 0xff, 0xe1, 0, 10];
+        j.extend(b"Exif\0\0XX");
+        j.extend([0xff, 0xe1]);
+        j.extend(((xmp.len() + ns.len() + 2) as u16).to_be_bytes());
+        j.extend(ns);
+        j.extend(xmp);
+        j.extend([0xff, 0xda]);
+        fs::write(dir.join("image_000001.jpg"), &j).unwrap();
+        let r = camera_refs(&dir, 1, &views, || false).unwrap();
+        assert_eq!(r[0].warnings, ["EXIF_INVALID"]);
+        assert_eq!(r[0].prior.map(|p| (p.lon, p.lat)), Some((105., 21.)));
         assert_eq!(
             camera_refs(&dir, 1, &views, || true).err(),
             Some(Error::Cancelled)
@@ -383,7 +414,8 @@ mod tests {
                     view_id: None,
                     captured_ns: None,
                     drone: None,
-                    prior: None
+                    prior: None,
+                    warnings: Vec::new(),
                 }],
                 None
             ),

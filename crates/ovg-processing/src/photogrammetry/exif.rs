@@ -13,6 +13,9 @@ pub struct Metadata {
     /// DateTimeOriginal + SubSecTimeOriginal read as if the camera clock were UTC,
     /// nanoseconds since 1970. Zone and clock offset are unknown here.
     pub captured_ns: Option<i64>,
+    /// Why the capture time (or the Exif IFD holding it) was unreadable; the
+    /// time is then missing while GPS and orientation are still returned.
+    pub captured_error: Option<Error>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -133,6 +136,7 @@ pub fn parse_tiff(bytes: &[u8]) -> Result<Metadata, Error> {
         orientation: None,
         gps: None,
         captured_ns: None,
+        captured_error: None,
     };
     let mut gps = None;
     let mut sub = None;
@@ -146,24 +150,15 @@ pub fn parse_tiff(bytes: &[u8]) -> Result<Metadata, Error> {
                 out.orientation = Some(v);
             }
             0x8825 => gps = Some(t.u32(t.field(p, 4, 1)?)? as usize),
-            0x8769 => sub = Some(t.u32(t.field(p, 4, 1)?)? as usize),
+            0x8769 => sub = Some(t.field(p, 4, 1).and_then(|v| t.u32(v))),
             _ => {}
         }
     }
-    if let Some(e) = sub {
-        if e < 8 || e == off {
-            return Err(Error::Invalid);
-        }
-        let (mut time, mut frac) = (None, None);
-        for (tag, p) in t.entries(e)? {
-            match tag {
-                0x9003 => time = Some(t.ascii(p, 20)?),
-                0x9291 => frac = Some(t.ascii(p, 10)?),
-                _ => {}
-            }
-        }
-        if let Some(time) = time {
-            out.captured_ns = Some(capture_ns(time, frac.unwrap_or(b""))?);
+    // A malformed Exif IFD or clock loses only the capture time (FR-002).
+    if let Some(ptr) = sub {
+        match ptr.and_then(|e| capture_time(&t, e as usize, off)) {
+            Ok(ns) => out.captured_ns = ns,
+            Err(e) => out.captured_error = Some(e),
         }
     }
     if let Some(g) = gps {
@@ -210,6 +205,22 @@ pub fn parse_tiff(bytes: &[u8]) -> Result<Metadata, Error> {
         }
     }
     Ok(out)
+}
+/// DateTimeOriginal (+ SubSecTimeOriginal) from the Exif sub-IFD at `e`.
+fn capture_time(t: &Tiff<'_>, e: usize, ifd0: usize) -> Result<Option<i64>, Error> {
+    if e < 8 || e == ifd0 {
+        return Err(Error::Invalid);
+    }
+    let (mut time, mut frac) = (None, None);
+    for (tag, p) in t.entries(e)? {
+        match tag {
+            0x9003 => time = Some(t.ascii(p, 20)?),
+            0x9291 => frac = Some(t.ascii(p, 10)?),
+            _ => {}
+        }
+    }
+    time.map(|time| capture_ns(time, frac.unwrap_or(b"")))
+        .transpose()
 }
 /// "YYYY:MM:DD HH:MM:SS" plus decimal sub-second digits; no zone, no leap seconds.
 fn capture_ns(time: &[u8], frac: &[u8]) -> Result<i64, Error> {
@@ -403,10 +414,60 @@ mod capture_tests {
         b[60..80].copy_from_slice(b"2024:03:01 10:20:30\0");
         let m = parse_tiff(&b).unwrap();
         assert_eq!(
-            m.captured_ns,
-            Some((1_709_251_200 + 37_230) * 1_000_000_000 + 250_000_000)
+            (m.captured_ns, m.captured_error),
+            (
+                Some((1_709_251_200 + 37_230) * 1_000_000_000 + 250_000_000),
+                None
+            )
         );
         b[60..80].copy_from_slice(b"2023:02:29 10:20:30\0");
-        assert_eq!(parse_tiff(&b), Err(Error::Invalid));
+        let m = parse_tiff(&b).unwrap();
+        assert_eq!(
+            (m.captured_ns, m.captured_error),
+            (None, Some(Error::Invalid))
+        );
+    }
+    #[test]
+    fn bad_capture_time_keeps_gps_and_orientation() {
+        let mut b = vec![0u8; 202];
+        b[..8].copy_from_slice(b"II\x2a\0\x08\0\0\0");
+        let e = |b: &mut [u8], p: usize, tag: u16, kind: u16, n: u32, v: &[u8]| {
+            b[p..p + 2].copy_from_slice(&tag.to_le_bytes());
+            b[p + 2..p + 4].copy_from_slice(&kind.to_le_bytes());
+            b[p + 4..p + 8].copy_from_slice(&n.to_le_bytes());
+            b[p + 8..p + 8 + v.len()].copy_from_slice(v);
+        };
+        b[8] = 3;
+        e(&mut b, 10, 0x0112, 3, 1, &6u16.to_le_bytes());
+        e(&mut b, 22, 0x8769, 4, 1, &50u32.to_le_bytes());
+        e(&mut b, 34, 0x8825, 4, 1, &100u32.to_le_bytes());
+        b[50] = 2;
+        e(&mut b, 52, 0x9003, 2, 20, &80u32.to_le_bytes());
+        e(&mut b, 64, 0x9291, 2, 4, b"250\0");
+        b[80..100].copy_from_slice(b"0000:00:00 00:00:00\0");
+        b[100] = 4;
+        e(&mut b, 102, 1, 2, 2, b"N\0");
+        e(&mut b, 114, 2, 5, 3, &154u32.to_le_bytes());
+        e(&mut b, 126, 3, 2, 2, b"E\0");
+        e(&mut b, 138, 4, 5, 3, &178u32.to_le_bytes());
+        for (i, v) in [21u32, 0, 0, 105, 30, 0].into_iter().enumerate() {
+            b[154 + i * 8..158 + i * 8].copy_from_slice(&v.to_le_bytes());
+            b[158 + i * 8..162 + i * 8].copy_from_slice(&1u32.to_le_bytes());
+        }
+        let check = |b: &[u8]| {
+            let m = parse_tiff(b).unwrap();
+            assert_eq!(
+                (m.orientation, m.captured_ns, m.captured_error),
+                (Some(6), None, Some(Error::Invalid))
+            );
+            assert_eq!(m.gps.map(|g| (g.latitude, g.longitude)), Some((21., 105.5)));
+        };
+        check(&b);
+        // A valid date with malformed sub-seconds, then a broken Exif pointer type.
+        b[80..100].copy_from_slice(b"2024:03:01 10:20:30\0");
+        e(&mut b, 64, 0x9291, 2, 4, b"2x5\0");
+        check(&b);
+        e(&mut b, 22, 0x8769, 3, 1, &50u32.to_le_bytes());
+        check(&b);
     }
 }
