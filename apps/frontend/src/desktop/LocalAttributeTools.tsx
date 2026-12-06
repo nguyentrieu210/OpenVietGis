@@ -63,8 +63,8 @@ export default function LocalAttributeTools({handle,disabled,write}:{handle:stri
     <input type="file" aria-label="Mở bảng ghép" accept=".xlsx,.csv,.tsv,.txt" disabled={busy} onChange={e=>{const file=e.target.files?.[0];if(file)void readJoinTable(file).then(setJoinText,err=>setMessage(String(err)));setPending(undefined)}}/>
     <textarea aria-label="Bảng ghép" rows={3} value={joinText} onChange={e=>{setJoinText(e.target.value);setPending(undefined)}}/>
     {pick("Khóa của lớp",localKey,setLocalKey)}
-    <select aria-label="Cột khóa của bảng" value={keyColumn} onChange={e=>setKeyColumn(e.target.value)}><option value="">Cột khóa</option>{header.map(h=><option key={h}>{h}</option>)}</select>
-    <select aria-label="Cột giá trị của bảng" value={valueColumn} onChange={e=>setValueColumn(e.target.value)}><option value="">Cột giá trị</option>{header.map(h=><option key={h}>{h}</option>)}</select>
+    <select aria-label="Cột khóa của bảng" value={keyColumn} onChange={e=>{setKeyColumn(e.target.value);setPending(undefined)}}><option value="">Cột khóa</option>{header.map(h=><option key={h}>{h}</option>)}</select>
+    <select aria-label="Cột giá trị của bảng" value={valueColumn} onChange={e=>{setValueColumn(e.target.value);setPending(undefined)}}><option value="">Cột giá trị</option>{header.map(h=><option key={h}>{h}</option>)}</select>
     {pick("Trường nhận giá trị",joinTarget,setJoinTarget)}
     <button type="button" disabled={busy||!header.length||!matched.length} onClick={()=>plan("Ghép bảng vào "+joinTarget,()=>{const r=joinUpdates(matched,population.fields,localKey,joinTarget,joinText,keyColumn,valueColumn);if(r.unmatched)setMessage(r.unmatched+" đối tượng không khớp khóa được giữ nguyên.");return r.updates})}>Xem trước</button>
    </fieldset>
