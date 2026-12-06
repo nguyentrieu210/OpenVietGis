@@ -5,16 +5,32 @@
 //! OVG085_TEST_ISOLATED=1 OVG085_TEST_RUNTIME_URL=postgres://openvietgis_runtime@...
 use ovg_storage::identity::{
     authenticate_session, complete_oidc_link, complete_oidc_login, ExternalIdentityClaims,
-    OidcIdentityError,
+    OidcIdentityError, VerifiedSession,
 };
 use ovg_storage::identity_migration::{
-    apply, dry_run, rollback, MigrationError, MigrationInput, SubjectMapping,
+    apply, dry_run, retire_source_sessions, rollback, MigrationError, MigrationInput,
+    SubjectMapping,
 };
+use ovg_storage::mobile_identity as native;
 use ovg_storage::{DbPool, DbPoolConfig};
 use uuid::Uuid;
 
 fn env(name: &str) -> String {
     std::env::var(format!("OVG085_TEST_{name}")).expect("isolated fixture variable is required")
+}
+
+const REDIRECT: &str = "https://gis.spec085.test/mobile/callback";
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+/// One native session (grant + PKCE exchange) under a browser session.
+async fn mint(pool: &DbPool, client: &native::Client, human: &VerifiedSession) -> native::Tokens {
+    let code = native::issue_grant(pool, human, client, REDIRECT, CHALLENGE, Uuid::new_v4())
+        .await
+        .unwrap();
+    native::exchange(pool, client, &code, REDIRECT, VERIFIER)
+        .await
+        .unwrap()
 }
 
 fn claims(issuer: &str, subject: &str) -> ExternalIdentityClaims {
@@ -358,4 +374,113 @@ async fn inactive_user_blocks_the_migration_plan() {
     assert!(!plan.ready);
     assert_eq!(plan.findings[0].kind, "user_not_active");
     assert!(plan.to_link.is_empty());
+}
+
+/// HIGH-1 cutover: after `apply`, retiring the source issuer ends its browser
+/// sessions, the Desktop/Mobile sessions minted from them and unused native
+/// grants, durably (even while the old issuer is still configured), and keeps
+/// the canonical user and the target-issuer sessions.
+#[tokio::test]
+#[ignore = "requires an isolated migrated PostgreSQL database"]
+async fn retiring_the_source_issuer_ends_its_browser_and_native_sessions() {
+    assert_eq!(env("ISOLATED"), "1", "never run against production data");
+    let pool = DbPool::connect(&env("RUNTIME_URL"), DbPoolConfig::default())
+        .await
+        .unwrap();
+    let run = Uuid::new_v4().simple().to_string();
+    let source = format!("https://keycloak.spec085.test/realms/retire-{run}");
+    let target = format!("https://idm.spec085.test/oauth2/openid/retire-{run}");
+    let ctx = serde_json::json!({"tool": "spec085 retirement test"});
+    let (operator, _) = login(&pool, &target, "operator", true).await.unwrap();
+    let (user, old_session) = login(&pool, &source, "kc-user", true).await.unwrap();
+    let request = input(&source, &target, &[("kc-user", "kd-user")]);
+    let plan = dry_run(&pool, &request).await.unwrap();
+    let receipt = apply(&pool, &request, operator, &plan.plan_digest, &ctx)
+        .await
+        .unwrap();
+    let (same_user, new_session) = login(&pool, &target, "kd-user", false).await.unwrap();
+    assert_eq!(same_user, user);
+
+    // Both issuers still configured: native credentials from either parent work.
+    let client = native::Client::reviewed(
+        "https://gis.spec085.test",
+        "openvietgis-mobile",
+        "https://gis.spec085.test/mobile/callback",
+    )
+    .unwrap()
+    .trusting([source.clone(), target.clone()])
+    .unwrap();
+    let old = authenticate_session(&pool, &old_session)
+        .await
+        .ok()
+        .unwrap();
+    let new = authenticate_session(&pool, &new_session)
+        .await
+        .ok()
+        .unwrap();
+    let old_native = mint(&pool, &client, &old).await;
+    let new_native = mint(&pool, &client, &new).await;
+    let pending = native::issue_grant(&pool, &old, &client, REDIRECT, CHALLENGE, Uuid::nil()).await;
+    assert!(pending.is_err(), "nil device refused");
+    let pending = native::issue_grant(&pool, &old, &client, REDIRECT, CHALLENGE, Uuid::new_v4())
+        .await
+        .unwrap();
+
+    let retired = retire_source_sessions(&pool, &receipt, operator, &ctx)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            retired.web_sessions,
+            retired.native_sessions,
+            retired.native_grants
+        ),
+        (1, 1, 1)
+    );
+    // Old issuer: browser, native access, refresh and pending code all dead.
+    assert!(authenticate_session(&pool, &old_session).await.is_err());
+    assert!(native::authenticate(&pool, &client, &old_native.access)
+        .await
+        .is_err());
+    assert!(native::rotate(&pool, &client, &old_native.refresh)
+        .await
+        .is_err());
+    assert!(
+        native::exchange(&pool, &client, &pending, REDIRECT, VERIFIER)
+            .await
+            .is_err()
+    );
+    // Target issuer: same canonical user, sessions untouched.
+    assert_eq!(
+        authenticate_session(&pool, &new_session)
+            .await
+            .ok()
+            .unwrap()
+            .user_id(),
+        user
+    );
+    let actor = native::authenticate(&pool, &client, &new_native.access)
+        .await
+        .unwrap();
+    assert_eq!(actor.user_id, user);
+    // Idempotent, and an invalid receipt is refused. (The platform audit row is
+    // written in the same transaction; RLS hides it from the runtime role.)
+    let again = retire_source_sessions(&pool, &receipt, operator, &ctx)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            again.web_sessions,
+            again.native_sessions,
+            again.native_grants
+        ),
+        (0, 0, 0)
+    );
+    let mut forged = receipt;
+    forged.source_issuer = forged.target_issuer.clone();
+    assert!(matches!(
+        retire_source_sessions(&pool, &forged, operator, &ctx).await,
+        Err(MigrationError::Invalid(_))
+    ));
+    println!("PASS retired issuer: 1 browser, 1 native session, 1 grant revoked; user kept");
 }

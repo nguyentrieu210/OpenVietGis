@@ -13,12 +13,13 @@ Ordinary OIDC registration creates an internal user for an unknown issuer and su
 - Blocking findings (nothing written): duplicate source or target subject in the file, unknown source subject, target subject already linked to another internal user (would merge accounts), user already holding a target-issuer link, one user mapped to two targets, inactive user (rollback could not remove its link).
 - `apply <mapping.json> <operator-user-id> <plan-digest>`: one transaction. Re-plans with source/target rows `FOR SHARE`, refuses unless ready and equal to the reviewed digest (a mismatch never prints the new digest), inserts only new `identity_links` rows for existing users, aborts on `ON CONFLICT` or if any migrated user ends up with two target-issuer links, and writes one audit event per link plus a batch event attributed to the operator, with execution context (input SHA-256, OS user, host). Prints a receipt. Re-running the same mapping is a no-op.
 - `rollback <receipt.json> <operator-user-id>`: receipt issuers must be valid and distinct. Removes only links whose ID, user, target issuer and subject still match, and only while the user still holds a source-issuer link, through the existing `identity.unlink_identity` function. The FK cascade ends browser sessions issued through those links. Reports `not_found`, `source_link_missing` and `user_inactive` separately, and exits non-zero unless complete. Audited per link.
-- Uses `OPENVIETGIS_DATABASE_URL` (or `DATABASE_URL`) with the restricted runtime role. No schema migration, no new table; Keycloak data, configuration and sessions are not read or modified.
+- `retire-sessions <receipt.json> <operator-user-id>` (cutover only, after the source issuer left `OPENVIETGIS_OIDC_PROVIDERS`): one audited transaction that revokes every browser session signed in through the receipt's source issuer, every Desktop/Mobile session minted from one and every unused native grant. Links and internal user IDs stay, so `rollback` still works; affected users sign in again through the target issuer. Revocation is not reversible.
+- Uses `OPENVIETGIS_DATABASE_URL` (or `DATABASE_URL`) with the restricted runtime role. No schema change; Keycloak data and configuration are not read or modified.
 
 Limitations:
 - The operator user ID is self-declared. The audit also records OS user, host and input digest, but there is no platform-admin role check because no such role exists.
 - A self-service link committed in the instant between apply's final check and commit can still give one user two target-issuer links. The existing link flow allows this today; the MCP verifier then fails closed for that user.
-- Apply the lifecycle upgrade in a schema-owner transaction on either the original native candidate schema or the cascading schema from PR #169. Subsequent unlink operations discard ephemeral grants and atomically detach and revoke native sessions, preserving IDs and managed operation history for the sessions present at upgrade. Retain the upgraded schema on a binary rollback after detachment. [Lifecycle upgrade SQL](../../contracts/mobile/mobile-identity-candidate-lifecycle-upgrade.sql)
+- Native identity tables are migration `0077_native_identity` (the reviewed candidate in its final lifecycle shape: unlink discards grants and detaches and revokes native sessions; native rows also cascade with their user). It refuses a database where the candidate SQL was hand-applied; adopt such a database by review. Downgrade drops native credentials only, so every Desktop/Mobile client signs in again. The [candidate SQL](../../contracts/mobile/mobile-identity-candidate-lifecycle-upgrade.sql) is kept for history.
 - Not yet implemented: comparing the verified email on the first sign-in through a migrated link against the source snapshot (suggested by review). Mapping correctness rests on operator review of the plan.
 
 ## Multi-device logout (Part A §1)
@@ -31,9 +32,10 @@ Limitations:
 2. Set `require_existing_link: true` on the Rauthy provider.
 3. Run `plan`, review counts, findings and snapshots, then `apply` with the reviewed digest. Keep the receipt.
 4. Users reauthenticate through Rauthy and resolve to their existing internal user. Verify project access and the denial of an unmapped account.
-5. If rollback is required, use the reviewed receipt to revoke access derived from the target links. Restore the previously qualified application artifact and source provider configuration to resume source sign-in.
+5. Remove the source provider from `OPENVIETGIS_OIDC_PROVIDERS` and run `retire-sessions` with the receipt; keep its JSON report.
+6. If rollback is required, use the reviewed receipt to revoke access derived from the target links. Restore the previously qualified application artifact and source provider configuration to resume source sign-in.
 
-Native offline leases are bound to the OpenVietGIS server origin and the canonical internal user ID, not the upstream issuer, so they keep that identity and revalidate through the existing fenced recovery.
+Native credentials are trusted only while their parent browser session came through an issuer in `OPENVIETGIS_OIDC_PROVIDERS`: grant, exchange, refresh, authentication and lease signing all check it, so removing the source issuer from the configuration ends its Desktop/Mobile access at once (fail closed), and step 5 makes that durable. Native offline leases are bound to the OpenVietGIS server origin and the canonical internal user ID; a lease already issued stays valid offline only until its bounded expiry and must revalidate through the fenced recovery, which refuses a retired-issuer session.
 
 ## Evidence
 

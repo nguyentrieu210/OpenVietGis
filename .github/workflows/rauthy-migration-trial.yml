@@ -14,6 +14,8 @@ on:
       - "infra/dev/rauthy/**"
       - "apps/api-rust/src/identity/**"
       - "crates/ovg-storage/src/identity*"
+      - "crates/ovg-storage/src/mobile_identity.rs"
+      - "apps/api/migrations/sql/0077_native_identity*"
       - "crates/ovg-storage/src/editing/rebase.rs"
       - "crates/ovg-storage/tests/spec085_attribute_rebase.rs"
       - ".github/workflows/rauthy-migration-trial.yml"
@@ -49,10 +51,15 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgdal-dev gdal-bin
       - run: |
+          # Native candidate build for the Desktop/Mobile phase; the web rehearsal uses the default build.
+          cargo build --locked -p openvietgis-api-rust --bin openvietgis-api-rust --features desktop-auth-candidate,mobile-auth-candidate
+          cp target/debug/openvietgis-api-rust target/debug/openvietgis-api-rust-native
           cargo build --locked -p openvietgis-api-rust --bin openvietgis-api-rust
           cargo build --locked -p ovg-storage --bin ovg-migrate
       - run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
-      - name: Migrate legacy accounts to a real Rauthy and roll back
+      - name: Migrate legacy accounts to a real Rauthy, qualify Desktop/Mobile sign-in, roll back
+        env:
+          OVG_NATIVE_API_BINARY: target/debug/openvietgis-api-rust-native
         run: cargo run --locked -q -p ovg-ops -- run-with-test-database node tests/identity/rauthy-trial.mjs
       - name: Issuer migration, logout, migration runner and RLS tests on real PostGIS
         env:
@@ -63,7 +70,7 @@ jobs:
           # Self-seeding two-editor rebase qualification (spec085-rebase-candidate storage path).
           cargo test --locked -p ovg-storage --test spec085_attribute_rebase seeded -- --ignored --nocapture
           cargo test --locked -p openvietgis-api-rust --lib --features spec085-rebase-candidate editing::tests
-          for suite in spec085_migration_runner spec085_rls_inventory; do
+          for suite in spec085_migration_runner spec085_rls_inventory spec085_native_identity_schema; do
             docker compose -f infra/dev/compose.yaml exec -T postgres-test createdb -U openvietgis "$suite"
             docker compose -f infra/dev/compose.yaml exec -T postgres-test psql -v ON_ERROR_STOP=1 -U openvietgis -d "$suite" -c "CREATE EXTENSION postgis"
             OVG085_TEST_MIGRATION_URL="postgres://openvietgis:openvietgis@127.0.0.1:54330/$suite" \

@@ -673,6 +673,89 @@ pub async fn rollback(
     Ok(report)
 }
 
+#[derive(Debug, Serialize)]
+pub struct SessionRetirement {
+    pub batch_id: Uuid,
+    pub source_issuer: String,
+    pub web_sessions: u64,
+    pub native_sessions: u64,
+    pub native_grants: u64,
+}
+
+/// Cutover step after `apply`, once the source issuer is removed from the
+/// server configuration: end every browser session signed in through the
+/// receipt's source issuer, every Desktop/Mobile session minted from one and
+/// every unused native grant, so no old-issuer token outlives the switch even
+/// if the issuer were configured again. Links and internal user IDs are kept,
+/// so `rollback` still works; users sign in again through the target issuer.
+/// Revocation itself is not reversible.
+pub async fn retire_source_sessions(
+    pool: &DbPool,
+    receipt: &MigrationReceipt,
+    operator: Uuid,
+    context: &serde_json::Value,
+) -> Result<SessionRetirement, MigrationError> {
+    if !valid_issuer(&receipt.target_issuer)
+        || !valid_issuer(&receipt.source_issuer)
+        || receipt.source_issuer == receipt.target_issuer
+    {
+        return Err(MigrationError::Invalid("invalid migration receipt"));
+    }
+    let (mut tx, display) = begin_as_operator(pool, operator).await?;
+    let source = &receipt.source_issuer;
+    // Native rows first: they are found through their parent browser session.
+    let native_sessions = sqlx::query(
+        "UPDATE identity.mobile_sessions AS m SET revoked_at = clock_timestamp()
+         FROM identity.web_sessions AS s
+         JOIN identity.identity_links AS l ON l.id = s.identity_link_id
+         WHERE m.web_session_id = s.id AND l.issuer = $1 AND m.revoked_at IS NULL",
+    )
+    .bind(source)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let native_grants = sqlx::query(
+        "UPDATE identity.mobile_grants AS g SET used_at = clock_timestamp()
+         FROM identity.web_sessions AS s
+         JOIN identity.identity_links AS l ON l.id = s.identity_link_id
+         WHERE g.web_session_id = s.id AND l.issuer = $1 AND g.used_at IS NULL",
+    )
+    .bind(source)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let web_sessions = sqlx::query(
+        "UPDATE identity.web_sessions AS s SET revoked_at = clock_timestamp()
+         FROM identity.identity_links AS l
+         WHERE l.id = s.identity_link_id AND l.issuer = $1 AND s.revoked_at IS NULL",
+    )
+    .bind(source)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    audit(
+        &mut tx,
+        operator,
+        &display,
+        "identity.migration_sessions_retired",
+        ("identity_migration_batch", receipt.batch_id),
+        json!({
+            "source_issuer": source, "target_issuer": receipt.target_issuer,
+            "web_sessions": web_sessions, "native_sessions": native_sessions,
+            "native_grants": native_grants, "execution": context,
+        }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(SessionRetirement {
+        batch_id: receipt.batch_id,
+        source_issuer: source.clone(),
+        web_sessions,
+        native_sessions,
+        native_grants,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

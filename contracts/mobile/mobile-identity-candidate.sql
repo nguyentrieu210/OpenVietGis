@@ -1,3 +1,5 @@
+-- SUPERSEDED by apps/api/migrations/sql/0077_native_identity (final lifecycle shape; native rows also cascade with their user). Kept for history.
+-- Migration 0077 refuses a database where these candidate tables were hand-applied.
 -- REVIEW CANDIDATE ONLY: not an applied Alembic revision. Requires DB-owner
 -- privilege/RLS, retention/rate-limit, browser consent and auth route review.
 -- Apply mobile-identity-candidate-lifecycle-upgrade.sql in the same owner

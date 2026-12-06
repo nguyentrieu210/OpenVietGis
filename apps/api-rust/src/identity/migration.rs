@@ -3,6 +3,9 @@
 //! `--identity-migration plan <mapping.json>` read-only dry run with counts.
 //! `--identity-migration apply <mapping.json> <operator-user-id> <plan-digest>`
 //! `--identity-migration rollback <receipt.json> <operator-user-id>`
+//! `--identity-migration retire-sessions <receipt.json> <operator-user-id>`
+//!   cutover only, after the source issuer left the configuration: revokes
+//!   every browser/native session and unused native grant of that issuer.
 //! Uses the API's database variable (`OPENVIETGIS_DATABASE_URL`, then
 //! `DATABASE_URL`) with the runtime role; prints JSON on stdout.
 
@@ -77,12 +80,14 @@ fn explain(error: MigrationError) -> Box<dyn std::error::Error> {
 }
 
 pub fn identity_migration_cli(mut args: impl Iterator<Item = OsString>) -> CliResult<()> {
-    let action = arg_str(args.next(), "action (plan|apply|rollback)")?;
+    let action = arg_str(args.next(), "action (plan|apply|rollback|retire-sessions)")?;
     let file = args.next().ok_or("missing input file")?;
     let operator = match action.as_str() {
         "plan" => None,
-        "apply" | "rollback" => Some(arg_str(args.next(), "operator user id")?.parse::<Uuid>()?),
-        _ => return Err("action must be plan, apply or rollback".into()),
+        "apply" | "rollback" | "retire-sessions" => {
+            Some(arg_str(args.next(), "operator user id")?.parse::<Uuid>()?)
+        }
+        _ => return Err("action must be plan, apply, rollback or retire-sessions".into()),
     };
     let digest = if action == "apply" {
         Some(arg_str(args.next(), "plan digest")?)
@@ -129,6 +134,14 @@ pub fn identity_migration_cli(mut args: impl Iterator<Item = OsString>) -> CliRe
                             .into(),
                     )
                 }
+            }
+            ("retire-sessions", Some(operator), _) => {
+                let (receipt, sha) = read_json::<migration::MigrationReceipt>(&file)?;
+                let context = execution("--identity-migration", "retire-sessions", Some(&sha));
+                let report = migration::retire_source_sessions(&pool, &receipt, operator, &context)
+                    .await
+                    .map_err(explain)?;
+                print(&report)
             }
             _ => Err("invalid arguments".into()),
         }
