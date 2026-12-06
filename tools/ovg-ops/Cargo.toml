@@ -16,9 +16,9 @@ path = "src/main.rs"
 
 [dependencies]
 base64.workspace = true
-chrono.workspace = true
 getrandom = "0.2"
 hmac.workspace = true
+ovg-core.workspace = true
 ovg-pyjson = { path = "../ovg-pyjson" }
 regex = "1"
 # Same feature selection as packages/plugin-sdk/webhook-rust so feature unification is unchanged.

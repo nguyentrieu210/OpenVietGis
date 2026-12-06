@@ -1,6 +1,6 @@
 //! Job state machine (`queued` -> `running` -> `succeeded` | `failed` | `cancelled`).
 
-use chrono::{DateTime, Utc};
+use ovg_core::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -58,8 +58,8 @@ pub struct JobRecord {
     pub status: JobStatus,
     pub result: Option<Value>,
     pub error: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 impl JobRecord {
@@ -74,7 +74,7 @@ impl JobRecord {
         organization_id: Uuid,
         job_type: impl Into<String>,
     ) -> Self {
-        let now = Utc::now();
+        let now = Timestamp::now();
         Self {
             id,
             organization_id,
@@ -92,7 +92,7 @@ impl JobRecord {
             return false;
         }
         self.status = next;
-        self.updated_at = Utc::now();
+        self.updated_at = Timestamp::now();
         true
     }
 }

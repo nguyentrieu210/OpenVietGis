@@ -10,7 +10,6 @@ publish = false
 workspace = true
 
 [dependencies]
-chrono.workspace = true
 ovg-core.workspace = true
 ovg-spatial.workspace = true
 ovg-terrain.workspace = true

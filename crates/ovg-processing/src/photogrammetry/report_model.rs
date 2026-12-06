@@ -239,7 +239,8 @@ impl ReportModel {
     pub fn new(sparse_id: String, input_sha256: String, model_sha256: String, s: Sparse) -> Self {
         Self {
             schema: SCHEMA.into(),
-            created_utc: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            created_utc: ovg_core::Timestamp::now()
+                .to_rfc3339_opts(ovg_core::timestamp::SecondsFormat::Secs, true),
             sparse_id,
             input_sha256,
             model_sha256,

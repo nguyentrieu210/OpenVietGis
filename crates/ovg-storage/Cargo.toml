@@ -19,7 +19,7 @@ arrow-schema = { version = "=59.3.3", optional = true, default-features = false 
 base64.workspace = true
 getrandom = "0.2"
 chrono.workspace = true
-ovg-core.workspace = true
+ovg-core = { workspace = true, features = ["sqlx"] }
 ovg-module-sdk.workspace = true
 ovg-processing.workspace = true
 ed25519-dalek.workspace = true

@@ -9,8 +9,10 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use serde_json::{Map, Value as Json};
+use time::{Date, Month};
+
+use crate::timestamp::{SecondsFormat, Timestamp};
 
 const MAX_CHARS: usize = 500;
 const MAX_TOKENS: usize = 160;
@@ -653,35 +655,36 @@ fn stamp(x: &Value) -> Result<Stamp, ExprError> {
             total
         }
     };
-    let date = NaiveDate::from_ymd_opt(parts[0] as i32, parts[1], parts[2]);
+    let date = Month::try_from(parts[1] as u8)
+        .ok()
+        .and_then(|month| Date::from_calendar_date(parts[0] as i32, month, parts[2] as u8).ok());
     let (Some(date), true) = (date, parts[3] <= 23 && parts[4] <= 59 && parts[5] <= 59) else {
         return Err(bad());
     };
     let naive = date
-        .and_hms_opt(parts[3], parts[4], parts[5])
-        .ok_or_else(bad)?;
+        .with_hms(parts[3] as u8, parts[4] as u8, parts[5] as u8)
+        .map_err(|_| bad())?;
     let frac_ms: i64 = if sep(19, b'.') {
         let digits: String = s[20..i].chars().chain("000".chars()).take(3).collect();
         digits.parse().unwrap_or(0)
     } else {
         0
     };
-    let epoch_ms = naive.and_utc().timestamp_millis() + frac_ms - offset_minutes * 60_000;
+    let epoch_ms = naive.assume_utc().unix_timestamp() * 1000 + frac_ms - offset_minutes * 60_000;
     Ok(Stamp { parts, epoch_ms })
 }
 
 fn iso_utc(ms: i64) -> Result<Value, ExprError> {
-    let Some(dt) =
-        DateTime::<Utc>::from_timestamp_millis(ms).filter(|d| (0..=9999).contains(&d.year()))
+    let Some(at) = Timestamp::from_unix_millis(ms).filter(|t| (0..=9999).contains(&t.year()))
     else {
         return fail("Ngày ngoài phạm vi.");
     };
-    Ok(Value::Text(dt.format("%Y-%m-%dT%H:%M:%SZ").to_string()))
+    Ok(Value::Text(at.to_rfc3339_opts(SecondsFormat::Secs, true)))
 }
 
 #[must_use]
-pub fn now_rfc3339(now: DateTime<Utc>) -> String {
-    now.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+pub fn now_rfc3339(now: Timestamp) -> String {
+    now.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
 fn format_date(parts: &[u32; 6], pattern: &str) -> String {
@@ -861,7 +864,7 @@ fn call(name: &str, args: &[Ast], ctx: &Context<'_>) -> Result<Value, ExprError>
         "now" => {
             return Ok(Value::Text(
                 ctx.now
-                    .map_or_else(|| now_rfc3339(Utc::now()), str::to_owned),
+                    .map_or_else(|| now_rfc3339(Timestamp::now()), str::to_owned),
             ))
         }
         _ => {}
