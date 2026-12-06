@@ -10,6 +10,7 @@ use ovg_processing::photogrammetry::{
     geodesy::Height,
     georef::{self, CameraPrior, Gcp, Settings},
     georef_io::{self, CameraRef, Geoid, GeoidInfo, PpkOptions, PpkPriors},
+    ortho::Ground,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -389,6 +390,51 @@ pub(crate) fn completed(project: &Path, id: Uuid) -> Result<(Receipt, GeorefRequ
         return Err("INVALID_PHOTO_RECEIPT");
     }
     Ok((q, r))
+}
+/// SPEC 100: a completed run as the georeference of a dense job and its products.
+pub(crate) struct OptimizedRun {
+    pub sparse_id: Uuid,
+    pub model_sha256: String,
+    /// `model-text/` of the run: its cameras in `ground.frame`.
+    pub text: PathBuf,
+    pub ground: Ground,
+    pub georef_sha256: String,
+    pub epsg: u16,
+    pub vertical_datum: String,
+}
+pub(crate) fn optimized_run(project: &Path, id: Uuid) -> Result<OptimizedRun, &'static str> {
+    let (q, _) = completed(project, id)?;
+    let root = project.join(RUNS).join(id.to_string());
+    // georef.json must be this receipt's manifest; its digest binds dense and products to the run.
+    let manifest = georef_io::read_file(&root.join("georef.json"), 1 << 20, false).map_err(georef_io::Error::code)?;
+    if manifest != json(&q.report.manifest())? {
+        return Err("INVALID_PHOTO_RECEIPT");
+    }
+    let crs = q.report.output_crs;
+    // Like every dense preview and product, the output must be a WGS 84 / UTM zone.
+    let epsg = u16::try_from(crs.epsg)
+        .ok()
+        .filter(|e| (32601..=32660).contains(e) || (32701..=32760).contains(e))
+        .ok_or("PHOTO_DENSE_REQUIRES_UTM")?;
+    let geoid = match (crs.height == q.report.frame.height, &q.report.geoid_sha256) {
+        (true, _) => None,
+        (false, Some(sha)) => Some(Arc::new(load_geoid(project, sha)?)),
+        (false, None) => return Err("GEOREF_GEOID_MISSING"),
+    };
+    let vertical_datum = match (crs.height, &q.report.geoid_sha256) {
+        (Height::Ellipsoidal, _) => "WGS84 ellipsoidal".to_owned(),
+        (Height::Orthometric, Some(sha)) => format!("orthometric, geoid grid {sha}"),
+        (Height::Orthometric, None) => "orthometric".to_owned(),
+    };
+    Ok(OptimizedRun {
+        sparse_id: q.sparse_id,
+        model_sha256: q.model_sha256,
+        text: root.join("model-text"),
+        ground: Ground { frame: q.report.frame, crs, geoid },
+        georef_sha256: georef_io::sha256(&manifest),
+        epsg,
+        vertical_datum,
+    })
 }
 impl PriorSource {
     pub(crate) fn label(self) -> &'static str {

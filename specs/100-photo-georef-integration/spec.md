@@ -1,6 +1,6 @@
 # SPEC 100 — Photogrammetry: use the "Tối ưu camera" result downstream (Desktop)
 **Parent roadmap:** R008 Processing & Jobs, R009 Cartography & Output. Links SPEC 096 (georeferencing) to SPEC 097 (products) and SPEC 099 (report).
-**Status:** Slice 1 (report) in progress on `feat/100-photo-georef-integration`. Slice 2 (products) is specified here and not started.
+**Status:** Slice 1 (report) merged in #209. Slice 2 (products) is in progress; see [plan.md](plan.md) for its steps and PRs.
 
 ## Problem
 SPEC 096 writes an optimized model per run under `photogrammetry-optimized/<run>/`: COLMAP text in a local east/north/up (ENU) frame, `report.json` (`georef::Report`), `georef.json` (frame, output CRS, height kind, geoid SHA-256) and `request.json`. Nothing downstream reads it yet:
@@ -29,9 +29,25 @@ SPEC 096 writes an optimized model per run under `photogrammetry-optimized/<run>
 - **FR-009** UI: the report panel lists the optimized runs of the current sparse model; choosing one sends `optimizedId` and no alignment or product.
 
 ## Functional requirements — slice 2: products (not started)
-- **FR-010** A dense job can take an optimized run instead of a GCP alignment. It undistorts the images with the optimized intrinsics and poses, writes the cloud in the run's ENU frame, and records the run id and the `georef.json` SHA-256 in `DenseReceipt`.
-- **FR-011** Products from such a dense receipt convert every point with `Frame::from_local(output_crs, xyz, geoid)`. This applies to the DSM and DTM rasters, the ortho, the LAS/LAZ and the contours, and replaces the similarity transform. The geoid grid must match the recorded SHA-256, otherwise `GEOREF_GEOID_MISMATCH`.
-- **FR-012** `products.json` and the report record the run id, the output EPSG, the height kind and the geoid SHA-256.
+- **FR-010** A dense job can take an optimized run instead of a GCP alignment.
+  - It takes exactly one of the two; otherwise it fails with `PHOTO_DENSE_SOURCE_CONFLICT`.
+  - It densifies the flight's undistorted images with the run's cameras and converts the cloud point by point into the output CRS (FR-011).
+  - It records four things in `DenseReceipt`: the run id, the `georef.json` SHA-256, the whole-metre origin of the converted cloud and the SHA-256 of the run's `cameras.txt`/`images.txt` it read. `georef.json` must be the manifest of the run's receipt.
+  - Limits of this slice:
+    - The run must keep PINHOLE cameras. A run with freed distortion would need the images undistorted again (`PHOTO_OPTIMIZED_DISTORTION_UNSUPPORTED`).
+    - The output CRS must be a WGS 84 / UTM zone, as for every dense preview (`PHOTO_DENSE_REQUIRES_UTM`).
+- **FR-011** Products from such a dense receipt use a cloud that was converted point by point with `Frame::from_local(output_crs, xyz, geoid)`. This replaces the similarity transform.
+  - The DSM, DTM, LAS/LAZ and contours read that cloud through a translation.
+  - The ortho, both preview and product, maps each grid point back into the run's cameras with `Frame::to_local`.
+  - Products refuse a run whose cameras no longer match the digest in `DenseReceipt` (`PHOTO_MODEL_MISMATCH`).
+  - The geoid grid is loaded by its recorded SHA-256. A missing or altered grid is refused with `GEOREF_GEOID_MISSING`.
+  - Textured 3D models still require a GCP alignment (`PHOTO_MODEL_REQUIRES_GCP_ALIGNMENT`).
+- **FR-012** `products.json` records the following:
+  - the run id and the `georef.json` SHA-256 (`optimized`);
+  - the output EPSG;
+  - the vertical datum, which carries the height kind and the geoid SHA-256.
+
+  The report shows them in step 2d.
 
 ## Success criteria
 - **SC-001** A unit test builds the report sections from a synthetic `georef::Report` and request, and checks every mapped value against the input by hand: residuals, RMSE, CRS, calibration and camera-prior RMSE.

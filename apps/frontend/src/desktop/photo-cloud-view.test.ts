@@ -4,7 +4,9 @@ const pts:CloudPoint[]=[[0,0,0,255,0,0],[2,0,0,0,255,0],[0,0,2,0,0,255],[0,1,0,2
 describe("SPEC 081 sampled native point cloud",()=>{
  it("rejects malformed or over-budget native payloads",()=>{
   expect(validateCloudPreview({frame:"local reconstruction",points:pts,total:100}).points).toEqual(pts);
-  for(const raw of [null,{frame:"WGS84",points:pts,total:4},{frame:"local reconstruction",points:pts,total:3},
+  // SPEC 100: an optimized run's cloud arrives in its product CRS.
+  expect(validateCloudPreview({frame:"EPSG:32648",points:pts,total:4}).frame).toBe("EPSG:32648");
+  for(const raw of [null,{frame:"WGS84",points:pts,total:4},{frame:"EPSG:32648x",points:pts,total:4},{frame:"local reconstruction",points:pts,total:3},
    {frame:"local reconstruction",points:[[0,0,NaN,0,0,0]],total:1},
    {frame:"local reconstruction",points:[[0,0,0,256,0,0]],total:1},
    {frame:"local reconstruction",points:[],total:3},

@@ -158,7 +158,7 @@ pub async fn desktop_photo_report(
         let (mut dsm, mut overview) = (None, None);
         if let Some(pid) = product_id {
             let (proot, p) = product(&project, pid)?;
-            if Some(p.alignment_id) != alignment_id || p.model_sha256 != sparse.model_sha256 {
+            if p.alignment_id != alignment_id || p.model_sha256 != sparse.model_sha256 {
                 return Err("PHOTO_MODEL_MISMATCH");
             }
             let g = grid(&p.grid);

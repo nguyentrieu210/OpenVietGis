@@ -28,7 +28,8 @@ function host():Host {
 // Deliberately not a general invoke facade. All exposed calls are typed and bounded by Rust.
 export type PhotoGcpDraft={version:1;model_sha256:string;epsg:string;datum:string;threshold:string;marks:{id:string;role:"control"|"checkpoint";target:[number|null,number|null,number|null];sigma_m:number|null;images:{view_id:number;pixel:[number,number];sigma_px:number}[]}[]};
 export type PhotoCamera={id:number;name:string;width:number;height:number};
-export type PhotoProduct={job_id:string;alignment_id:string;model_sha256:string;epsg:number;vertical_datum:string;grid:PhotoDenseGrid;cloud_sha256:string;cloud_bytes:number;points:number;dsm_sha256:string};
+// SPEC 100: a dense product comes from a GCP alignment or a "Tối ưu camera" run (optimized_id, its georef.json digest and the cloud origin).
+export type PhotoProduct={job_id:string;alignment_id:string|null;optimized_id?:string|null;georef_sha256?:string|null;cloud_offset?:[number,number,number]|null;cameras_sha256?:string|null;model_sha256:string;epsg:number;vertical_datum:string;grid:PhotoDenseGrid;cloud_sha256:string;cloud_bytes:number;points:number;dsm_sha256:string};
 export type PhotoCloudPreview={frame:string;points:[number,number,number,number,number,number][];total:number};
 export type PhotoDenseGrid={origin_x:number;origin_y:number;gsd:number;width:number;height:number;min_coverage:number};
 export type PhotoCheckpointResidual={id:string;delta_m:[number,number,number];distance_m:number};
@@ -59,7 +60,7 @@ export type PhotoModelReceipt={version:1;job_id:string;product_id:string;parent_
 export type PhotoModelProgress={stage:number;completed:number;total:number};
 export type PhotoProductOptions={dsm_gsd:number;ortho_gsd:number|null;dtm:boolean;contour_interval_m:number|null;las:boolean;ply:boolean};
 export type PhotoProductFile={kind:string;file:string;bytes:number;sha256:string;gsd?:number;width?:number;height?:number;extent:[number,number,number,number];coverage?:number;points?:number;features?:number};
-export type PhotoProductRun={job_id:string;product_id:string;manifest:{version:number;epsg:number;vertical_datum:string;crs_wkt:string;options:PhotoProductOptions;products:PhotoProductFile[];contours_geojson:boolean}};
+export type PhotoProductRun={job_id:string;product_id:string;manifest:{version:number;epsg:number;vertical_datum:string;crs_wkt:string;options:PhotoProductOptions;products:PhotoProductFile[];contours_geojson:boolean;optimized?:{id:string;georef_sha256:string}}};
 export type DisplayKey={x:number;y:number;width:number;height:number};
 export type WorkspaceDisplay={key:DisplayKey;name:string;scale:number;current:boolean};
 export type DetachedPayload={title:string;project:string;mode:string;status:string};

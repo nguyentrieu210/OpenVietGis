@@ -390,8 +390,8 @@ fn flight_code(
     fallback: &'static str,
 ) -> &'static str {
     use ovg_processing::photogrammetry::{
-        autotune, cloud_dsm, cuda_candidate as cuda, flight::Error as F, hardware,
-        local_worker as cpu,
+        autotune, cloud_dsm, colmap_bin, cuda_candidate as cuda, flight::Error as F, frame_cloud,
+        hardware, local_worker as cpu,
     };
     match e {
         F::Unsupported
@@ -416,6 +416,9 @@ fn flight_code(
         F::Registration => "PHOTO_REGISTRATION_FAILED",
         F::AmbiguousModel => "PHOTO_AMBIGUOUS_MODEL",
         F::Surface(cloud_dsm::Error::Coverage) => "PHOTO_DSM_COVERAGE",
+        // SPEC 100: freed distortion needs re-undistorted images; a cloud too far from its origin for float32.
+        F::Model(colmap_bin::Error::Distortion) => "PHOTO_OPTIMIZED_DISTORTION_UNSUPPORTED",
+        F::Cloud(frame_cloud::Error::Extent) => "PHOTO_CLOUD_EXTENT_LIMIT",
         _ => fallback,
     }
 }
@@ -655,27 +658,39 @@ pub fn desktop_photo_dense_status(window:WebviewWindow,host:State<'_,Host>,handl
  Ok(s.as_ref().filter(|v|v.handle==handle&&v.id==id&&v.kind==JobKind::Dense).map(|v|SparseProgress{phase:v.phase.load(Ordering::Acquire),completed:v.completed.load(Ordering::Acquire),total:v.total_files.load(Ordering::Acquire)}))
 }
 #[tauri::command]
-pub async fn desktop_photo_dense(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,id:Uuid,alignment_id:Uuid,grid:DenseGrid)->Reply<RenderReceipt>{
+pub async fn desktop_photo_dense(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,id:Uuid,alignment_id:Option<Uuid>,optimized_id:Option<Uuid>,grid:DenseGrid)->Reply<RenderReceipt>{
  crate::run(window,host.inner().clone(),move|h|{
- #[cfg(not(target_os="linux"))]{let _=(h,handle,id,alignment_id,grid);return Err("PHOTO_DENSE_UNSUPPORTED_PLATFORM");}
+ #[cfg(not(target_os="linux"))]{let _=(h,handle,id,alignment_id,optimized_id,grid);return Err("PHOTO_DENSE_UNSUPPORTED_PLATFORM");}
  #[cfg(target_os="linux")]{
  use ovg_processing::photogrammetry::{flight::{self,Stage},cuda_candidate,cloud_dsm,fused_ply,ortho};
  // Explicit operator qualification of pinned image, physical device, quota
  // and exclusive GPU allocation is mandatory. Never select a GPU from IPC.
  let(image_id,gpu_uuid)=cuda_provider_configuration().map_err(|_|"PHOTO_DENSE_PROVIDER_NOT_QUALIFIED")?;
  let project=h.photo_project_dir(handle)?;let guard=acquire(handle,id,JobKind::Dense)?;let job=&guard.0;
- let aroot=alignment_path(&project,alignment_id)?;
+ // One georeference per dense job: a GCP alignment or a "Tối ưu camera" run (SPEC 100).
+ let(gcp,run)=match(alignment_id,optimized_id){
+ (Some(aid),None)=>{let aroot=alignment_path(&project,aid)?;
  let a:AlignmentReceipt=read_json(&aroot.join("receipt.json"),ALIGNMENT_RECEIPT_LIMIT)?;
- if a.job_id!=alignment_id{return Err("INVALID_PHOTO_RECEIPT");}
+ if a.job_id!=aid{return Err("INVALID_PHOTO_RECEIPT");}
  let q:GcpFile=read_json(&aroot.join("gcp.json"),2<<20)?;
- let sparse=sparse_receipt(&project,a.sparse_id)?;
+ if q.model_sha256!=a.model_sha256{return Err("PHOTO_MODEL_MISMATCH");}
+ (Some((a,q)),None)}
+ (None,Some(oid))=>(None,Some(georef::optimized_run(&project,oid)?)),
+ _=>return Err("PHOTO_DENSE_SOURCE_CONFLICT"),
+ };
+ let(sparse_id,model_sha256,epsg,vertical_datum)=match(&gcp,&run){
+ (Some((a,_)),_)=>(a.sparse_id,a.model_sha256.clone(),a.epsg,a.vertical_datum.clone()),
+ (_,Some(o))=>(o.sparse_id,o.model_sha256.clone(),o.epsg,o.vertical_datum.clone()),
+ _=>return Err("INVALID_PHOTO_RECEIPT"),
+ };
+ let sparse=sparse_receipt(&project,sparse_id)?;
  let dataset=read_dataset(&project)?.ok_or("PHOTO_DATASET_REQUIRED")?;
- if dataset.manifest_sha256!=sparse.input_sha256||a.model_sha256!=sparse.model_sha256||q.model_sha256!=a.model_sha256{return Err("PHOTO_MODEL_MISMATCH");}
+ if dataset.manifest_sha256!=sparse.input_sha256||model_sha256!=sparse.model_sha256{return Err("PHOTO_MODEL_MISMATCH");}
  let pixels=u64::from(grid.width)*u64::from(grid.height);
  if pixels==0||pixels>16_000_000||![grid.origin_x,grid.origin_y,grid.gsd,grid.min_coverage].iter().all(|v|v.is_finite())||grid.gsd<=0.||
  grid.min_coverage<=0.||grid.min_coverage>1.{return Err("INVALID_GRID");}
- let root=project.join("photogrammetry-reconstruction").join(a.sparse_id.to_string());
- let aligned=qualify_gcp(&root,&sparse,&q,&job.cancel)?;
+ let root=project.join("photogrammetry-reconstruction").join(sparse_id.to_string());
+ let aligned=match&gcp{Some((_,q))=>Some(qualify_gcp(&root,&sparse,q,&job.cancel)?),None=>None};
  let telemetry=photo_telemetry(&project)?;
  let f=while_open(&h,handle,&job.cancel,||flight::reopen_saved_flight(&root,&sparse.input_sha256,&sparse.model_sha256,sparse.registered,dataset.count,dataset.bytes,telemetry,pixels,&job.cancel)
  .map_err(|e|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else{eprintln!("photo resume failed: {e:?}");flight_code(&e,"PHOTO_MODEL_REOPEN_FAILED")}))?;
@@ -697,18 +712,32 @@ pub async fn desktop_photo_dense(window:WebviewWindow,host:State<'_,Host>,handle
  let stage=tempfile::Builder::new().prefix(".dense-preview-").tempdir_in(&previews).map_err(|_|"STORAGE_UNAVAILABLE")?;
  let output=stage.path().join("result");
  if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
- let q=while_open(&h,handle,&job.cancel,||flight::reconstruct_dense(&f,&aligned,&work.join("worker"),&work.join("dem.raw"),&output,g,&gpu,8,cache_gib,surface,&job.cancel,
- |stage,n,total|{if h.generation(handle).is_err(){job.cancel.store(true,Ordering::Release);}
+ let progress=|stage:Stage,n:u64,total:u64|{if h.generation(handle).is_err(){job.cancel.store(true,Ordering::Release);}
  job.phase.store(match stage{Stage::Dense=>1,Stage::Surface=>2,Stage::Render=>3,Stage::Complete=>4,_=>0},Ordering::Release);
- job.completed.store(n,Ordering::Release);job.total_files.store(total,Ordering::Release);}))
- .map_err(|e|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else{eprintln!("photo dense failed: {e:?}");flight_code(&e,"PHOTO_DENSE_FAILED")})?;
- if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
+ job.completed.store(n,Ordering::Release);job.total_files.store(total,Ordering::Release);};
+ let failed=|e:flight::Error|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else{eprintln!("photo dense failed: {e:?}");flight_code(&e,"PHOTO_DENSE_FAILED")};
+ let base=|cloud_sha256:String,cloud_path:&std::path::Path,points:u64,dsm_sha256:String|->Result<DenseReceipt,&'static str>{Ok(DenseReceipt{job_id:id,alignment_id,optimized_id,
+ georef_sha256:None,cloud_offset:None,cameras_sha256:None,model_sha256:model_sha256.clone(),epsg,vertical_datum:vertical_datum.clone(),grid:grid.clone(),cloud_sha256,
+ cloud_bytes:fs::metadata(cloud_path).map_err(|_|"INVALID_CLOUD")?.len(),points,dsm_sha256})};
+ let(product,mosaic)=match(&aligned,&run){
+ (Some(aligned),_)=>{
+ let q=while_open(&h,handle,&job.cancel,||flight::reconstruct_dense(&f,aligned,&work.join("worker"),&work.join("dem.raw"),&output,g,&gpu,8,cache_gib,surface,&job.cancel,progress)).map_err(failed)?;
  let cloud_path=work.join("worker/dense/fused.ply");
  let cloud_sha256=flight::cloud_fingerprint(&cloud_path,cloud.max_bytes,&job.cancel).map_err(|_|"INVALID_CLOUD")?;
- let product=DenseReceipt{job_id:id,alignment_id,model_sha256:sparse.model_sha256.clone(),epsg:a.epsg,vertical_datum:a.vertical_datum.clone(),grid:grid.clone(),
- cloud_sha256,cloud_bytes:fs::metadata(&cloud_path).map_err(|_|"INVALID_CLOUD")?.len(),points:q.cloud.count,dsm_sha256:q.dsm.receipt.sha256.clone()};
+ (base(cloud_sha256,&cloud_path,q.cloud.count,q.dsm.receipt.sha256.clone())?,q.mosaic)}
+ (None,Some(o))=>{
+ // The cloud is stored in the product CRS relative to a whole-metre origin, beside the worker.
+ let cloud_path=work.join("cloud.ply");
+ let q=while_open(&h,handle,&job.cancel,||flight::reconstruct_dense_optimized(&f,&o.text,&o.ground,&work.join("worker"),&cloud_path,&work.join("dem.raw"),&output,g,&gpu,8,cache_gib,surface,&job.cancel,progress)).map_err(failed)?;
+ // Nothing reads the ENU worker cloud or its depth maps again; failing to remove them only costs disk.
+ let _=fs::remove_dir_all(work.join("worker"));
+ let product=DenseReceipt{georef_sha256:Some(o.georef_sha256.clone()),cloud_offset:Some(q.alignment.offset),cameras_sha256:Some(q.cameras_sha256.clone()),..base(q.sha256.clone(),&cloud_path,q.converted.count,q.dsm.sha256.clone())?};
+ (product,q.mosaic)}
+ _=>return Err("INVALID_PHOTO_RECEIPT"),
+ };
+ if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
  write_new(&work.join("product.json"),&serde_json::to_vec(&product).map_err(|_|"INVALID_PHOTO_RECEIPT")?)?;
- let receipt=RenderReceipt{job_id:id,result:prepared_render::Receipt{revision:q.mosaic.revision,tiles:q.mosaic.tiles,pixels:q.mosaic.pixels,covered:q.mosaic.covered,written_bytes:q.mosaic.written_bytes,epsg:a.epsg}};
+ let receipt=RenderReceipt{job_id:id,result:prepared_render::Receipt{revision:mosaic.revision,tiles:mosaic.tiles,pixels:mosaic.pixels,covered:mosaic.covered,written_bytes:mosaic.written_bytes,epsg}};
  write_new(&output.join("preview.json"),&serde_json::to_vec(&receipt).map_err(|_|"INVALID_PHOTO_RECEIPT")?)?;
  let dest=previews.join(id.to_string());if dest.exists()||kept.exists(){return Err("PHOTO_JOB_EXISTS");}
  fs::rename(&work,&kept).map_err(|_|"STORAGE_UNAVAILABLE")?;
@@ -718,7 +747,15 @@ pub async fn desktop_photo_dense(window:WebviewWindow,host:State<'_,Host>,handle
  }).await
 }
 #[derive(Clone,Serialize,serde::Deserialize)]#[serde(deny_unknown_fields)]
-pub struct DenseReceipt{pub job_id:Uuid,pub alignment_id:Uuid,pub model_sha256:String,pub epsg:u16,pub vertical_datum:String,pub grid:DenseGrid,pub cloud_sha256:String,pub cloud_bytes:u64,pub points:u64,pub dsm_sha256:String}
+pub struct DenseReceipt{pub job_id:Uuid,pub alignment_id:Option<Uuid>,
+ /// SPEC 100: the "Tối ưu camera" run, the SHA-256 of its georef.json, the
+ /// whole-metre origin that `cloud.ply` (product CRS) is stored relative to and
+ /// the digest of the run's cameras (`flight::text_views`) the cloud was made with.
+ #[serde(default)]pub optimized_id:Option<Uuid>,#[serde(default)]pub georef_sha256:Option<String>,#[serde(default)]pub cloud_offset:Option<[f64;3]>,
+ #[serde(default)]pub cameras_sha256:Option<String>,
+ pub model_sha256:String,pub epsg:u16,pub vertical_datum:String,pub grid:DenseGrid,pub cloud_sha256:String,pub cloud_bytes:u64,pub points:u64,pub dsm_sha256:String}
+/// The dense cloud of a receipt: the worker's local-frame cloud, or the product-CRS cloud of an optimized run.
+pub(crate) fn cloud_path(root:&std::path::Path,p:&DenseReceipt)->PathBuf{if p.optimized_id.is_some(){root.join("cloud.ply")}else{root.join("worker/dense/fused.ply")}}
 fn dense_root(project:&std::path::Path,id:Uuid)->Result<PathBuf,&'static str>{
  let base=project.join("photogrammetry-dense");let root=base.join(id.to_string());
  for p in [&base,&root]{if !fs::symlink_metadata(p).map_err(|_|"INVALID_PHOTO_ROOT")?.file_type().is_dir(){return Err("INVALID_PHOTO_ROOT");}}Ok(root)
@@ -726,8 +763,11 @@ fn dense_root(project:&std::path::Path,id:Uuid)->Result<PathBuf,&'static str>{
 fn product(project:&std::path::Path,id:Uuid)->Result<(PathBuf,DenseReceipt),&'static str>{
  let root=dense_root(project,id)?;
  let p:DenseReceipt=read_json(&root.join("product.json"),65536)?;
+ let optimized=p.optimized_id.is_some();
  if p.job_id!=id||p.cloud_bytes==0||p.cloud_bytes>8<<30||p.points==0||p.points>100_000_000||
- u64::from(p.grid.width)*u64::from(p.grid.height)>16_000_000||p.grid.width==0||p.grid.height==0{return Err("INVALID_PHOTO_RECEIPT");}
+ u64::from(p.grid.width)*u64::from(p.grid.height)>16_000_000||p.grid.width==0||p.grid.height==0||
+ optimized==p.alignment_id.is_some()||optimized!=p.georef_sha256.is_some()||optimized!=p.cloud_offset.is_some()||optimized!=p.cameras_sha256.is_some()||
+ p.cloud_offset.is_some_and(|o|!o.iter().all(|v|v.is_finite())){return Err("INVALID_PHOTO_RECEIPT");}
  // A dense receipt is usable only after its map preview was published.
  let preview=project.join("photogrammetry-preview").join(id.to_string()).join("preview.json");
  if !fs::symlink_metadata(&preview).map_err(|_|"INVALID_PREVIEW")?.file_type().is_file(){return Err("INVALID_PREVIEW");}
@@ -782,21 +822,29 @@ pub async fn desktop_photo_export_products(window:WebviewWindow,host:State<'_,Ho
  write_new(&stage.path().join("tileset.json"),&manifest)?;
  }drop(z);
  if dtm{
- let aroot=alignment_path(&project,p.alignment_id)?;
+ // An optimized run's cloud is already in the product CRS, relative to `cloud_offset` (SPEC 100).
+ let alignment=match(p.alignment_id,p.cloud_offset){
+ (None,Some(offset))=>ovg_processing::photogrammetry::colmap_model::Alignment::translation(offset),
+ (Some(aid),None)=>{
+ let aroot=alignment_path(&project,aid)?;
  let a:AlignmentReceipt=read_json(&aroot.join("receipt.json"),ALIGNMENT_RECEIPT_LIMIT)?;
  let q:GcpFile=read_json(&aroot.join("gcp.json"),2<<20)?;
- if a.job_id!=p.alignment_id||a.model_sha256!=p.model_sha256||q.epsg!=p.epsg||q.vertical_datum!=p.vertical_datum{return Err("PHOTO_MODEL_MISMATCH");}
+ if a.job_id!=aid||a.model_sha256!=p.model_sha256||q.epsg!=p.epsg||q.vertical_datum!=p.vertical_datum{return Err("PHOTO_MODEL_MISMATCH");}
  let sparse=sparse_receipt(&project,a.sparse_id)?;
- let aligned=qualify_gcp(&project.join("photogrammetry-reconstruction").join(a.sparse_id.to_string()),&sparse,&q,&job.cancel)?;
+ qualify_gcp(&project.join("photogrammetry-reconstruction").join(a.sparse_id.to_string()),&sparse,&q,&job.cancel)?.transform()}
+ _=>return Err("INVALID_PHOTO_RECEIPT"),
+ };
  let raw=stage.path().join("dtm.raw");
  let cloud=fused_ply::Policy{max_points:100_000_000,max_bytes:p.cloud_bytes,max_abs_coordinate:1e7};
- let r=flight::verified_cloud_dtm(&aligned,&root.join("worker/dense/fused.ply"),&p.cloud_sha256,g,
+ let r=flight::verified_cloud_dtm(alignment,&cloud_path(&root,&p),&p.cloud_sha256,g,
  cloud_dsm::Policy{cloud,min_points:1,min_coverage:0.01,max_work_bytes:768<<20,min_z:-10000.,max_z:10000.},
  pmf::Policy{max_radius:8,initial_threshold_m:0.2,slope:0.2,max_threshold_m:2.,max_work_bytes:768<<20,max_cell_passes:n*16},&raw,&job.cancel).map_err(|_|"DTM_INSUFFICIENT_SUPPORT")?;
  let z=read_z(&raw,&r.sha256)?;write_new(&stage.path().join("DTM.tif"),&geotiff::elevation(g,p.epsg,&z,128<<20).map_err(|_|"INVALID_SURFACE")?)?;
  fs::remove_file(raw).map_err(|_|"STORAGE_UNAVAILABLE")?;
  }
- let meta=serde_json::json!({"product":p,"dtm_candidate":dtm,"terrain_tiles_candidate":tiles,"horizontal_crs_only":true,"vertical_datum_user_declared":true,"point_cloud_frame":"local reconstruction","nodata":"NaN"});
+ let optimized=p.optimized_id.is_some();
+ let frame=if optimized{"product CRS"}else{"local reconstruction"};
+ let meta=serde_json::json!({"product":p,"dtm_candidate":dtm,"terrain_tiles_candidate":tiles,"horizontal_crs_only":true,"vertical_datum_user_declared":!optimized,"point_cloud_frame":frame,"nodata":"NaN"});
  write_new(&stage.path().join("metadata.json"),&serde_json::to_vec_pretty(&meta).map_err(|_|"INVALID_PHOTO_RECEIPT")?)?;
  if stop()||dest.exists(){return Err("CANCELLED");}
  fs::rename(stage.path(),&dest).map_err(|_|"STORAGE_UNAVAILABLE")?;
@@ -835,14 +883,16 @@ pub async fn desktop_photo_cloud_preview(window:WebviewWindow,host:State<'_,Host
  crate::run(window,host.inner().clone(),move|h|{
  use ovg_processing::photogrammetry::{flight,fused_ply};
  let project=h.photo_project_dir(handle)?;let(root,p)=product(&project,product_id)?;
- let path=root.join("worker/dense/fused.ply");let cancel=AtomicBool::new(false);
+ let path=cloud_path(&root,&p);let cancel=AtomicBool::new(false);
+ // An optimized run's cloud is shown in the product CRS, its stored offset added back.
+ let(frame,o)=match p.cloud_offset{Some(o)=>(format!("EPSG:{}",p.epsg),o),None=>("local reconstruction".to_owned(),[0.;3])};
  if flight::cloud_fingerprint(&path,p.cloud_bytes,&cancel).map_err(|_|"INVALID_CLOUD")?!=p.cloud_sha256{return Err("INVALID_CLOUD");}
  let stride=p.points.div_ceil(20000).max(1);let mut total=0u64;let mut points=Vec::new();
  fused_ply::visit_rgb(File::open(&path).map_err(|_|"INVALID_CLOUD")?,fused_ply::Policy{max_points:p.points,max_bytes:p.cloud_bytes,max_abs_coordinate:1e7},||h.generation(handle).is_err(),|xyz,rgb|{
- if total%stride==0&&points.len()<20000{points.push([xyz[0],xyz[1],xyz[2],f64::from(rgb[0]),f64::from(rgb[1]),f64::from(rgb[2])]);}total+=1;Ok(())
+ if total%stride==0&&points.len()<20000{points.push([xyz[0]+o[0],xyz[1]+o[1],xyz[2]+o[2],f64::from(rgb[0]),f64::from(rgb[1]),f64::from(rgb[2])]);}total+=1;Ok(())
  }).map_err(|_|"INVALID_CLOUD")?;
  if total!=p.points||flight::cloud_fingerprint(&path,p.cloud_bytes,&cancel).map_err(|_|"INVALID_CLOUD")?!=p.cloud_sha256{return Err("INVALID_CLOUD");}
- h.generation(handle)?;Ok(CloudPreview{frame:"local reconstruction".into(),points,total})
+ h.generation(handle)?;Ok(CloudPreview{frame,points,total})
  }).await
 }
 /// One bounded, offline DSM terrain model, using the same GLB encoder as
@@ -946,16 +996,18 @@ pub(crate) fn model_source(project:&std::path::Path,product_id:Uuid,cancel:&Atom
  use ovg_processing::photogrammetry::{flight,model3d,ortho};
  use sha2::{Sha256,Digest};
  let(root,p)=product(project,product_id)?;
+ // shortcut: textured models place cameras by a similarity, so an optimized run (SPEC 100) is refused until model3d takes ortho::Ground.
+ let aid=p.alignment_id.ok_or("PHOTO_MODEL_REQUIRES_GCP_ALIGNMENT")?;
  let n=u64::from(p.grid.width)*u64::from(p.grid.height);
  let path=root.join("dem.raw");let meta=fs::symlink_metadata(&path).map_err(|_|"INVALID_SURFACE")?;
  if !meta.file_type().is_file()||meta.len()!=n*4{return Err("INVALID_SURFACE");}
  let mut b=Vec::with_capacity(n as usize*4);File::open(path).map_err(|_|"INVALID_SURFACE")?.take(n*4+1).read_to_end(&mut b).map_err(|_|"INVALID_SURFACE")?;
  if b.len()as u64!=n*4||format!("{:x}",Sha256::digest(&b))!=p.dsm_sha256{return Err("INVALID_SURFACE");}
  let z=b.chunks_exact(4).map(|q|f32::from_le_bytes([q[0],q[1],q[2],q[3]])).collect();drop(b);
- let aroot=alignment_path(project,p.alignment_id)?;
+ let aroot=alignment_path(project,aid)?;
  let a:AlignmentReceipt=read_json(&aroot.join("receipt.json"),ALIGNMENT_RECEIPT_LIMIT)?;
  let q:GcpFile=read_json(&aroot.join("gcp.json"),2<<20)?;
- if a.job_id!=p.alignment_id||a.model_sha256!=p.model_sha256||q.epsg!=p.epsg||q.vertical_datum!=p.vertical_datum{return Err("PHOTO_MODEL_MISMATCH");}
+ if a.job_id!=aid||a.model_sha256!=p.model_sha256||q.epsg!=p.epsg||q.vertical_datum!=p.vertical_datum{return Err("PHOTO_MODEL_MISMATCH");}
  let sparse=sparse_receipt(project,a.sparse_id)?;
  let sroot=project.join("photogrammetry-reconstruction").join(a.sparse_id.to_string());
  let aligned=qualify_gcp(&sroot,&sparse,&q,cancel)?;
