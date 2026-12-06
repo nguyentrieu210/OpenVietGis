@@ -11,6 +11,16 @@ type R<T> = Result<T, &'static str>;
 /// Shared engine row bound per input side (`processing::ROWS`).
 pub const MAX_FEATURES: usize = 128;
 const MAX_PREVIEW: usize = 2 * 1024 * 1024;
+/// What `Request` can parameterize here: it carries only a buffer distance and a dissolve field.
+const LOCAL: [AlgorithmId; 7] = [
+    AlgorithmId::Buffer,
+    AlgorithmId::Clip,
+    AlgorithmId::Dissolve,
+    AlgorithmId::Difference,
+    AlgorithmId::Intersection,
+    AlgorithmId::Union,
+    AlgorithmId::SpatialJoin,
+];
 
 #[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -55,7 +65,7 @@ pub fn registry() -> Value {
         ovg_mobile_engine::algorithm_registry()
             .into_iter()
             .map(|a| {
-                let enabled = a.id != AlgorithmId::Reproject;
+                let enabled = LOCAL.contains(&a.id);
                 let model = if a.id == AlgorithmId::Buffer { "EPSG:3857 projected metres (not ground distance), at most 10 km" } else { "EPSG:4326 planar XY" };
                 let mut v = json!({
                     "id": a.id, "enabled": enabled, "name": a.name,
@@ -65,6 +75,8 @@ pub fn registry() -> Value {
                 });
                 if a.id == AlgorithmId::Reproject {
                     v["reason"] = json!("CANONICAL_WGS84_STORAGE");
+                } else if !enabled {
+                    v["reason"] = json!("DESKTOP_PARAMETERS_UNSUPPORTED");
                 }
                 v
             })
@@ -104,6 +116,7 @@ pub fn execute(req: &Request, left: &[Input], right: &[Input], cancel: &AtomicBo
     }
     let params = match req.operation {
         AlgorithmId::Reproject => return Err("CANONICAL_WGS84_STORAGE"),
+        op if !LOCAL.contains(&op) => return Err("DESKTOP_PARAMETERS_UNSUPPORTED"),
         AlgorithmId::Buffer => {
             let d = req.distance.filter(|d| d.is_finite() && *d > 0.).ok_or("INVALID_DISTANCE")?;
             json!({"distance_meters": d, "quad_segs": 8})
@@ -223,11 +236,17 @@ mod tests {
         r.distance = Some(1.);
         assert_eq!(execute(&r, &a, &a, &c).unwrap_err(), "UNEXPECTED_DISTANCE");
         assert!(execute(&req(AlgorithmId::Clip), &a, &[], &c).is_err());
+        assert_eq!(execute(&req(AlgorithmId::Kmeans), &a, &[], &c).unwrap_err(), "DESKTOP_PARAMETERS_UNSUPPORTED");
         c.store(true, Ordering::Release);
         assert_eq!(execute(&req(AlgorithmId::Dissolve), &a, &[], &c).unwrap_err(), "CANCELLED");
         let reg = registry();
-        assert_eq!(reg.as_array().unwrap().len(), 8);
-        assert!(reg.as_array().unwrap().iter().any(|v| v["id"] == "reproject" && v["enabled"] == false && v["reason"] == "CANONICAL_WGS84_STORAGE"));
+        let reg = reg.as_array().unwrap();
+        assert_eq!(reg.len(), ovg_mobile_engine::algorithm_registry().len());
+        let enabled: Vec<_> = reg.iter().filter(|v| v["enabled"] == true).map(|v| v["id"].clone()).collect();
+        assert_eq!(enabled.len(), LOCAL.len());
+        assert!(LOCAL.iter().all(|a| enabled.contains(&json!(a))));
+        assert!(reg.iter().all(|v| v["enabled"] == true || v["reason"].is_string()));
+        assert!(reg.iter().any(|v| v["id"] == "reproject" && v["enabled"] == false && v["reason"] == "CANONICAL_WGS84_STORAGE"));
         let mut big = req(AlgorithmId::Buffer);
         big.left = vec![FeatureRef { layer: "root".into(), feature: Uuid::new_v4() }; MAX_FEATURES + 1];
         assert_eq!(big.validate().unwrap_err(), "PROCESSING_INPUT_LIMIT");
