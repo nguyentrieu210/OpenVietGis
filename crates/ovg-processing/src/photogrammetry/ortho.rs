@@ -22,6 +22,29 @@ pub enum Error {
     Limit,
     Cancelled,
 }
+/// SPEC 100: cameras of a "Tối ưu camera" run stay in its local east/north/up
+/// frame, which no similarity relates to a map projection. Each grid point goes
+/// back to that frame exactly before it is projected.
+#[derive(Clone)]
+pub struct Ground {
+    pub frame: super::geodesy::Frame,
+    /// CRS and height kind of the grid and its surface heights.
+    pub crs: super::geodesy::Crs,
+    pub geoid: Option<std::sync::Arc<super::georef_io::Geoid>>,
+}
+impl Ground {
+    /// Grid point (x, y, surface height) in the cameras' frame.
+    pub fn to_cameras(&self, p: [f64; 3]) -> Option<[f64; 3]> {
+        let g = self.geoid.as_deref().map(super::georef_io::Geoid::grid);
+        let (v, _) = self.frame.to_local(self.crs, p, g.as_ref()).ok()?;
+        Some(v)
+    }
+    /// Point of the cameras' frame in the grid CRS.
+    pub fn to_grid(&self, v: [f64; 3]) -> Option<[f64; 3]> {
+        let g = self.geoid.as_deref().map(super::georef_io::Geoid::grid);
+        self.frame.from_local(self.crs, v, g.as_ref()).ok()
+    }
+}
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
@@ -106,6 +129,7 @@ impl Renderer {
         grid: Grid,
         dem: &[f32],
         images: &[Image<'_>],
+        ground: Option<&Ground>,
         max_output_bytes: u64,
         max_samples: u64,
         cancel: &std::sync::atomic::AtomicBool,
@@ -129,7 +153,7 @@ impl Renderer {
                         if i % 128 == 0 && cancel.load(Ordering::Acquire) {
                             return Err(Error::Cancelled);
                         }
-                        render_pixel(grid, dem[index], images, index, pixel);
+                        render_pixel(grid, dem[index], images, ground, index, pixel);
                     }
                     Ok(())
                 })
@@ -142,18 +166,20 @@ impl Renderer {
 }
 /// Output RGBA in row-major order, alpha=0 on missing surface or image support.
 /// Pixel centers use north-up grid origin. Finite DEM elevations in the same
-/// metric frame as cameras are required; NaN means no data.
+/// metric frame as cameras are required, or `ground` mapping them into it;
+/// NaN means no data.
 pub fn render(
     grid: Grid,
     dem: &[f32],
     images: &[Image<'_>],
+    ground: Option<&Ground>,
     max_output_bytes: u64,
     max_samples: u64,
 ) -> Result<Vec<u8>, Error> {
     let bytes = validate(grid, dem, images, max_output_bytes, max_samples)?;
     let mut out = vec![0u8; bytes];
     for (i, pixel) in out.chunks_exact_mut(4).enumerate() {
-        render_pixel(grid, dem[i], images, i, pixel);
+        render_pixel(grid, dem[i], images, ground, i, pixel);
     }
     Ok(out)
 }
@@ -200,7 +226,14 @@ fn validate(
     }
     Ok(bytes as usize)
 }
-fn render_pixel(grid: Grid, height: f32, images: &[Image<'_>], i: usize, out: &mut [u8]) {
+fn render_pixel(
+    grid: Grid,
+    height: f32,
+    images: &[Image<'_>],
+    ground: Option<&Ground>,
+    i: usize,
+    out: &mut [u8],
+) {
     if !height.is_finite() {
         return;
     }
@@ -211,6 +244,9 @@ fn render_pixel(grid: Grid, height: f32, images: &[Image<'_>], i: usize, out: &m
         grid.origin_y - (y as f64 + 0.5) * grid.gsd,
         f64::from(height),
     ];
+    let Some(p) = ground.map_or(Some(p), |g| g.to_cameras(p)) else {
+        return;
+    };
     let mut best = -1.;
     for im in images {
         if let Some((uv, score)) = im.camera.project(p) {
@@ -253,7 +289,7 @@ mod tests {
             height: 1,
         };
         assert_eq!(
-            render(grid, &[0.], &[im], 4, 1).unwrap(),
+            render(grid, &[0.], &[im], None, 4, 1).unwrap(),
             vec![50, 50, 0, 255]
         );
     }
@@ -279,13 +315,13 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let r = Renderer::new(2).unwrap();
         assert_eq!(
-            r.render(grid, &dem, &[Image { ..im }], 16384, 4096, &cancel)
+            r.render(grid, &dem, &[Image { ..im }], None, 16384, 4096, &cancel)
                 .unwrap(),
-            render(grid, &dem, &[Image { ..im }], 16384, 4096).unwrap()
+            render(grid, &dem, &[Image { ..im }], None, 16384, 4096).unwrap()
         );
         cancel.store(true, Ordering::Release);
         assert_eq!(
-            r.render(grid, &dem, &[im], 16384, 4096, &cancel),
+            r.render(grid, &dem, &[im], None, 16384, 4096, &cancel),
             Err(Error::Cancelled)
         );
     }
@@ -304,13 +340,81 @@ mod tests {
             width: 1,
             height: 1,
         };
-        assert_eq!(render(grid, &[f32::NAN], &[im], 4, 1).unwrap(), vec![0; 4]);
+        assert_eq!(
+            render(grid, &[f32::NAN], &[im], None, 4, 1).unwrap(),
+            vec![0; 4]
+        );
         let im = Image {
             camera: camera(),
             width: 1,
             height: 1,
             rgb: &[1, 2, 3],
         };
-        assert_eq!(render(grid, &[0.], &[im], 3, 1), Err(Error::Limit));
+        assert_eq!(render(grid, &[0.], &[im], None, 3, 1), Err(Error::Limit));
+    }
+    /// SPEC 100 slice 2c: a nadir camera 2.5 km from the frame origin, where the
+    /// UTM grid and the tangent plane differ by metres, still sees each surface
+    /// point of the grid at its own pixel.
+    #[test]
+    fn grid_points_reproject_into_enu_cameras_to_a_tenth_of_a_pixel() {
+        use crate::photogrammetry::geodesy::{Crs, Datum, Frame, Height};
+        let g = Ground {
+            frame: Frame {
+                datum: Datum::Wgs84,
+                height: Height::Ellipsoidal,
+                origin: [105.8, 21.0, 20.],
+            },
+            crs: Crs {
+                epsg: 32648,
+                height: Height::Ellipsoidal,
+            },
+            geoid: None,
+        };
+        let cam = Camera {
+            world_to_camera: [[1., 0., 0.], [0., -1., 0.], [0., 0., -1.]],
+            center: [2000., -1500., 120.],
+            fx: 400.,
+            fy: 400.,
+            cx: 200.,
+            cy: 150.,
+        };
+        let mut rgb = vec![0u8; 401 * 301 * 3];
+        for (du, dv) in [(0., 0.), (-40., 30.), (50., -25.)] {
+            // A surface point 5 m above the tangent plane, and the DSM cell holding it.
+            let v = [2000. + du, -1500. + dv, 5.];
+            let (want, _) = cam.project(v).unwrap();
+            let p = g.to_grid(v).unwrap();
+            let (back, _) = cam.project(g.to_cameras(p).unwrap()).unwrap();
+            let miss = (back[0] - want[0]).hypot(back[1] - want[1]);
+            assert!(miss <= 0.1, "{miss} px");
+            // Only that pixel is lit: the cell renders it, and the grid
+            // coordinates read as camera coordinates would see nothing.
+            rgb.fill(0);
+            let (u, w) = (want[0].round() as usize, want[1].round() as usize);
+            for y in w - 2..=w + 2 {
+                for x in u - 2..=u + 2 {
+                    rgb[(y * 401 + x) * 3] = 255;
+                }
+            }
+            let im = Image {
+                camera: cam,
+                width: 401,
+                height: 301,
+                rgb: &rgb,
+            };
+            let cell = Grid {
+                origin_x: p[0] - 0.05,
+                origin_y: p[1] + 0.05,
+                gsd: 0.1,
+                width: 1,
+                height: 1,
+            };
+            let dem = [p[2] as f32];
+            assert_eq!(
+                render(cell, &dem, &[Image { ..im }], Some(&g), 4, 1).unwrap(),
+                vec![255, 0, 0, 255]
+            );
+            assert_eq!(render(cell, &dem, &[im], None, 4, 1).unwrap(), vec![0; 4]);
+        }
     }
 }

@@ -37,6 +37,11 @@ pub struct OwnedImage {
 pub trait Source {
     fn dem(&mut self, window: tiles::Window, max_bytes: u64) -> Result<Vec<f32>, Error>;
     fn images(&mut self, window: tiles::Window, max_bytes: u64) -> Result<Vec<OwnedImage>, Error>;
+    /// Exact map from the grid into the cameras' frame, when no similarity
+    /// relates them (SPEC 100); `None` when the cameras are in the grid CRS.
+    fn ground(&self) -> Option<ortho::Ground> {
+        None
+    }
 }
 #[derive(Debug, Clone, Copy)]
 pub struct Policy {
@@ -195,6 +200,7 @@ fn pair_rgba(
     grid: ortho::Grid,
     dem: &[f32],
     views: &[ortho::Image<'_>],
+    ground: Option<&ortho::Ground>,
     max_bytes: u64,
     max_samples: u64,
     p: PairSeamPolicy,
@@ -212,11 +218,13 @@ fn pair_rgba(
     if cancelled() {
         return Err(Error::Cancelled);
     }
-    let a = ortho::render(grid, dem, &views[..1], max_bytes, max_samples).map_err(Error::Render)?;
+    let a = ortho::render(grid, dem, &views[..1], ground, max_bytes, max_samples)
+        .map_err(Error::Render)?;
     if cancelled() {
         return Err(Error::Cancelled);
     }
-    let b = ortho::render(grid, dem, &views[1..], max_bytes, max_samples).map_err(Error::Render)?;
+    let b = ortho::render(grid, dem, &views[1..], ground, max_bytes, max_samples)
+        .map_err(Error::Render)?;
     let map = |e| {
         if e == super::seam::Error::Cancelled {
             Error::Cancelled
@@ -310,6 +318,7 @@ fn run_inner(
         })
         .transpose()
         .map_err(Error::Store)?;
+    let ground = source.ground();
     let mut refs = BTreeMap::new();
     let mut covered = 0u64;
     let mut written = 0u64;
@@ -386,6 +395,7 @@ fn run_inner(
                 subgrid(grid, h),
                 &dem,
                 &views,
+                ground.as_ref(),
                 expected_rgba,
                 p.max_samples,
                 s,
@@ -402,6 +412,7 @@ fn run_inner(
                     subgrid(grid, h),
                     &dem,
                     &views,
+                    ground.as_ref(),
                     expected_rgba,
                     p.max_samples,
                     cancel,
@@ -414,8 +425,15 @@ fn run_inner(
                     }
                 })?
         } else {
-            ortho::render(subgrid(grid, h), &dem, &views, expected_rgba, p.max_samples)
-                .map_err(Error::Render)?
+            ortho::render(
+                subgrid(grid, h),
+                &dem,
+                &views,
+                ground.as_ref(),
+                expected_rgba,
+                p.max_samples,
+            )
+            .map_err(Error::Render)?
         };
         let mut core = Vec::with_capacity(core_bytes as usize);
         for row in 0..c.height as usize {
@@ -543,6 +561,7 @@ fn render_prepared(
     g: ortho::Grid,
     epsg: u16,
     p: Policy,
+    ground: Option<&ortho::Ground>,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(String, tiles::Window, u64, Vec<u8>), Error> {
     use std::sync::atomic::Ordering;
@@ -568,7 +587,8 @@ fn render_prepared(
         }
         vec![0; n as usize]
     } else {
-        ortho::render(subgrid(g, h), &t.dem, &views, n, p.max_samples).map_err(Error::Render)?
+        ortho::render(subgrid(g, h), &t.dem, &views, ground, n, p.max_samples)
+            .map_err(Error::Render)?
     };
     if cancel.load(Ordering::Acquire) {
         return Err(Error::Cancelled);
@@ -667,6 +687,7 @@ pub fn run_multitile(
         })
         .transpose()
         .map_err(Error::Store)?;
+    let ground = source.ground();
     let mut refs = BTreeMap::new();
     let mut covered = 0u64;
     let mut i = 0usize;
@@ -708,7 +729,7 @@ pub fn run_multitile(
         let results: Vec<_> = pool.install(|| {
             batch
                 .into_par_iter()
-                .map(|t| render_prepared(t, grid, epsg, p, cancel))
+                .map(|t| render_prepared(t, grid, epsg, p, ground.as_ref(), cancel))
                 .collect()
         });
         for result in results {
@@ -982,7 +1003,7 @@ mod tests {
             .collect();
         assert_eq!(
             assembled,
-            ortho::render(g, &[0.; 9], &views, 36, 1000).unwrap()
+            ortho::render(g, &[0.; 9], &views, None, 36, 1000).unwrap()
         );
     }
     #[test]

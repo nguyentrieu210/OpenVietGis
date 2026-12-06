@@ -29,6 +29,7 @@ pub struct Source {
     views: Vec<View>,
     policy: Policy,
     cache: image_cache::Cache,
+    ground: Option<ortho::Ground>,
 }
 impl Source {
     /// Footprints are conservative bounds in output pixel grid, not GPS alone.
@@ -119,12 +120,24 @@ impl Source {
             views: all,
             policy,
             cache: image_cache::Cache::new(policy.cache_bytes),
+            ground: None,
         })
+    }
+    /// SPEC 100: the views are in `ground.frame` (pass the identity alignment to
+    /// `from_model`) and every grid point is mapped into it before projection.
+    pub fn with_ground(self, ground: ortho::Ground) -> Self {
+        Self {
+            ground: Some(ground),
+            ..self
+        }
     }
 }
 impl pipeline::Source for Source {
     fn dem(&mut self, w: tiles::Window, max_bytes: u64) -> Result<Vec<f32>, pipeline::Error> {
         pipeline::Source::dem(&mut self.dem, w, max_bytes)
+    }
+    fn ground(&self) -> Option<ortho::Ground> {
+        self.ground.clone()
     }
     fn images(
         &mut self,

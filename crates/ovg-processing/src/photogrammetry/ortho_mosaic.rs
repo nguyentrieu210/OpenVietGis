@@ -6,7 +6,7 @@
 //! streamed tile row by tile row into the COG writer.
 use super::{
     cog,
-    ortho::{Camera, Grid},
+    ortho::{Camera, Grid, Ground},
     pipeline::{self, OwnedImage},
     tiles::Window,
 };
@@ -201,14 +201,21 @@ fn visible(dsm: &DsmWindow, p: [f64; 3], c: [f64; 3], p_: &Policy) -> bool {
     true
 }
 /// Render `out` (RGBA, `w.width*w.height`) for the window `w` of `grid`.
+/// With `ground` the cameras are in its frame: scores and the occlusion march
+/// stay in the grid CRS, projection uses the exactly mapped ground point.
 pub fn render_window(
     grid: Grid,
     w: Window,
     dsm: &DsmWindow,
     images: &[OwnedImage],
+    ground: Option<&Ground>,
     p: &Policy,
     out: &mut [u8],
 ) {
+    let centers: Vec<Option<[f64; 3]>> = images
+        .iter()
+        .map(|im| ground.map_or(Some(im.camera.center), |m| m.to_grid(im.camera.center)))
+        .collect();
     let mut cand: Vec<(f64, f64, [f64; 3], [f64; 3])> = Vec::with_capacity(images.len());
     for row in 0..w.height {
         for col in 0..w.width {
@@ -221,16 +228,21 @@ pub fn render_window(
                 continue;
             }
             let g = [x, y, f64::from(h)];
+            let Some(gc) = ground.map_or(Some(g), |m| m.to_cameras(g)) else {
+                continue;
+            };
             cand.clear();
-            for im in images {
-                let c = im.camera.center;
+            for (im, c) in images.iter().zip(&centers) {
+                let Some(c) = *c else {
+                    continue;
+                };
                 let dist =
                     ((c[0] - g[0]).powi(2) + (c[1] - g[1]).powi(2) + (c[2] - g[2]).powi(2)).sqrt();
                 let score = (c[2] - g[2]) / dist;
                 if score.is_nan() || score <= 0. {
                     continue;
                 }
-                let Some(uv) = project(&im.camera, g) else {
+                let Some(uv) = project(&im.camera, gc) else {
                     continue;
                 };
                 let Some(rgb) = bilinear(im, uv) else {
@@ -284,6 +296,43 @@ pub fn footprint(
     z_min: f64,
     z_max: f64,
 ) -> Option<Window> {
+    footprint_with(c, width, height, grid, [z_min, z_max], Some)
+}
+/// `footprint` of a camera in `ground.frame` (SPEC 100): the planes span the frame
+/// heights of `z_min..z_max` over the grid, and each hit maps back exactly.
+pub fn footprint_in(
+    c: &Camera,
+    width: u32,
+    height: u32,
+    grid: Grid,
+    z_min: f64,
+    z_max: f64,
+    ground: &Ground,
+) -> Option<Window> {
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for i in 0..25 {
+        let (fx, fy) = (f64::from(i % 5) / 4., f64::from(i / 5) / 4.);
+        let x = grid.origin_x + fx * f64::from(grid.width) * grid.gsd;
+        let y = grid.origin_y - fy * f64::from(grid.height) * grid.gsd;
+        for z in [z_min, z_max] {
+            let up = ground.to_cameras([x, y, z])?[2];
+            (lo, hi) = (lo.min(up), hi.max(up));
+        }
+    }
+    // shortcut: a 5x5 lattice misses the curvature between samples by at most
+    // 0.25 m on a 10 km grid, inside the 0.5 m pad; sample denser for larger grids.
+    footprint_with(c, width, height, grid, [lo - 0.5, hi + 0.5], |v| {
+        ground.to_grid(v)
+    })
+}
+fn footprint_with(
+    c: &Camera,
+    width: u32,
+    height: u32,
+    grid: Grid,
+    planes: [f64; 2],
+    to_grid: impl Fn([f64; 3]) -> Option<[f64; 3]>,
+) -> Option<Window> {
     let r = c.world_to_camera;
     let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for i in 0..=8 {
@@ -293,15 +342,15 @@ pub fn footprint(
             let dc = [(u - c.cx) / c.fx, (v - c.cy) / c.fy, 1.];
             let dw: [f64; 3] =
                 std::array::from_fn(|k| r[0][k] * dc[0] + r[1][k] * dc[1] + r[2][k] * dc[2]);
-            for z in [z_min, z_max] {
+            for z in planes {
                 let s = (z - c.center[2]) / dw[2];
                 if !s.is_finite() || s <= 0. {
                     return None;
                 }
+                let q = to_grid(std::array::from_fn(|k| c.center[k] + s * dw[k]))?;
                 for k in 0..2 {
-                    let q = c.center[k] + s * dw[k];
-                    lo[k] = lo[k].min(q);
-                    hi[k] = hi[k].max(q);
+                    lo[k] = lo[k].min(q[k]);
+                    hi[k] = hi[k].max(q[k]);
                 }
             }
         }
@@ -415,6 +464,7 @@ pub fn build(
     let mut failure = None;
     let mut tile = vec![0u8; (cog::TILE * cog::TILE * 4) as usize];
     let halo = p.max_march_cells + p.fill_passes + 2;
+    let ground = source.ground();
     let r = cog::write(
         output,
         scratch,
@@ -439,6 +489,7 @@ pub fn build(
                         w,
                         &d,
                         &images,
+                        ground.as_ref(),
                         &p,
                         &mut tile[..(w.width * w.height * 4) as usize],
                     );
@@ -529,7 +580,7 @@ mod tests {
         };
         let imgs = [image(-10., 0), image(10., 200)];
         let mut out = vec![0u8; 80];
-        render_window(g, w, &flat(0.), &imgs, &p, &mut out);
+        render_window(g, w, &flat(0.), &imgs, None, &p, &mut out);
         // Far left takes image A only, far right image B only, the middle blends.
         assert_eq!(&out[..4], &[0, 0, 0, 255]);
         assert_eq!(&out[76..], &[200, 200, 200, 255]);
@@ -554,7 +605,7 @@ mod tests {
         };
         let pair = [image(-12., 0), image(12., 200)];
         let mut o = [0u8; 4];
-        render_window(g3, one, &flat(0.), &pair, &p, &mut o);
+        render_window(g3, one, &flat(0.), &pair, None, &p, &mut o);
         assert_eq!(o, [0, 0, 0, 255]);
         let mut d = flat(0.);
         for y in 0..100 {
@@ -565,7 +616,7 @@ mod tests {
             }
         }
         d.max_z = 30.;
-        render_window(g3, one, &d, &pair, &p, &mut o);
+        render_window(g3, one, &d, &pair, None, &p, &mut o);
         assert_eq!(o, [200, 200, 200, 255]);
         // A hole in the DSM is filled from its neighbours before rendering.
         let mut holed = flat(5.);
@@ -657,5 +708,91 @@ mod tests {
         let mut up = camera(0.);
         up.world_to_camera = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
         assert!(footprint(&up, 101, 101, g, 0., 10.).is_none());
+    }
+    /// SPEC 100 slice 2c: a camera of an east/north/up frame 2.5 km from its
+    /// origin colours the UTM cell of the surface point it sees, and its
+    /// footprint lands on that cell; read as UTM coordinates it sees nothing.
+    #[test]
+    fn enu_camera_renders_and_bounds_through_the_ground_map() {
+        use crate::photogrammetry::geodesy::{Crs, Datum, Frame, Height};
+        let ground = Ground {
+            frame: Frame {
+                datum: Datum::Wgs84,
+                height: Height::Ellipsoidal,
+                origin: [105.8, 21.0, 20.],
+            },
+            crs: Crs {
+                epsg: 32648,
+                height: Height::Ellipsoidal,
+            },
+            geoid: None,
+        };
+        let mut cam = camera(0.);
+        cam.center = [2000., -1500., 100.];
+        // Surface point 5 m above the tangent plane: pixel (71.05, 60.53).
+        let v = [2020., -1510., 5.];
+        let (u, r) = (50. + 100. * 20. / 95., 50. + 100. * 10. / 95.);
+        let mut rgb = vec![0u8; 101 * 101 * 3];
+        for y in r as usize - 2..=r as usize + 3 {
+            for x in u as usize - 2..=u as usize + 3 {
+                rgb[(y * 101 + x) * 3] = 255;
+            }
+        }
+        let im = [OwnedImage {
+            camera: cam,
+            width: 101,
+            height: 101,
+            rgb: Arc::from(rgb),
+        }];
+        let p = ground.to_grid(v).unwrap();
+        let dsm = DsmWindow {
+            grid: Grid {
+                origin_x: p[0] - 0.15,
+                origin_y: p[1] + 0.15,
+                gsd: 0.1,
+                width: 3,
+                height: 3,
+            },
+            z: vec![p[2] as f32; 9],
+            max_z: p[2] as f32,
+        };
+        let cell = Grid {
+            origin_x: p[0] - 0.05,
+            origin_y: p[1] + 0.05,
+            gsd: 0.1,
+            width: 1,
+            height: 1,
+        };
+        let one = Window {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        };
+        let mut o = [0u8; 4];
+        render_window(
+            cell,
+            one,
+            &dsm,
+            &im,
+            Some(&ground),
+            &Policy::default(),
+            &mut o,
+        );
+        assert_eq!(o, [255, 0, 0, 255]);
+        render_window(cell, one, &dsm, &im, None, &Policy::default(), &mut o);
+        assert_eq!(o, [0; 4]);
+        let g = Grid {
+            origin_x: p[0] - 100.,
+            origin_y: p[1] + 100.,
+            gsd: 1.,
+            width: 200,
+            height: 200,
+        };
+        let f = footprint_in(&cam, 101, 101, g, p[2] - 1., p[2] + 1., &ground).unwrap();
+        assert!(f.x <= 100 && 100 < f.x + f.width && f.y <= 100 && 100 < f.y + f.height);
+        // About 95 m seen from 95 m with f = 100 px, plus the margin.
+        assert!((95..=106).contains(&f.width), "{f:?}");
+        assert!(footprint(&cam, 101, 101, g, p[2] - 1., p[2] + 1.).is_none());
     }
 }
