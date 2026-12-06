@@ -489,7 +489,8 @@
 .qgis-studio .maplibregl-ctrl-group button{width:32px;height:32px;background-color:transparent!important}
 .qgis-studio .maplibregl-ctrl-group button+button{border-top:1px solid var(--ovg-ui-line)!important}
 .qgis-studio .maplibregl-ctrl-group button:hover{background-color:var(--ovg-wb-hover)!important}
-.qgis-studio .maplibregl-ctrl-group .maplibregl-ctrl-icon{filter:invert(1) brightness(1.6)}
+/* MapLibre glyphs are dark (#333); invert only on the dark chrome, or zoom/compass fade to near-white in light. */
+[data-ovg-theme=dark] .qgis-studio .maplibregl-ctrl-group .maplibregl-ctrl-icon{filter:invert(1) brightness(1.6)}
 
 /* Collapsed chat shrinks to its title pill (ignore the remembered open size) */
 .ovg-live-chat.closed{width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;resize:none!important}
