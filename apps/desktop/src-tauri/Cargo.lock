@@ -6458,7 +6458,6 @@ name = "ovg-formats"
 version = "0.2.0"
 dependencies = [
  "bytes",
- "chrono",
  "csv",
  "encoding_rs",
  "flatgeobuf",
@@ -6467,6 +6466,7 @@ dependencies = [
  "parquet",
  "roxmltree",
  "serde_json",
+ "time",
  "zip",
 ]
 
@@ -6542,7 +6542,6 @@ dependencies = [
 name = "ovg-processing"
 version = "0.2.0"
 dependencies = [
- "chrono",
  "jpeg-decoder",
  "jpeg-encoder",
  "miniz_oxide 0.9.1",
@@ -6595,7 +6594,6 @@ name = "ovg-sync"
 version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
- "chrono",
  "ovg-core",
  "serde",
  "serde_json",

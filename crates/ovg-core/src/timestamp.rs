@@ -50,6 +50,19 @@ impl Timestamp {
         self.0.year()
     }
 
+    /// Nanoseconds within the second.
+    #[must_use]
+    pub fn nanosecond(self) -> u32 {
+        self.0.nanosecond()
+    }
+
+    /// chrono's `trunc_subsecs`: drops fraction digits past `digits`.
+    #[must_use]
+    pub fn trunc_subsecs(self, digits: u16) -> Self {
+        let span = 10u32.pow(9 - u32::from(digits.min(9)));
+        Self(self.0 - Duration::nanoseconds(i64::from(self.0.nanosecond() % span)))
+    }
+
     /// chrono's `DateTime::<Utc>::to_rfc3339_opts`.
     #[must_use]
     pub fn to_rfc3339_opts(self, format: SecondsFormat, use_z: bool) -> String {
@@ -392,6 +405,13 @@ mod tests {
                 );
                 assert_eq!(format!("{t:?}"), format!("{c:?}"));
                 assert_eq!(chrono::DateTime::<Utc>::from(t), c);
+                for digits in [0, 3, 6, 9] {
+                    use chrono::SubsecRound;
+                    assert_eq!(
+                        t.trunc_subsecs(digits),
+                        Timestamp::from(c.trunc_subsecs(digits))
+                    );
+                }
             }
         }
     }

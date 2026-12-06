@@ -88,8 +88,8 @@ impl SyncSubscription {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
     use ovg_core::RevisionId;
+    use ovg_core::Timestamp;
     use serde_json::json;
 
     fn sample_event(seq: u64, org: Uuid, proj: Uuid) -> OutboxEvent {
@@ -104,7 +104,7 @@ mod tests {
             event_type: "feature.updated".to_string(),
             payload: json!({}),
             idempotency_key: None,
-            occurred_at: Utc::now(),
+            occurred_at: Timestamp::now(),
         }
     }
 

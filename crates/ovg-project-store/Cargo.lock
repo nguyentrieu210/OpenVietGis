@@ -781,7 +781,6 @@ dependencies = [
 name = "ovg-processing"
 version = "0.2.0"
 dependencies = [
- "chrono",
  "jpeg-decoder",
  "jpeg-encoder",
  "miniz_oxide",
@@ -834,7 +833,6 @@ name = "ovg-sync"
 version = "0.2.0"
 dependencies = [
  "base64",
- "chrono",
  "ovg-core",
  "serde",
  "serde_json",

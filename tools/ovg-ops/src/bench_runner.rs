@@ -15,8 +15,8 @@
 use crate::args;
 use crate::fsutil::repo_root;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use chrono::{Duration as TimeDelta, SecondsFormat, Utc};
 use hmac::{Hmac, Mac};
+use ovg_core::timestamp::{Duration as TimeDelta, SecondsFormat, Timestamp};
 use ovg_pyjson::{self as pyjson, J};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
@@ -417,7 +417,7 @@ fn commas(value: i64) -> String {
 }
 
 fn utc_now_iso() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false)
+    Timestamp::now().to_rfc3339_opts(SecondsFormat::Micros, false)
 }
 
 // ----------------------------------------------------------- process monitor
@@ -1362,7 +1362,8 @@ async fn seed_benchmark_database(
     let (tok_a, hash_a, csrf_a) = make_session_and_csrf(&sess_a, csrf_secret)?;
     let (tok_b, hash_b, csrf_b) = make_session_and_csrf(&sess_b, csrf_secret)?;
     let now = utc_now_iso();
-    let expires = (Utc::now() + TimeDelta::hours(8)).to_rfc3339_opts(SecondsFormat::Micros, false);
+    let expires =
+        (Timestamp::now() + TimeDelta::hours(8)).to_rfc3339_opts(SecondsFormat::Micros, false);
 
     let mut layers: Vec<(String, J)> = Vec::new();
     let mut conn = connect(admin_db_url).await?;
