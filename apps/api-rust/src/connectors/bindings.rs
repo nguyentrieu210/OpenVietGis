@@ -13,7 +13,6 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use ovg_storage::collaboration::ChangeListener;
 use ovg_storage::editing::{EditError, EditScope, Guard, Permission, ServiceAuth};
 use ovg_storage::integration_hub::{
     self, is_valid_binding_field_id, is_valid_dataset_ref, ConflictItemInput, CreateBindingInput,
