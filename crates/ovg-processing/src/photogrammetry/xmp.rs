@@ -168,10 +168,10 @@ pub fn prior(gps: Option<exif::Gps>, drone: Option<Drone>) -> Option<PositionPri
         (Some(lon), Some(lat)) => (lon, lat),
         _ => gps.map(|g| (g.longitude, g.latitude))?,
     };
+    // Any other flag, 0 (no RTK) included, is a plain GNSS position.
     let class = match d.rtk_flag {
         Some(50) => PositionClass::RtkFixed,
         Some(34) => PositionClass::RtkFloat,
-        Some(0) => return None,
         _ => PositionClass::Gnss,
     };
     let (_, h, v) = DEFAULT_SIGMA_M.into_iter().find(|c| c.0 == class)?;
@@ -239,7 +239,13 @@ mod tests {
         let p = prior(Some(gps), None).unwrap();
         assert_eq!((p.class, p.sigma_m), (PositionClass::Gnss, [5., 5., 10.]));
         assert!(prior(None, None).is_none());
-        assert!(prior(Some(gps), Some(parse("drone-dji:RtkFlag=\"0\"").unwrap())).is_none());
+        // RTK off: the GNSS position keeps its class accuracy, never the RTK std.
+        let no_rtk = parse("drone-dji:RtkFlag=\"0\" drone-dji:RtkStdLon=\"0.01\" drone-dji:RtkStdLat=\"0.01\" drone-dji:RtkStdHgt=\"0.02\"").unwrap();
+        let p = prior(Some(gps), Some(no_rtk)).unwrap();
+        assert_eq!(
+            (p.class, p.sigma_m, p.lon, p.altitude_m),
+            (PositionClass::Gnss, [5., 5., 10.], 106., Some(50.))
+        );
         assert_eq!(parse("drone-dji:GpsLatitude=\"91\""), Err(Error::Invalid));
         assert_eq!(
             parse("drone-dji:GimbalYawDegree=\"1\""),
