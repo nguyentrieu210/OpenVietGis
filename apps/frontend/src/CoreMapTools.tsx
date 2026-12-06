@@ -20,6 +20,7 @@ import {AttributeFormFields} from "./attributes/AttributeFormFields";
 import {DataRulesPanel} from "./attributes/DataRulesPanel";
 type XY=[number,number];
 import {measureLength,measureArea,formatDistance,formatArea} from "./measure";
+import {shortcutTargetsSurface} from "@openvietgis/ui-react/workbench/surfaces";
 
 const defaultStyle=(color:string):MapStyle=>({color,opacity:.24,width:2,radius:5});
 import {sketchGeometry,type SketchMode,validXY,parseXY,parseSketchPoints,orthoPoint,draftError,lockedSegment,hasSegmentLock,sphericalInverse,type SegmentLock,tracePath,geometryPaths} from "@openvietgis/spatial-workspace/digitizing";
@@ -111,7 +112,7 @@ export function useCoreMapTools(h:Host){
   const up=(e:ml.MapMouseEvent)=>{if(e.originalEvent.button===0)end(true)},abortPress=()=>end(false);
   const disposeCancellation=attachGestureCancellation(window,document,m.getCanvas(),()=>!!press,abortPress);abortGestureRef.current=abortPress;
   const context=(e:ml.MapMouseEvent)=>{if(!modeRef.current)return;e.preventDefault();abortPress();const i=nearVertex(e.point.x,e.point.y);if(i>=0)changeSketch(v=>v.filter((_,k)=>k!==i));else keysRef.current.finish()};
-  const key=(e:KeyboardEvent)=>{if(!modeRef.current||(e.target as HTMLElement)?.closest?.("input,textarea,select"))return;if(["Backspace","Escape","Enter"].includes(e.key)){abortPress();e.preventDefault();if(e.key==="Backspace")changeSketch(v=>v.slice(0,-1));else if(e.key==="Escape")keysRef.current.cancel();else keysRef.current.finish()}};
+  const key=(e:KeyboardEvent)=>{if(!modeRef.current||(e.target as HTMLElement)?.closest?.("input,textarea,select")||shortcutTargetsSurface(e.target))return;if(["Backspace","Escape","Enter"].includes(e.key)){abortPress();e.preventDefault();if(e.key==="Backspace")changeSketch(v=>v.slice(0,-1));else if(e.key==="Escape")keysRef.current.cancel();else keysRef.current.finish()}};
   const leave=()=>{if(!press){hover=null;schedule()}};
   m.on("movestart",abortPress);m.on("resize",abortPress);
   m.on("mousedown",down);m.on("mousemove",move);m.on("mouseup",up);m.on("contextmenu",context);canvas.addEventListener("mouseleave",leave);window.addEventListener("keydown",key);
