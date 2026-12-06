@@ -609,7 +609,7 @@
 .qgis-studio .qgis-category-row.off{opacity:.5}
 .qgis-studio .qgis-rename{flex:1;min-width:0;height:22px;padding:0 6px;border:1px solid var(--ovg-ui-line);border-radius:3px;font-size:12.5px}
 .qgis-studio .qgis-row-toggle.lock{font-size:10px!important}
-.qgis-opacity-pop{position:fixed;z-index:4600;display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:center;width:230px;padding:10px 12px;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:8px;box-shadow:0 10px 26px var(--ovg-wb-shadow-ink);font-size:12.5px}
+.qgis-opacity-pop{position:fixed;z-index:var(--ovg-z-popover);display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:center;width:230px;padding:10px 12px;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:8px;box-shadow:0 10px 26px var(--ovg-wb-shadow-ink);font-size:12.5px}
 .qgis-opacity-pop b{grid-column:1/-1;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .qgis-opacity-pop button{grid-column:1/-1;justify-self:end;padding:3px 12px;border:1px solid var(--ovg-ui-line);border-radius:5px;background:var(--ovg-wb-chrome);color:var(--ovg-ui-ink);cursor:pointer}
 .qgis-themes{position:relative;display:inline-flex}

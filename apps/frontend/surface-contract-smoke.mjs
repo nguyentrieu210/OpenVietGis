@@ -80,6 +80,8 @@ try{
  await page.setViewportSize({width:390,height:844});
  const sheet=await props.boundingBox();
  assert.ok(sheet.x<=1&&sheet.width>=388&&Math.abs(sheet.y+sheet.height-844)<=1,"phone inspector is a bottom sheet: "+JSON.stringify(sheet));
+ // Nothing (activity rail, header) is drawn over the sheet: its left edge and title are hit-testable.
+ assert.ok(await props.evaluate(el=>{const r=el.getBoundingClientRect();return [[r.left+8,r.top+20],[r.left+8,r.top+r.height/2],[r.right-8,r.top+20]].every(([x,y])=>el.contains(document.elementFromPoint(x,y)))}),"phone sheet is not covered by the rail or header");
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"no horizontal overflow");
  await props.getByRole("button",{name:"Hủy",exact:true}).click();await props.waitFor({state:"detached"});
  console.log("PASS phone inspector bottom sheet");
@@ -90,9 +92,10 @@ try{
  const metrics=[];
  for(const [label,width,height] of viewports){
   await page.setViewportSize({width,height});
-  await page.waitForFunction(()=>{const c=document.querySelector(".maplibregl-canvas"),p=c?.closest(".maplibregl-map");if(!c||!p)return false;const r=c.getBoundingClientRect();return Math.abs(r.width-p.clientWidth)<2&&Math.abs(r.height-p.clientHeight)<2},null,{timeout:15000});
+  // The container lays out with the viewport at once; the canvas follows on a resize frame. Measure once both agree.
+  await page.waitForFunction(()=>{const c=document.querySelector(".maplibregl-canvas"),p=c?.closest(".maplibregl-map");if(!c||!p)return false;const r=c.getBoundingClientRect(),q=p.getBoundingClientRect();return q.right<=innerWidth+1&&q.bottom<=innerHeight+1&&Math.abs(r.width-q.width)<2&&Math.abs(r.height-q.height)<2},null,{timeout:15000});
   const m=await page.evaluate(()=>{
-   const r=document.querySelector(".maplibregl-canvas").getBoundingClientRect();
+   const r=document.querySelector(".maplibregl-canvas").closest(".maplibregl-map").getBoundingClientRect();
    // Off-screen controls are acceptable only inside a horizontally scrollable strip (toolbar rows): reachable.
    const scroller=b=>{for(let e=b.parentElement;e;e=e.parentElement){const o=getComputedStyle(e).overflowX;if((o==="auto"||o==="scroll")&&e.scrollWidth>e.clientWidth+1)return true}return false};
    const off=[...document.querySelectorAll("button")].filter(b=>{const x=b.getBoundingClientRect();return x.width>0&&x.height>0&&x.top<110&&x.bottom>0&&getComputedStyle(b).visibility!=="hidden"&&(x.left<-1||x.right>innerWidth+1)});
