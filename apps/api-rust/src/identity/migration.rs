@@ -5,8 +5,8 @@
 //! `--identity-migration rollback <receipt.json> <operator-user-id>`
 //! `--identity-migration retire-sessions <receipt.json> <operator-user-id> [--apply]`
 //!   cutover only: previews (or with `--apply` revokes) every browser/native
-//!   session and unused native grant of the receipt's source issuer. Refused
-//!   unless OPENVIETGIS_OIDC_PROVIDERS has the target issuer and not the source.
+//!   session and unused native grant of the receipt's source issuer. `--apply` is
+//!   refused unless OPENVIETGIS_OIDC_PROVIDERS has the target issuer and not the source.
 //! Uses the API's database variable (`OPENVIETGIS_DATABASE_URL`, then
 //! `DATABASE_URL`) with the runtime role; prints JSON on stdout.
 
@@ -160,7 +160,10 @@ pub fn identity_migration_cli(mut args: impl Iterator<Item = OsString>) -> CliRe
             }
             ("retire-sessions", Some(operator), apply) => {
                 let (receipt, sha) = read_json::<migration::MigrationReceipt>(&file)?;
-                cutover_configured(&receipt)?;
+                // The preview may run before the cutover to size it; only revocation needs it done.
+                if apply.is_some() {
+                    cutover_configured(&receipt)?;
+                }
                 let context = execution("--identity-migration", "retire-sessions", Some(&sha));
                 let report = migration::retire_source_sessions(
                     &pool,

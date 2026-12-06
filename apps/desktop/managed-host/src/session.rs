@@ -93,8 +93,8 @@ impl PendingRevoke {
     }
 }
 
-/// What ends the server session: the live access token, or once it expired the refresh token alone (body, no
-/// Authorization), which the revoke endpoint also accepts.
+/// What ends the server session: the refresh token alone (body, no Authorization), or a live access token when no
+/// refresh token is held. The revoke endpoint accepts both.
 enum RevokeCredential {
     Bearer(Zeroizing<String>),
     Refresh(Zeroizing<Vec<u8>>),
@@ -340,19 +340,21 @@ impl NativeSession {
         *self = next;
         Ok(())
     }
-    /// Captured before local invalidation: the bearer while it is live, otherwise the unused refresh token.
+    /// Captured before local invalidation. The refresh token ends the session even after the access token expired
+    /// or a stolen copy of the refresh token rotated it away (the server answers 401 to that bearer, which would
+    /// count as done); the bearer is used only when no refresh token is held.
     fn revoke_credential(&mut self) -> R<RevokeCredential> {
-        if self.header().is_ok() {
-            let access = self.access.as_ref().ok_or(Error::Locked)?;
-            return Ok(RevokeCredential::Bearer(Zeroizing::new(access.to_string())));
+        if let Some(refresh) = self.refresh.as_ref() {
+            return serde_json::to_vec(&RefreshBody {
+                client_id: CLIENT_ID,
+                refresh_token: refresh,
+            })
+            .map(|body| RevokeCredential::Refresh(Zeroizing::new(body)))
+            .map_err(|_| Error::Invalid);
         }
-        let refresh = self.refresh.as_ref().ok_or(Error::Locked)?;
-        serde_json::to_vec(&RefreshBody {
-            client_id: CLIENT_ID,
-            refresh_token: refresh,
-        })
-        .map(|body| RevokeCredential::Refresh(Zeroizing::new(body)))
-        .map_err(|_| Error::Invalid)
+        self.header()?;
+        let access = self.access.as_ref().ok_or(Error::Locked)?;
+        Ok(RevokeCredential::Bearer(Zeroizing::new(access.to_string())))
     }
     pub fn revoke(&mut self) -> R<()> {
         let credential = self.revoke_credential();
@@ -807,11 +809,9 @@ mod tests {
             vec![Err(Error::Offline), Err(Error::Offline), Ok(503), Ok(200)].into_iter();
         pending.run_with(
             |url, auth, body| {
-                assert!(
-                    auth.unwrap().is_sensitive(),
-                    "bearer must never be printable"
-                );
-                assert_eq!(body, b"{}");
+                assert!(auth.is_none(), "the refresh token alone revokes");
+                let body: Value = serde_json::from_slice(body).unwrap();
+                assert_eq!(body["refresh_token"], value["refresh_token"]);
                 seen.borrow_mut().push(url.path().to_owned());
                 script.next().unwrap()
             },
@@ -823,22 +823,26 @@ mod tests {
         assert!(pending.attempt_with(|_, _, _| panic!("no further request")));
     }
     #[test]
-    fn revoke_after_access_expiry_sends_only_the_refresh_token() {
+    fn revoke_prefers_the_refresh_token_and_falls_back_to_a_live_bearer() {
         let value = reply();
         let device = serde_json::from_value(value["device_id"].clone()).unwrap();
-        let mut session = NativeSession::from_reply(
-            Zeroizing::new(serde_json::to_vec(&value).unwrap()),
-            "https://gis.example.invalid",
-            device,
-            None,
-            agent(),
-            Instant::now(),
-            crate::clock::wall().unwrap(),
-        )
-        .unwrap();
-        session.lifetime = Duration::ZERO; // the access token has expired
-        let mut pending = session.begin_revoke().unwrap();
-        assert!(session.refresh.is_none() && session.access.is_none());
+        let make = || {
+            NativeSession::from_reply(
+                Zeroizing::new(serde_json::to_vec(&value).unwrap()),
+                "https://gis.example.invalid",
+                device,
+                None,
+                agent(),
+                Instant::now(),
+                crate::clock::wall().unwrap(),
+            )
+            .unwrap()
+        };
+        // Access token expired: the refresh token alone still ends the session.
+        let mut expired = make();
+        expired.lifetime = Duration::ZERO;
+        let mut pending = expired.begin_revoke().unwrap();
+        assert!(expired.refresh.is_none() && expired.access.is_none());
         let mut sent = 0;
         pending.run_with(
             |_, auth, body| {
@@ -852,6 +856,22 @@ mod tests {
             |_| {},
         );
         assert_eq!(sent, 1);
+        // No refresh token held: a live bearer, never printable; expired as well: nothing to send.
+        let mut bearer = make();
+        bearer.refresh = None;
+        let mut pending = bearer.begin_revoke().unwrap();
+        assert!(pending.attempt_with(|_, auth, body| {
+            assert!(
+                auth.unwrap().is_sensitive(),
+                "bearer must never be printable"
+            );
+            assert_eq!(body, b"{}");
+            Ok(200)
+        }));
+        let mut neither = make();
+        neither.refresh = None;
+        neither.lifetime = Duration::ZERO;
+        assert!(matches!(neither.begin_revoke(), Err(Error::Locked)));
     }
     #[test]
     fn unlink_revoke_gives_up_after_the_attempt_bound_and_treats_gone_as_done() {

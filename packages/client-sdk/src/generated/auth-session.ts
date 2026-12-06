@@ -241,7 +241,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Revoke with the access token, or, once it expired, with the refresh token alone (body, no Authorization). Requests carrying Cookie or Origin are rejected. An unknown, rotated or already revoked refresh token also answers 200. */
+        /** @description Revoke with the refresh token alone (this JSON body, required when there is no Authorization; it also ends a session whose refresh token was already rotated), or with the access token (Authorization; any body is ignored). Clients prefer the refresh token. Requests carrying Cookie or Origin are rejected. An unknown, rotated or already revoked refresh token also answers 200. */
         post: operations["revokeMobileSession"];
         delete?: never;
         options?: never;
@@ -325,7 +325,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Revoke with the access token, or, once it expired, with the refresh token alone (body, no Authorization). Requests carrying Cookie or Origin are rejected. An unknown, rotated or already revoked refresh token also answers 200. */
+        /** @description Revoke with the refresh token alone (this JSON body, required when there is no Authorization; it also ends a session whose refresh token was already rotated), or with the access token (Authorization; any body is ignored). Clients prefer the refresh token. Requests carrying Cookie or Origin are rejected. An unknown, rotated or already revoked refresh token also answers 200. */
         post: operations["revokeDesktopSession"];
         delete?: never;
         options?: never;

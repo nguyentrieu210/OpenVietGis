@@ -139,6 +139,8 @@ final class MobileSignIn {
   MobileCredentials? next;
   try{
    next=await identity.rotate(old,device:device);
+   // The transport refuses an already-expiring rotation; never keep or persist it.
+   if(next.expiring)throw StateError('INVALID_ROTATION');
    if(epoch!=_epoch)throw StateError('SCOPE_CLOSED');
    if(_remember)await _persist(next,device);
    if(epoch!=_epoch)throw StateError('SCOPE_CLOSED');

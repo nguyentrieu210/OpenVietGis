@@ -24,7 +24,8 @@ void main(){
    }
    if(r.url.path.endsWith('/session')){expect(r.headers['authorization'],'Bearer '+token('ovg_ma_','a'));return json(reply());}
    if(r.url.path.endsWith('/refresh')){expect((jsonDecode(r.body) as Map)['refresh_token'],token('ovg_mr_','a'));return json(reply(suffix:'b'));}
-   expect(r.url.path.endsWith('/revoke'),true);expect(r.headers['authorization'],'Bearer '+token('ovg_ma_','b'));return json({'revoked':true});
+   expect(r.url.path.endsWith('/revoke'),true);expect(r.headers.containsKey('authorization'),false);
+   expect(jsonDecode(r.body),{'client_id':'openvietgis-mobile','refresh_token':token('ovg_mr_','b')});return json({'revoked':true});
   }));
   final a=await exchange(c);await c.verifySession(a,device:uid);
   final b=await c.rotate(a,device:uid);expect(b.scope.same(a.scope),true);expect(b.refresh,isNot(a.refresh));

@@ -6,18 +6,23 @@
 -- credentials are never stored, only SHA-256 digests. Deleting a browser
 -- session removes its grants and detaches (and revokes) its native sessions.
 -- A database where that candidate was applied by hand (with or without its
--- lifecycle upgrade) is adopted in place, rows kept; any other pre-existing
--- shape is refused.
+-- lifecycle upgrade) is adopted in place, rows kept, only when nothing about
+-- it could hide rows or undo a revocation; any other pre-existing shape is
+-- refused. Adoption leaves privileges to the owner and the runtime grants below.
 DO $adopt$
 DECLARE
-    present integer := (to_regclass('identity.mobile_grants') IS NOT NULL)::integer
-        + (to_regclass('identity.mobile_sessions') IS NOT NULL)::integer
-        + (to_regclass('identity.mobile_refresh') IS NOT NULL)::integer;
+    native oid[] := ARRAY[to_regclass('identity.mobile_grants')::oid,
+        to_regclass('identity.mobile_sessions')::oid, to_regclass('identity.mobile_refresh')::oid];
+    present integer := cardinality(array_remove(native, NULL));
+    grantee text;
 BEGIN
     IF present = 0 THEN
         RETURN;
     END IF;
-    IF present <> 3 OR (
+    IF present <> 3 THEN
+        RAISE EXCEPTION 'native identity tables exist but are not the reviewed contracts/mobile candidate; adopt them by review';
+    END IF;
+    IF (
         SELECT count(*) FILTER (WHERE (c.table_name::text, c.column_name::text, c.data_type::text) IN (
             ('mobile_grants', 'code_hash', 'bytea'), ('mobile_grants', 'web_session_id', 'uuid'),
             ('mobile_grants', 'user_id', 'uuid'), ('mobile_grants', 'issuer', 'text'),
@@ -36,12 +41,60 @@ BEGIN
             ('mobile_refresh', 'hash', 'bytea'), ('mobile_refresh', 'session_id', 'uuid'),
             ('mobile_refresh', 'used_at', 'timestamp with time zone')
         )) <> 24 OR count(*) <> 24
+            -- Required columns stay NOT NULL (the lifecycle upgrade already relaxed web_session_id).
+            OR count(*) FILTER (WHERE c.is_nullable = 'YES' AND (c.table_name::text, c.column_name::text) NOT IN (
+                ('mobile_grants', 'used_at'), ('mobile_sessions', 'web_session_id'),
+                ('mobile_sessions', 'revoked_at'), ('mobile_refresh', 'used_at'))) > 0
         FROM information_schema.columns AS c
         WHERE c.table_schema = 'identity'
           AND c.table_name IN ('mobile_grants', 'mobile_sessions', 'mobile_refresh')
+    )
+    -- Plain tables of the identity owner, without row security, rules, inheritance or
+    -- extra triggers, any of which could hide rows or undo a revocation.
+    OR EXISTS (
+        SELECT 1 FROM pg_catalog.pg_class AS r
+        WHERE r.oid = ANY (native)
+          AND (r.relkind <> 'r' OR r.relrowsecurity OR r.relowner <> (
+              SELECT relowner FROM pg_catalog.pg_class WHERE oid = 'identity.web_sessions'::regclass))
+    )
+    OR EXISTS (SELECT 1 FROM pg_catalog.pg_rewrite WHERE ev_class = ANY (native))
+    OR EXISTS (SELECT 1 FROM pg_catalog.pg_policy WHERE polrelid = ANY (native))
+    OR EXISTS (
+        SELECT 1 FROM pg_catalog.pg_inherits WHERE inhrelid = ANY (native) OR inhparent = ANY (native)
+    )
+    OR EXISTS (
+        SELECT 1 FROM pg_catalog.pg_trigger
+        WHERE tgrelid = ANY (native) AND NOT tgisinternal
+          AND tgname <> 'enforce_mobile_session_detachment'
+    )
+    -- Exactly the reviewed primary keys and the access-hash unique key.
+    OR (
+        SELECT count(*) FILTER (WHERE (k.conrelid, k.contype::text, a.attname::text) IN (
+            (native[1], 'p', 'code_hash'), (native[2], 'p', 'id'),
+            (native[2], 'u', 'access_hash'), (native[3], 'p', 'hash')
+        )) <> 4 OR count(*) <> 4
+        FROM pg_catalog.pg_constraint AS k
+        LEFT JOIN pg_catalog.pg_attribute AS a
+          ON a.attrelid = k.conrelid AND k.conkey = ARRAY[a.attnum]
+        WHERE k.conrelid = ANY (native) AND k.contype IN ('p', 'u', 'x')
     ) THEN
         RAISE EXCEPTION 'native identity tables exist but are not the reviewed contracts/mobile candidate; adopt them by review';
     END IF;
+    -- Revoking a table privilege also revokes that role's column privileges.
+    FOR grantee IN
+        SELECT DISTINCT CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE g.grantee::regrole::text END
+        FROM pg_catalog.pg_class AS r
+        LEFT JOIN pg_catalog.pg_attribute AS col ON col.attrelid = r.oid
+        CROSS JOIN LATERAL (
+            SELECT e.grantee FROM aclexplode(r.relacl) AS e
+            UNION SELECT e.grantee FROM aclexplode(col.attacl) AS e
+        ) AS g
+        WHERE r.oid = ANY (native) AND g.grantee <> r.relowner
+    LOOP
+        EXECUTE format(
+            'REVOKE ALL ON identity.mobile_grants, identity.mobile_sessions, identity.mobile_refresh FROM %s',
+            grantee);
+    END LOOP;
 END
 $adopt$;
 

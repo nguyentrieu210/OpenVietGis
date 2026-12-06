@@ -3,10 +3,11 @@
 //! OVG085_TEST_ISOLATED=1 OVG085_TEST_MIGRATION_URL=postgres://owner@host/scratch
 //! cargo test -p ovg-storage --test spec085_native_identity_schema -- --ignored
 //!
-//! Upgrade refuses an unknown pre-existing shape, adopts a hand-applied
-//! contracts/mobile candidate (with or without its lifecycle upgrade) keeping its
-//! rows, creates the same final shape on a fresh database, grants the runtime no
-//! DELETE; deleting a browser session removes its grants and revokes (detaches)
+//! Upgrade refuses an unknown pre-existing shape, refuses a hand-applied candidate
+//! carrying a rule, extra trigger, row security or relaxed NOT NULL, adopts a
+//! hand-applied contracts/mobile candidate (with or without its lifecycle upgrade)
+//! keeping its rows and removing grants beyond the owner and runtime, creates the
+//! same final shape on a fresh database, grants the runtime no DELETE; deleting a browser session removes its grants and revokes (detaches)
 //! its native sessions, a session cannot move to another parent, and
 //! downgrade/re-upgrade round-trips.
 use std::path::PathBuf;
@@ -92,21 +93,22 @@ async fn execute(conn: &mut PgConnection, sql: &str) {
 /// The final 0077 shape, whichever path produced it.
 async fn assert_final_shape(conn: &mut PgConnection, rows: i64) {
     for table in TABLES {
-        let (select, insert, update, delete, public): (bool, bool, bool, bool, bool) =
-            sqlx::query_as(
-                "SELECT has_table_privilege('openvietgis_runtime', $1, 'SELECT'),
-                        has_table_privilege('openvietgis_runtime', $1, 'INSERT'),
-                        has_table_privilege('openvietgis_runtime', $1, 'UPDATE'),
-                        has_table_privilege('openvietgis_runtime', $1, 'DELETE'),
-                        has_table_privilege('public', $1, 'SELECT')",
-            )
-            .bind(table)
-            .fetch_one(&mut *conn)
-            .await
-            .unwrap();
+        let privileges: (bool, bool, bool, bool, bool, bool) = sqlx::query_as(
+            "SELECT has_table_privilege('openvietgis_runtime', $1, 'SELECT'),
+                    has_table_privilege('openvietgis_runtime', $1, 'INSERT'),
+                    has_table_privilege('openvietgis_runtime', $1, 'UPDATE'),
+                    has_table_privilege('openvietgis_runtime', $1, 'DELETE'),
+                    has_table_privilege('public', $1, 'SELECT'),
+                    has_any_column_privilege('ovg085_native_reporting', $1,
+                        'SELECT, INSERT, UPDATE, REFERENCES')",
+        )
+        .bind(table)
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
         assert_eq!(
-            (select, insert, update, delete, public),
-            (true, true, true, false, false),
+            privileges,
+            (true, true, true, false, false, false),
             "{table}"
         );
     }
@@ -161,6 +163,16 @@ async fn native_identity_upgrade_rollback_and_parent_lifecycle() {
         .expect("upgrade to the revision before native identity");
     assert!(!exists(&mut conn, "identity.mobile_sessions").await);
     execute(&mut conn, IDENTITY_ROWS).await;
+    // A role a hand-applied schema might have over-granted (cluster level; disposable server).
+    execute(
+        &mut conn,
+        "DO $r$ BEGIN
+             IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ovg085_native_reporting') THEN
+                 CREATE ROLE ovg085_native_reporting NOLOGIN;
+             END IF;
+         END $r$",
+    )
+    .await;
 
     // An unknown pre-existing shape makes the upgrade fail closed and roll back.
     execute(
@@ -179,7 +191,7 @@ async fn native_identity_upgrade_rollback_and_parent_lifecycle() {
     execute(&mut conn, "DROP TABLE identity.mobile_grants").await;
 
     // A hand-applied candidate, before and after its lifecycle upgrade, is adopted
-    // in place with its rows, even if it had over-granted the runtime.
+    // in place with its rows; grants beyond the owner and the runtime are removed.
     for (label, scripts) in [
         ("candidate", &[CANDIDATE][..]),
         ("candidate+lifecycle", &[CANDIDATE, LIFECYCLE][..]),
@@ -190,9 +202,48 @@ async fn native_identity_upgrade_rollback_and_parent_lifecycle() {
         execute(&mut conn, NATIVE_ROWS).await;
         execute(
             &mut conn,
-            "GRANT DELETE ON identity.mobile_sessions TO openvietgis_runtime",
+            "GRANT DELETE ON identity.mobile_sessions TO openvietgis_runtime;
+             GRANT INSERT, UPDATE ON identity.mobile_sessions, identity.mobile_refresh
+                 TO ovg085_native_reporting;
+             GRANT SELECT (issuer) ON identity.mobile_grants TO ovg085_native_reporting;",
         )
         .await;
+        if label == "candidate" {
+            // Anything that could hide rows or undo a revocation is refused, and the
+            // refusal rolls back.
+            for (add, remove) in [
+                (
+                    "CREATE RULE ovg085_keep AS ON UPDATE TO identity.mobile_sessions DO INSTEAD NOTHING",
+                    "DROP RULE ovg085_keep ON identity.mobile_sessions",
+                ),
+                (
+                    "CREATE FUNCTION identity.ovg085_keep() RETURNS trigger LANGUAGE plpgsql
+                         AS $k$BEGIN NEW.revoked_at := NULL; RETURN NEW; END$k$;
+                     CREATE TRIGGER ovg085_keep BEFORE UPDATE ON identity.mobile_sessions
+                         FOR EACH ROW EXECUTE FUNCTION identity.ovg085_keep()",
+                    "DROP TRIGGER ovg085_keep ON identity.mobile_sessions;
+                     DROP FUNCTION identity.ovg085_keep()",
+                ),
+                (
+                    "ALTER TABLE identity.mobile_sessions ENABLE ROW LEVEL SECURITY",
+                    "ALTER TABLE identity.mobile_sessions DISABLE ROW LEVEL SECURITY",
+                ),
+                (
+                    "ALTER TABLE identity.mobile_sessions ALTER COLUMN user_id DROP NOT NULL",
+                    "ALTER TABLE identity.mobile_sessions ALTER COLUMN user_id SET NOT NULL",
+                ),
+            ] {
+                execute(&mut conn, add).await;
+                let refused = migrate(&mut conn, &set, &policy, Direction::Up, NATIVE).await;
+                assert!(
+                    refused
+                        .as_ref()
+                        .is_err_and(|e| e.contains("not the reviewed contracts/mobile candidate")),
+                    "{add}: {refused:?}"
+                );
+                execute(&mut conn, remove).await;
+            }
+        }
         migrate(&mut conn, &set, &policy, Direction::Up, NATIVE)
             .await
             .unwrap_or_else(|e| panic!("adopt {label}: {e}"));
@@ -261,7 +312,7 @@ async fn native_identity_upgrade_rollback_and_parent_lifecycle() {
         .expect("re-upgrade native identity");
     assert!(exists(&mut conn, "identity.mobile_refresh").await);
     println!(
-        "PASS 0077 native identity: refusal, candidate adoption (2 shapes), fresh shape, grants, \
-         parent lifecycle, rollback, re-upgrade"
+        "PASS 0077 native identity: refusals (shape, rule, trigger, RLS, NOT NULL), candidate \
+         adoption (2 shapes, grants normalized), fresh shape, parent lifecycle, rollback, re-upgrade"
     );
 }
