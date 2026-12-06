@@ -636,7 +636,7 @@ history:<div className="studio-ribbon-group"><span>Lịch sử</span><Button dis
   return <section className="ovg-local-workbench studio-gis-workbench">
     {write.phase==="unknown"&&<p role="alert">Chưa xác định kết quả giao dịch GeoPackage. Yêu cầu ban đầu đang được giữ nguyên; kho hiện tại chưa có API biên nhận theo payload. Không gửi lại, đổi lớp hoặc bỏ nháp trước khi xác minh dữ liệu.</p>}
     {kind&&newFeatureId.current&&createFields!==undefined&&createPortal(<div className="ovg-feature-dialog">
-      <Modal title="Tạo đối tượng GIS" size="sm" close={()=>{if(!working.current&&fence.getSnapshot().phase==="idle")setCreateFields(undefined)}} footer={<>
+      <Modal id="desktop.create-feature" title="Tạo đối tượng GIS" size="sm" close={()=>{if(!working.current&&fence.getSnapshot().phase==="idle")setCreateFields(undefined)}} footer={<>
         <Button disabled={busy} onClick={()=>setCreateFields(undefined)}>Trở lại bản đồ</Button>
         <Button variant="primary" disabled={busy||!!parsedAttributes.problem||createIssues.size>0} onClick={()=>void run(async()=>{
           try{await saveDrawing(createFields)}catch(error){if(alive.current)setCreateError(String(error));throw error}

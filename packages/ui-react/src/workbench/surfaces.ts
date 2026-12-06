@@ -71,3 +71,8 @@ export function isSurfaceOpen(id:string){return open.has(id)}
 /** True while a blocking surface is open: global map shortcuts must not act behind it. */
 export function blockingSurfaceOpen(){return [...open.values()].some(x=>SURFACE_CONTRACTS[x.kind].blocking&&x.element.isConnected)}
 export function subscribeSurfaces(listener:()=>void){listeners.add(listener);return()=>{listeners.delete(listener)}}
+/** Workbench/map shortcuts act on the workbench, not on a floating window, drawer or popup that has focus:
+ * a key aimed at one of those (Delete on a window's button, a letter in its list) must not edit the map. */
+export function shortcutTargetsSurface(target:EventTarget|null){
+ return target instanceof Element&&!!target.closest('[data-surface=modeless],[data-surface=drawer],[data-surface=popover],[data-surface=context-menu]');
+}

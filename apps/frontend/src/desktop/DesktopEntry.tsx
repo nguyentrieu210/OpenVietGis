@@ -2,6 +2,7 @@ import {WorkbenchStatusRegion} from "@openvietgis/ui-react/statusbar";
 import {ProjectStorageMode,ProjectSwitcherButton,ProjectWorkbenchFrame} from "../ProjectWorkbenchFrame";
 import {AdaptiveRail,WorkbenchSearchButton} from "../AdaptiveRail";
 import {visibleModal} from "@openvietgis/ui-react";
+import {shortcutTargetsSurface} from "@openvietgis/ui-react/workbench/surfaces";
 import type {WorkArea} from "../adaptive-workbench";
 import {CoreCommandBar,CoreRibbon,type CoreCommand} from "../CoreCommandBar";
 import {aliasBySemanticId} from "../workbench-command-aliases";
@@ -223,7 +224,7 @@ export default function DesktopEntry(){
   });
   useEffect(()=>{
     const key=(event:KeyboardEvent)=>{
-      if(visibleModal()||document.querySelector(".core-ribbon-menu-fixed"))return;
+      if(visibleModal()||shortcutTargetsSurface(event.target)||document.querySelector(".core-ribbon-menu-fixed"))return;
       void registry.keyboard(event,commandContext).catch(reportDenied);
     };
     window.addEventListener("keydown",key);

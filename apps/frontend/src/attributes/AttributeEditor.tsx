@@ -26,7 +26,7 @@ export function AttributeEditorDialog({layerName, featureId, dirty, closeBlocked
     if (dirty) setConfirmDiscard(true);
     else close();
   }
-  return createPortal(<div className="ovg-feature-dialog"><Modal title="Sửa biểu mẫu đối tượng" close={requestClose} closeOnBackdrop={false}
+  return createPortal(<div className="ovg-feature-dialog"><Modal id="gis.feature-form" surface="modeless" title="Sửa biểu mẫu đối tượng" close={requestClose} closeOnBackdrop={false}
     footer={confirmDiscard ? <>
       <span role="status">Bỏ thay đổi chưa lưu?</span>
       <button type="button" onClick={() => setConfirmDiscard(false)} autoFocus>Tiếp tục sửa</button>
