@@ -11,6 +11,7 @@ import { useRef, useState } from "react";
 import { apiClient } from "../../../platform/web";
 import { currentProtectedData, protectedQueryOptions } from "../../app/protected-query";
 import {SessionBoundary as FreshAccount} from "../../app/session/SessionBoundary";
+import {uiConfirm} from "../../../ui-dialog";
 
 type Scope = { organizationId: string; projectId: string };
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Thao tác không thành công.";
@@ -47,7 +48,7 @@ function RecordForm({ organizationId, projectId, manifest, record, entities, lay
       }
       const next: ExtensionLinkContext = {status: "pinned", source_id: source.id,
         content_revision: source.content_revision, schema_revision: source.schema_revision, stored_crs: source.stored_crs.code};
-      if (window.confirm("Ghim rõ phiên bản nguồn hiện tại EPSG:" + next.stored_crs + " · " +
+      if (await uiConfirm("Ghim rõ phiên bản nguồn hiện tại EPSG:" + next.stored_crs + " · " +
           next.content_revision.slice(0, 12) + "? Máy chủ sẽ kiểm tra lại liên kết khi lưu.")) setPin(next);
     } catch (err) {setError(errorText(err));} finally {setLoadingPin(false);}
   }
@@ -224,8 +225,8 @@ function ExtensionWorkspace({ organizationId, projectId, accountId }: Scope & {a
       return "Đã kích hoạt " + act.extension_key + "@" + target.version;
     });
   }
-  function disable(existing: ExtensionActivation) {
-    if (!canManage || !window.confirm("Vô hiệu mô-đun; dữ liệu và lịch sử vẫn được giữ?")) return;
+  async function disable(existing: ExtensionActivation) {
+    if (!canManage || !(await uiConfirm("Vô hiệu mô-đun; dữ liệu và lịch sử vẫn được giữ?", {danger: true}))) return;
     void run(async() => {
       await deactivateExtension(apiClient,organizationId,projectId,existing.id,await loadCsrfToken(apiClient));
       setRecordId(""); return "Đã vô hiệu chức năng; vẫn có thể đọc và xuất dữ liệu theo quyền.";
@@ -254,10 +255,10 @@ function ExtensionWorkspace({ organizationId, projectId, accountId }: Scope & {a
         {candidate && candidate.enabled && (!activation || activation.manifest_id === candidate.id && activation.status === "disabled") &&
           <button type="button" className="ovg-btn" disabled={busy || !canManage} onClick={()=>activate(candidate)}>Kích hoạt</button>}
         {activation?.status === "active" && <button type="button" className="ovg-btn ovg-btn-secondary" disabled={busy || !canManage}
-          onClick={()=>disable(activation)}>Vô hiệu</button>}
+          onClick={()=>void disable(activation)}>Vô hiệu</button>}
         {activation && candidate && candidate.id !== activation.manifest_id &&
           <button type="button" className="ovg-btn ovg-btn-secondary" disabled={busy || !canManage}
-            onClick={()=>{if(window.confirm("Chuyển tiến phiên bản cùng major, không thay schema/quyền? Máy chủ sẽ kiểm tra tương thích."))
+            onClick={async()=>{if(await uiConfirm("Chuyển tiến phiên bản cùng major, không thay schema/quyền? Máy chủ sẽ kiểm tra tương thích."))
               void run(async()=>{await transitionExtension(apiClient,organizationId,projectId,activation.id,activation.manifest_id,candidate.id,await loadCsrfToken(apiClient));
                 setRecordId("");return "Đã chuyển phiên bản manifest.";});}}>Kiểm tra và chuyển phiên bản</button>}
       </div>
@@ -279,7 +280,7 @@ function ExtensionWorkspace({ organizationId, projectId, accountId }: Scope & {a
       {importData && <div className="ovg-card">
         <p>{importData.bundle.records.length} bản ghi từ gói do người dùng cung cấp. Lịch sử nguồn không được nhập thành lịch sử đáng tin cậy; liên kết chéo dự án không tự ánh xạ.</p>
         <button type="button" className="ovg-btn" disabled={busy || !canEdit || !active || !activeManifest}
-          onClick={()=>{if(activeManifest&&window.confirm("Tạo bản sao mới theo schema phiên bản hiện tại?")) void run(async()=>{
+          onClick={async()=>{if(activeManifest&&await uiConfirm("Tạo bản sao mới theo schema phiên bản hiện tại?")) void run(async()=>{
             const receipt=await importExtensionBundle(apiClient,organizationId,projectId,key,{...importData,expected_manifest_id:activeManifest.id},await loadCsrfToken(apiClient));
             setImportData(null);return (receipt.replayed?"Đã nhận lại biên nhận":"Đã sao chép")+" · "+receipt.mappings.length+" bản ghi.";
           });}}>Xác nhận nhập bản sao</button>

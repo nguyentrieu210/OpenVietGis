@@ -7,6 +7,7 @@ import {loadCsrfToken} from "../../../project-data";
 import type {WorkbenchFeatureContext} from "../../../feature-panels";
 import {notice, permissions, scopeKey, translate, useConnectorRequest, type ConnectorScope} from "./scope";
 import {activeSource as active, allowedEndpoint, previewMatches} from "./source-policy";
+import {uiConfirm} from "../../../ui-dialog";
 
 const protocols = {wms:"WMS", wmts_xyz:"WMTS / XYZ", cog_geotiff:"COG / GeoTIFF", wfs_ogc_features:"WFS / OGC API Features"};
 
@@ -73,9 +74,9 @@ function SourceManager({client, accountId, project, lang}: ConnectorScope) {
       setPreview(result);
     });
   }
-  function changeLifecycle(action: "invalidate-cache" | "revoke") {
+  async function changeLifecycle(action: "invalidate-cache" | "revoke") {
     if (!connection || !canEdit || mustReload || !active(connection)) return;
-    if (action === "revoke" && !window.confirm(t("Thu hồi kết nối ", "Revoke connection ") + connection.name + "?")) return;
+    if (action === "revoke" && !(await uiConfirm(t("Thu hồi kết nối ", "Revoke connection ") + connection.name + "?", {danger: true, title: t("Xác nhận", "Confirm"), okLabel: t("Đồng ý", "Confirm"), cancelLabel: t("Hủy", "Cancel")}))) return;
     setPreview(null); setMustReload(true);
     void run(async (api, signal) => {
       if (!(await permissions(api, project)).edit) notice(t("Quyền biên tập đã thay đổi.", "Edit access changed."));
@@ -97,8 +98,8 @@ function SourceManager({client, accountId, project, lang}: ConnectorScope) {
       {connection && <><p>{connection.endpoint_url}</p><p>{connection.lifecycle} · {connection.crs_codes.map(c => "EPSG:" + c).join(", ")} · gen {connection.cache_generation}</p>
         <p>{connection.attribution} · {connection.license_text}</p>
         {active(connection) && <Button size="mini" onClick={() => sample()}>{t("Xác minh và xem mẫu", "Verify and preview")}</Button>}
-        {active(connection) && canEdit && <><Button size="mini" disabled={mustReload} onClick={() => changeLifecycle("invalidate-cache")}>{t("Làm mới bộ đệm", "Invalidate cache")}</Button>
-          <Button size="mini" disabled={mustReload} onClick={() => changeLifecycle("revoke")}>{t("Thu hồi nguồn", "Revoke source")}</Button></>}
+        {active(connection) && canEdit && <><Button size="mini" disabled={mustReload} onClick={() => void changeLifecycle("invalidate-cache")}>{t("Làm mới bộ đệm", "Invalidate cache")}</Button>
+          <Button size="mini" disabled={mustReload} onClick={() => void changeLifecycle("revoke")}>{t("Thu hồi nguồn", "Revoke source")}</Button></>}
       </>}
     </fieldset>}
     {preview && <section><p>{preview.layer_identifier} · EPSG:{preview.crs} · {preview.bbox.join(", ")}</p>

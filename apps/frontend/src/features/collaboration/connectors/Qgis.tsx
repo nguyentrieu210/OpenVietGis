@@ -11,6 +11,7 @@ import {consumeQgisRequest, isCurrentRequest, matchesPairingScope, submitToPlugi
 import {notice, permissions, scopeKey, translate, useConnectorRequest, type ConnectorScope} from "./scope";
 import {QgisExchange} from "./QgisExchange";
 import {QgisConflicts} from "./QgisConflicts";
+import {uiConfirm} from "../../../ui-dialog";
 
 type Props = ConnectorScope & {handoff?: QgisHandoffRequest; initialLayer?: string | null};
 type Catalog = {layers: QgisBindingCandidate[]; bindings: IntegrationBindingDraft[]};
@@ -135,15 +136,15 @@ export function QgisBindings({client, project, accountId, lang, handoff, initial
         </> : <>
           {valid && (binding.state === "draft" || binding.state === "paused") && <Button size="mini" onClick={() => mutate((api, csrf) =>
             activateQgisBinding(api, org, pid, binding.id, binding.revision, csrf))}>{t("Kích hoạt", "Activate")}</Button>}
-          {binding.state === "active" && <Button size="mini" onClick={() => { if (window.confirm(t("Tạm dừng binding này?", "Pause this binding?")))
+          {binding.state === "active" && <Button size="mini" onClick={async () => { if (await uiConfirm(t("Tạm dừng binding này?", "Pause this binding?"), {title: t("Xác nhận", "Confirm"), okLabel: t("Đồng ý", "Confirm"), cancelLabel: t("Hủy", "Cancel")}))
             mutate((api, csrf) => changeQgisBindingDraftLifecycle(api, org, pid, binding.id, "pause", binding.revision, csrf)); }}>{t("Tạm dừng", "Pause")}</Button>}
           <Button size="mini" onClick={() => {setTokens(null); void run(async (api, signal) => {
             const rows = await listBindingPairingTokens(api, org, pid, binding.id); signal.throwIfAborted();
             setTokens(rows.items.filter(row => row.binding_id === binding.id));
           });}}>{t("Kiểm tra khóa thiết bị", "Inspect device tokens")}</Button>
           {tokens && (tokens.length ? <ul>{tokens.map(row => <li key={row.id}>{row.label} · {row.token_prefix}… · {row.expires_at}
-            {!row.revoked_at && Date.parse(row.expires_at) > Date.now() && <Button size="mini" onClick={() => {
-              if (window.confirm(t("Thu hồi khóa thiết bị này?", "Revoke this device token?")))
+            {!row.revoked_at && Date.parse(row.expires_at) > Date.now() && <Button size="mini" onClick={async () => {
+              if (await uiConfirm(t("Thu hồi khóa thiết bị này?", "Revoke this device token?"), {danger: true, title: t("Xác nhận", "Confirm"), okLabel: t("Đồng ý", "Confirm"), cancelLabel: t("Hủy", "Cancel")}))
                 mutate((api, csrf) => revokeBindingPairingToken(api, org, pid, binding.id, row.id, csrf));
             }}>{t("Thu hồi", "Revoke")}</Button>}{row.revoked_at && t("Đã thu hồi", "Revoked")}</li>)}</ul> : <p>{t("Chưa có khóa.", "No tokens.")}</p>)}
           <QgisConflicts key={binding.id} {...{client, accountId, project, lang, binding}}/>

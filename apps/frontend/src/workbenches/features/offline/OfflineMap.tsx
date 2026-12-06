@@ -22,11 +22,11 @@ export function OfflineMap({ bounds, view, setView, features, drafts, selection,
   function shape(geometry: Geometry, color: string) {
     if (geometry.type === "Point") {
       const [x, y] = geometry.coordinates;
-      return <circle cx={x} cy={-y} r={Math.min(width, height) / 80} fill={color} stroke="#fff" vectorEffect="non-scaling-stroke"/>;
+      return <circle cx={x} cy={-y} r={Math.min(width, height) / 80} style={{fill: color, stroke: "var(--ovg-ui-surface)"}} vectorEffect="non-scaling-stroke"/>;
     }
-    if (geometry.type === "LineString") return <polyline points={geometry.coordinates.map(point).join(" ")} stroke={color} strokeWidth="3" fill="none" vectorEffect="non-scaling-stroke"/>;
+    if (geometry.type === "LineString") return <polyline points={geometry.coordinates.map(point).join(" ")} style={{stroke: color}} strokeWidth="3" fill="none" vectorEffect="non-scaling-stroke"/>;
     return <path d={geometry.coordinates.map(ring => "M" + ring.map(point).join(" L") + " Z").join(" ")}
-      stroke={color} strokeWidth="1.5" fill={color} fillOpacity=".25" fillRule="evenodd" vectorEffect="non-scaling-stroke"/>;
+      style={{stroke: color, fill: color}} strokeWidth="1.5" fillOpacity=".25" fillRule="evenodd" vectorEffect="non-scaling-stroke"/>;
   }
   return <section>
     <h3>Bản đồ khảo sát</h3>
@@ -44,7 +44,7 @@ export function OfflineMap({ bounds, view, setView, features, drafts, selection,
     <svg role="img" aria-label="Bản đồ đối tượng gói ngoại tuyến" data-testid="offline-map"
       viewBox={`${view.min_x} ${-view.max_y} ${width} ${height}`} className="offline-map">
       {visible && features.map(f => <g key={f.feature_id} onClick={() => select(f.feature_id)} style={{ cursor: "pointer" }}>
-        <title>{f.feature_id}</title>{shape(f.geometry, selection === f.feature_id ? "#c2410c" : "#166534")}
+        <title>{f.feature_id}</title>{shape(f.geometry, selection === f.feature_id ? "var(--ovg-ui-warning)" : "var(--ovg-ui-success)")}
       </g>)}
       {draftsVisible && points.map(d => {
         const [x,y] = d.geometry!.coordinates;
@@ -52,7 +52,7 @@ export function OfflineMap({ bounds, view, setView, features, drafts, selection,
         return <g key={d.feature_id} onClick={()=>select(d.feature_id)} style={{cursor:"pointer"}}>
           <title>{`Điểm thêm trên thiết bị · ${d.feature_id}`}</title>
           <path d={`M ${x} ${-y-r} l ${r} ${r} l ${-r} ${r} l ${-r} ${-r} Z`}
-            fill={selection===d.feature_id?"#c2410c":"#155080"} stroke="#fff" strokeWidth="1.5" vectorEffect="non-scaling-stroke"/>
+            style={{fill: selection===d.feature_id?"var(--ovg-ui-warning)":"var(--ovg-ui-primary)", stroke: "var(--ovg-ui-surface)"}} strokeWidth="1.5" vectorEffect="non-scaling-stroke"/>
         </g>;
       })}
     </svg>

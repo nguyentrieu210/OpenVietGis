@@ -9,7 +9,7 @@
 .org-chat-tabs{display:grid;grid-template-columns:1fr 1fr;padding:4px 0 8px}
 .org-chat-rooms{display:flex;flex-direction:column;align-items:stretch;flex:1;min-height:0;max-height:none;overflow:auto;padding:0;gap:3px;border:0}
 .org-chat-rooms>button{display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:10px 7px;border-color:transparent;min-height:60px}
-.org-chat-avatar{display:grid;place-items:center;flex:none;width:36px;height:36px;background:#315a87;color:white;border-radius:50%;font-weight:700}
+.org-chat-avatar{display:grid;place-items:center;flex:none;width:36px;height:36px;background:var(--ovg-ui-primary);color:var(--ovg-ui-on-primary);border-radius:50%;font-weight:700}
 .org-chat-room-text{display:flex;flex:1;min-width:0;flex-direction:column;gap:5px}
 .org-chat-room-text b,.org-chat-room-text small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .org-chat-room-text small{color:var(--ovg-ui-muted);font-size:11px}
@@ -17,7 +17,7 @@
 .org-chat-room-head{padding:12px;border-bottom:1px solid var(--ovg-ui-line);background:var(--ovg-wb-chrome);flex:none}
 .org-chat .ovg-chat-msgs{padding:12px!important;min-height:0;overscroll-behavior:contain}
 .org-chat-message{align-self:flex-start;max-width:84%;background:var(--ovg-wb-chrome);padding:9px 11px;border-radius:4px 11px 11px 11px;margin:2px 0}
-.org-chat-message.mine{align-self:flex-end;background:var(--ovg-wb-chrome);border-radius:11px 4px 11px 11px}
+.org-chat-message.mine{align-self:flex-end;background:var(--ovg-ui-selected);border-radius:11px 4px 11px 11px}
 .org-chat-message>b{color:var(--ovg-ui-ink);font-size:11px}
 .org-chat-message p{line-height:1.5}
 .org-chat-actions{padding:4px 0 0;gap:3px}
