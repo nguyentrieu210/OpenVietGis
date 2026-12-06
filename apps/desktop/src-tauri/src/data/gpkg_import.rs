@@ -1,8 +1,9 @@
-//! Read-only, bounded standard GeoPackage XY/EPSG:4326 single-feature-table import.
+//! Read-only, bounded standard GeoPackage XY single-feature-table import; VN-2000, UTM 48N/49N
+//! and Web Mercator tables are stored as EPSG:4326 through the national EPSG:6960 route.
 use rusqlite::{Connection,OpenFlags,OptionalExtension,types::ValueRef};
 use ovg_local_storage::{LocalStore,Mutation};
 use ovg_mobile_engine::attributes::{Field, Kind};
-use ovg_spatial::{parse_xy_wkb,encode_wkb,ValidationLimits,to_geojson,parse_geojson,PortableTransformKernel,TransformBackend,Coord2D};
+use ovg_spatial::{parse_xy_wkb,encode_wkb,ValidationLimits,to_geojson,parse_geojson,transform_national,Coord2D};
 use serde::Serialize;
 use serde_json::{Value,Map,json};
 use uuid::Uuid;
@@ -23,19 +24,18 @@ fn wkb(b:&[u8],expected:i32)->Result<Vec<u8>>{
  let g=parse_xy_wkb(body,&ValidationLimits::default()).map_err(|_|"INVALID_GEOMETRY")?;
  if g.srid.is_some_and(|s|s!=expected as u32){return Err("INVALID_GEOMETRY")}
  if srid==4326{return encode_wkb(&g.geometry,None).map_err(|_|"INVALID_GEOMETRY")}
- let kernel=PortableTransformKernel::new();
- fn transform(v:&mut Value,k:&PortableTransformKernel,source:u32,depth:usize)->Result<()>{
+ fn transform(v:&mut Value,source:u32,depth:usize)->Result<()>{
    if depth>6{return Err("INVALID_GEOMETRY")}
    let a=v.as_array_mut().ok_or("INVALID_GEOMETRY")?;
    if a.first().is_some_and(Value::is_number){
      if a.len()!=2{return Err("UNSUPPORTED_GEOMETRY")}
-     let p=k.transform_point(source,4326,Coord2D::new(a[0].as_f64().ok_or("INVALID_GEOMETRY")?,a[1].as_f64().ok_or("INVALID_GEOMETRY")?)).map_err(|_|"UNSUPPORTED_CRS")?;
+     let p=transform_national(source,4326,Coord2D::new(a[0].as_f64().ok_or("INVALID_GEOMETRY")?,a[1].as_f64().ok_or("INVALID_GEOMETRY")?)).map_err(|_|"UNSUPPORTED_CRS")?;
      a[0]=json!(p.x);a[1]=json!(p.y);
-   }else{for c in a{transform(c,k,source,depth+1)?}}
+   }else{for c in a{transform(c,source,depth+1)?}}
    Ok(())
  }
  let mut v=to_geojson(&g.geometry);
- transform(&mut v["coordinates"],&kernel,srid as u32,0)?;
+ transform(&mut v["coordinates"],srid as u32,0)?;
  let g=parse_geojson(&v,&ValidationLimits::default()).map_err(|_|"INVALID_GEOMETRY")?;
  encode_wkb(&g,None).map_err(|_|"INVALID_GEOMETRY")
 }

@@ -26,12 +26,23 @@ pub struct FeatureRequest<'r> {
     pub response_crs: Option<u32>,
 }
 
+/// SPEC 090 OGC window: an optional bbox and offset paging over the same pinned read.
+pub struct FeatureWindow {
+    /// `[min_x, min_y, max_x, max_y]`, in the native CRS when `bbox_native`, else in the
+    /// response CRS.
+    pub bbox: Option<[f64; 4]>,
+    pub bbox_native: bool,
+    pub offset: i64,
+    pub limit: usize,
+}
+
 enum Selection<'r> {
     Page {
         after: Option<&'r str>,
         limit: usize,
     },
     One(&'r str),
+    Window(&'r FeatureWindow),
 }
 
 struct Snapshot {
@@ -90,6 +101,32 @@ impl ProjectRead<'_> {
             "items": items,
             "next_after_feature_id": next,
         }))
+    }
+
+    /// Features in key order after `window.offset`; at most `window.limit + 1` items, so the
+    /// caller sees whether a next page exists.
+    pub async fn feature_window(
+        &mut self,
+        request: &FeatureRequest<'_>,
+        window: &FeatureWindow,
+    ) -> Result<Value, AppError> {
+        if !(1..=5000).contains(&window.limit) || !(0..=1_000_000).contains(&window.offset) {
+            return Err(invalid_request("feature window out of bounds"));
+        }
+        if window
+            .bbox
+            .is_some_and(|b| b.iter().any(|v| !v.is_finite()) || b[0] >= b[2] || b[1] >= b[3])
+        {
+            return Err(invalid_request("invalid bbox"));
+        }
+        let snapshot = self.feature_snapshot(request).await?;
+        if window.bbox.is_some() && snapshot.target.is_none() {
+            return Err(invalid_request("bbox requires geometry"));
+        }
+        let items = self
+            .feature_rows(&snapshot, request, Selection::Window(window))
+            .await?;
+        Ok(json!({ "context": snapshot.context, "items": items }))
     }
 
     pub async fn feature_detail(
@@ -261,13 +298,60 @@ impl ProjectRead<'_> {
         if let Some(datum) = &snapshot.datum_read {
             response = datum.expression.clone();
         }
-        let (filter, key, maximum) = match selection {
+        // Bound after the pipelines: the offset, then an optional bbox envelope and its SRID.
+        let extra = steps.len() + 6;
+        let transformed = !steps.is_empty()
+            || snapshot.native_projection.is_some()
+            || snapshot.datum_read.is_some();
+        let (filter, key, maximum, offset, envelope) = match selection {
             Selection::Page { after, limit } => (
-                r#"($4::text IS NULL OR f.feature_id COLLATE "C" > $4)"#,
+                r#"($4::text IS NULL OR f.feature_id COLLATE "C" > $4)"#.to_owned(),
                 after,
                 limit as i64 + 1,
+                0_i64,
+                None,
             ),
-            Selection::One(feature_id) => ("f.feature_id = $4", Some(feature_id), 1),
+            Selection::One(feature_id) => {
+                ("f.feature_id = $4".to_owned(), Some(feature_id), 1, 0, None)
+            }
+            Selection::Window(window) => {
+                // The native column keeps its spatial index (an untransformed response has the
+                // native coordinates); a transformed response-CRS bbox filters the same
+                // geometry the client receives.
+                let native = window.bbox_native || !transformed;
+                let (geometry, srid) = if native {
+                    ("f.geometry", snapshot.native)
+                } else {
+                    let code = snapshot
+                        .target
+                        .as_ref()
+                        .map_or(snapshot.native, |(code, _)| *code);
+                    ("t.geometry", code)
+                };
+                let envelope = window
+                    .bbox
+                    .map(|bbox| (bbox, i32::try_from(srid).unwrap_or_default()));
+                let filter = if envelope.is_some() {
+                    format!(
+                        "$4::text IS NULL AND ST_Intersects({geometry}, \
+                         ST_MakeEnvelope(${}, ${}, ${}, ${}, ${}))",
+                        extra + 1,
+                        extra + 2,
+                        extra + 3,
+                        extra + 4,
+                        extra + 5
+                    )
+                } else {
+                    "$4::text IS NULL".to_owned()
+                };
+                (
+                    filter,
+                    None,
+                    window.limit as i64 + 1,
+                    window.offset,
+                    envelope,
+                )
+            }
         };
         let sql = format!(
             r#"SELECT f.feature_id, f.attributes, f.geometry_state, f.content_revision,
@@ -287,7 +371,7 @@ impl ProjectRead<'_> {
                CROSS JOIN LATERAL (SELECT {response} AS geometry) AS t
                WHERE f.organization_id = $1 AND f.project_id = $2 AND f.source_id = $3
                  AND {filter}
-               ORDER BY f.feature_id COLLATE "C" LIMIT $5"#
+               ORDER BY f.feature_id COLLATE "C" LIMIT $5 OFFSET ${extra}"#
         );
         let mut query = sqlx::query(&sql)
             .bind(self.tx.organization_id())
@@ -297,6 +381,15 @@ impl ProjectRead<'_> {
             .bind(maximum);
         for step in steps {
             query = query.bind(step.pipeline);
+        }
+        query = query.bind(offset);
+        if let Some((bbox, srid)) = envelope {
+            query = query
+                .bind(bbox[0])
+                .bind(bbox[1])
+                .bind(bbox[2])
+                .bind(bbox[3])
+                .bind(srid);
         }
         let rows = query
             .fetch_all(&mut **self.tx.tx_mut())

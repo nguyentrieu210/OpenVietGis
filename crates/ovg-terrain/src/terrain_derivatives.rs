@@ -1,6 +1,6 @@
 //! Horn 3x3 terrain gradients, slope, downslope aspect and hillshade.
 //! Metric north-up grid; border and incomplete neighbourhoods are NoData.
-use super::ortho::Grid;
+use crate::Grid;
 #[derive(Debug, Clone, Copy)]
 pub struct Policy {
     pub azimuth_deg: f64,
@@ -25,12 +25,24 @@ pub fn calculate(
     g: Grid,
     z: &[f32],
     p: Policy,
+    stop: impl FnMut() -> bool,
+) -> Result<Products, Error> {
+    calculate_rect(g, g.gsd, z, p, stop)
+}
+/// [`calculate`] for cells `g.gsd` metres wide (east-west) and `ns` metres tall.
+pub fn calculate_rect(
+    g: Grid,
+    ns: f64,
+    z: &[f32],
+    p: Policy,
     mut stop: impl FnMut() -> bool,
 ) -> Result<Products, Error> {
     if g.width == 0
         || g.height == 0
         || !g.gsd.is_finite()
         || g.gsd <= 0.
+        || !ns.is_finite()
+        || ns <= 0.
         || !g.origin_x.is_finite()
         || !g.origin_y.is_finite()
         || !p.azimuth_deg.is_finite()
@@ -64,23 +76,11 @@ pub fn calculate(
         }
         for x in 1..w.saturating_sub(1) {
             let i = y * w + x;
-            let a = [
-                z[i - w - 1],
-                z[i - w],
-                z[i - w + 1],
-                z[i - 1],
-                z[i],
-                z[i + 1],
-                z[i + w - 1],
-                z[i + w],
-                z[i + w + 1],
-            ];
-            if a.iter().any(|v| !v.is_finite()) {
+            let Some(a) = window(z, i, w) else {
                 continue;
-            }
-            let a = a.map(f64::from);
+            };
             let dx = (a[2] + 2. * a[5] + a[8] - a[0] - 2. * a[3] - a[6]) / (8. * g.gsd);
-            let dy = (a[0] + 2. * a[1] + a[2] - a[6] - 2. * a[7] - a[8]) / (8. * g.gsd);
+            let dy = (a[0] + 2. * a[1] + a[2] - a[6] - 2. * a[7] - a[8]) / (8. * ns);
             let gradient = dx.hypot(dy);
             if !gradient.is_finite() {
                 return Err(Error::Invalid);
@@ -100,6 +100,52 @@ pub fn calculate(
         return Err(Error::Cancelled);
     }
     Ok(q)
+}
+/// Row-major 3x3 neighbourhood of interior cell `i`; None when any cell is not finite.
+fn window(z: &[f32], i: usize, w: usize) -> Option<[f64; 9]> {
+    let a = [
+        z[i - w - 1],
+        z[i - w],
+        z[i - w + 1],
+        z[i - 1],
+        z[i],
+        z[i + 1],
+        z[i + w - 1],
+        z[i + w],
+        z[i + w + 1],
+    ];
+    a.iter().all(|v| v.is_finite()).then(|| a.map(f64::from))
+}
+/// Standard (ArcGIS) total curvature in 1/100 z-units, `-200 (D + E)` with D and E the
+/// east-west and north-south second differences. Positive is upwardly convex; edges are NaN.
+pub fn curvature(g: Grid, ns: f64, z: &[f32]) -> Result<Vec<f32>, Error> {
+    let (w, h) = (g.width as usize, g.height as usize);
+    if w == 0
+        || h == 0
+        || !g.gsd.is_finite()
+        || g.gsd <= 0.
+        || !ns.is_finite()
+        || ns <= 0.
+        || z.iter().any(|v| v.is_infinite())
+    {
+        return Err(Error::Invalid);
+    }
+    let n = w.checked_mul(h).ok_or(Error::Limit)?;
+    if z.len() != n || n > 16_000_000 {
+        return Err(Error::Limit);
+    }
+    let mut out = vec![f32::NAN; n];
+    for y in 1..h.saturating_sub(1) {
+        for x in 1..w.saturating_sub(1) {
+            let i = y * w + x;
+            if let Some(a) = window(z, i, w) {
+                let d = ((a[3] + a[5]) / 2. - a[4]) / (g.gsd * g.gsd);
+                let e = ((a[1] + a[7]) / 2. - a[4]) / (ns * ns);
+                out[i] = (-200. * (d + e)) as f32;
+            }
+        }
+    }
+    Ok(out)
 }
 /// Sample a polyline at evenly spaced chainages, including its end. Bilinear
 /// sampling of cell centres requires finite samples with nonzero weights.
@@ -239,6 +285,21 @@ mod tests {
         let q = calculate(g(), &[5.; 9], p(), || false).unwrap();
         assert!(q.aspect_deg[4].is_nan());
         assert_eq!(q.slope_deg[4], 0.);
+    }
+    #[test]
+    fn rectangular_cells_and_curvature() {
+        // Rows are 2 m apart and rise 1 m to the north: 0.5 gradient facing south.
+        let z = [2., 2., 2., 1., 1., 1., 0., 0., 0.];
+        let q = calculate_rect(g(), 2., &z, p(), || false).unwrap();
+        assert_eq!(q.slope_deg[4], 0.5f64.atan().to_degrees() as f32);
+        assert_eq!(q.aspect_deg[4], 180.);
+        let bowl = [2., 1., 2., 1., 0., 1., 2., 1., 2.];
+        let c = curvature(g(), 1., &bowl).unwrap();
+        assert_eq!(c[4], -400.);
+        assert!(c[0].is_nan());
+        assert_eq!(curvature(g(), 2., &bowl).unwrap()[4], -250.);
+        assert_eq!(curvature(g(), 1., &[3.; 9]).unwrap()[4], 0.);
+        assert!(matches!(curvature(g(), 0., &bowl), Err(Error::Invalid)));
     }
     #[test]
     fn strict_nodata() {

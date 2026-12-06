@@ -33,7 +33,7 @@ fn encrypted_snapshot_delta_receipt_and_unknown_recovery(){
  let mut db=open(&p,&s,&b);assert_eq!(db.state(&c,&op.operation_id).unwrap(),"unknown");assert!(db.begin_send(&c,&op.operation_id).is_err());
  let receipt=Receipt{status:"accepted".into(),operation_id:op.operation_id.clone(),source_id:src,resulting_content_revision:"c".repeat(64),event_cursor:14,changeset_id:Uuid::new_v4(),operation_count:1};
  db.receipt(&c,&receipt).unwrap();db.receipt(&c,&receipt).unwrap();assert_eq!(db.cursor(&c).unwrap(),10);
- let delta=Delta{reset_required:false,next_cursor:14,permission_epoch:1,has_more:false,changes:vec![Change{cursor:14,layer_id:l,source_id:src,content_revision:"c".repeat(64),upserts:vec![],removals:vec!["feature1".into()]}]};
+ let delta=Delta{reset_required:false,next_cursor:14,permission_epoch:1,has_more:false,changes:vec![Change{cursor:14,layer_id:l,source_id:src,content_revision:"c".repeat(64),upserts:vec![],removals:vec!["feature1".into()],changeset_id:None,coalesced_changesets:None}]};
  let data=serde_json::to_vec(&delta).unwrap();
  assert!(db.apply_delta(&c,11,&data).is_err());assert_eq!(db.cursor(&c).unwrap(),10);
  db.apply_delta(&c,10,&data).unwrap();db.apply_delta(&c,10,&data).unwrap();assert_eq!(db.cursor(&c).unwrap(),14);assert!(db.feature(&c,l,"feature1").unwrap().is_none());assert!(db.install_snapshot(&c,&b).is_err());
@@ -131,7 +131,7 @@ fn conflicts_require_explicit_new_intent_and_unknown_is_never_replayed(){
  assert!(matches!(db.begin_send(&c,"second"),Err(Error::Unknown)));
  assert!(db.discard(&c,"first").is_err());
  assert!(db.replace_conflict(&c,"first",&make("replacement","a")).is_err());
- let delta=Delta{reset_required:false,next_cursor:11,permission_epoch:1,has_more:false,changes:vec![Change{cursor:11,layer_id:l,source_id:src,content_revision:"c".repeat(64),upserts:vec![],removals:vec![]}]};
+ let delta=Delta{reset_required:false,next_cursor:11,permission_epoch:1,has_more:false,changes:vec![Change{cursor:11,layer_id:l,source_id:src,content_revision:"c".repeat(64),upserts:vec![],removals:vec![],changeset_id:None,coalesced_changesets:None}]};
  db.apply_delta(&c,10,&serde_json::to_vec(&delta).unwrap()).unwrap();
  assert_eq!(db.state(&c,"second").unwrap(),"conflict");
  assert!(matches!(db.replace_conflict(&c,"second",&make("replacement","c")),Err(Error::Unknown)));
@@ -437,4 +437,107 @@ fn recovery_draft_survives_same_owner_session_rollover_and_atomic_conversion(){
  drop(db);
  for entry in std::fs::read_dir(&d).unwrap(){let p=entry.unwrap().path();if p.is_file(){assert!(!std::fs::read(p).unwrap().windows(raw.len()).any(|v|v==raw))}}
  std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn delta_for_layers_outside_the_snapshot_is_skipped_and_only_pinned_sources_conflict(){
+ let(s,l,src,b)=fixture();let d=temp();let p=d.join("multi-layer.db");let c=clock();
+ let mut db=open(&p,&s,&b);db.install_snapshot(&c,&b).unwrap();
+ let op=Commit{session_id:s.session,source_id:src,base_content_revision:"a".repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:"layer-a-edit".into(),allow_deletes:false,operations:vec![json!({"op_type":"update","feature_id":"feature1","properties":{"name":"local"}})]};
+ db.enqueue(&c,&op).unwrap();
+ let(other_layer,other_source)=(Uuid::new_v4(),Uuid::new_v4());
+ let change=|cursor:i64,layer:Uuid,source:Uuid,name:&str|json!({"cursor":cursor,"layer_id":layer,"source_id":source,"content_revision":"d".repeat(64),
+  "changeset_id":Uuid::new_v4(),"coalesced_changesets":1,"removals":[],
+  "upserts":[{"feature_id":"feature1","geometry":null,"properties":{"name":name},"content_revision":"d".repeat(64)}]});
+ let page=|next:i64,changes:Vec<serde_json::Value>|serde_json::to_vec(&json!({"reset_required":false,"next_cursor":next,"permission_epoch":1,"has_more":false,"changes":changes})).unwrap();
+ // A Web edit on layer B, which this Desktop never enrolled, neither resets nor flags layer A.
+ db.apply_delta(&c,10,&page(11,vec![change(11,other_layer,other_source,"web-b")])).unwrap();
+ assert_eq!(db.cursor(&c).unwrap(),11);
+ assert_eq!(db.state(&c,"layer-a-edit").unwrap(),"queued");
+ assert_eq!(db.layer_pins(&c,l).unwrap()["content_revision"],"a".repeat(64));
+ assert!(db.feature_page(&c,other_layer,None,10).is_err(),"a skipped layer is never cached");
+ // Mixed page: B is skipped, A is applied, and only A's queue is flagged.
+ db.apply_delta(&c,11,&page(13,vec![change(12,other_layer,other_source,"web-b2"),change(13,l,src,"web-a")])).unwrap();
+ assert_eq!(db.cursor(&c).unwrap(),13);
+ assert_eq!(db.feature(&c,l,"feature1").unwrap().unwrap().properties["name"],"web-a");
+ assert_eq!(db.state(&c,"layer-a-edit").unwrap(),"conflict");
+ // A pinned layer reported under another source still requires a reset.
+ assert!(matches!(db.apply_delta(&c,13,&page(14,vec![change(14,l,other_source,"moved")])),Err(Error::Reset)));
+ drop(db);std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn own_acknowledged_changeset_carries_queued_intents_forward_but_foreign_changes_conflict(){
+ let(s,l,src,b)=fixture();let c=clock();
+ let make=|id:&str|Commit{session_id:s.session,source_id:src,base_content_revision:"a".repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:id.into(),allow_deletes:false,operations:vec![json!({"op_type":"update","feature_id":"feature1","properties":{"name":id}})]};
+ let delta=|changeset:Uuid,coalesced:u32|serde_json::to_vec(&json!({"reset_required":false,"next_cursor":11,"permission_epoch":1,"has_more":false,"changes":[
+  {"cursor":11,"layer_id":l,"source_id":src,"content_revision":"c".repeat(64),"changeset_id":changeset,"coalesced_changesets":coalesced,
+   "upserts":[{"feature_id":"feature1","geometry":null,"properties":{"name":"e1"},"content_revision":"c".repeat(64)}],"removals":[]}]})).unwrap();
+ // E1 and E2 are queued on layer A; E1 is sent and acknowledged as changeset X.
+ let setup=|name:&str|{
+  let d=temp();let mut db=open(&d.join(name),&s,&b);db.install_snapshot(&c,&b).unwrap();
+  db.enqueue(&c,&make("e1")).unwrap();db.enqueue(&c,&make("e2")).unwrap();db.begin_send(&c,"e1").unwrap();
+  let x=Uuid::new_v4();
+  db.receipt(&c,&Receipt{status:"accepted".into(),operation_id:"e1".into(),source_id:src,resulting_content_revision:"c".repeat(64),event_cursor:11,changeset_id:x,operation_count:1}).unwrap();
+  (d,db,x)
+ };
+ // Pulling back only E1's own changeset keeps E2 sendable, on the revision E1 produced.
+ let(d,mut db,x)=setup("own.db");
+ db.apply_delta(&c,10,&delta(x,1)).unwrap();
+ assert_eq!(db.state(&c,"e2").unwrap(),"queued");
+ let e2=db.inspect_intent(&c,"e2").unwrap();
+ assert_eq!(e2["intent"]["base_content_revision"],"c".repeat(64));
+ assert_eq!(e2["intent"]["operations"][0]["properties"]["name"],"e2");
+ let sent:Commit=serde_json::from_slice(&db.begin_send(&c,"e2").unwrap()).unwrap();
+ assert_eq!((sent.operation_id.as_str(),sent.base_content_revision),("e2","c".repeat(64)));
+ drop(db);std::fs::remove_dir_all(d).unwrap();
+ // Any foreign involvement keeps the conflict: a coalesced group, or a changeset we hold no receipt for.
+ for(name,coalesced,ours) in [("coalesced.db",2,true),("foreign.db",1,false)]{
+  let(d,mut db,x)=setup(name);
+  db.apply_delta(&c,10,&delta(if ours{x}else{Uuid::new_v4()},coalesced)).unwrap();
+  assert_eq!(db.state(&c,"e2").unwrap(),"conflict","{name}");
+  assert_eq!(db.inspect_intent(&c,"e2").unwrap()["intent"]["base_content_revision"],"a".repeat(64),"{name}");
+  drop(db);std::fs::remove_dir_all(d).unwrap();
+ }
+}
+
+#[test]
+fn uncertain_intent_is_resent_only_as_the_exact_same_operation(){
+ let(s,l,src,b)=fixture();let d=temp();let p=d.join("resend.db");let c=clock();
+ let mut db=open(&p,&s,&b);db.install_snapshot(&c,&b).unwrap();
+ let op=Commit{session_id:s.session,source_id:src,base_content_revision:"a".repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:"lost-ack".into(),allow_deletes:false,operations:vec![json!({"op_type":"update","feature_id":"feature1","properties":{"name":"once"}})]};
+ db.enqueue(&c,&op).unwrap();
+ assert!(matches!(db.begin_resend(&c,"lost-ack"),Err(Error::Conflict)),"a queued intent was never sent");
+ let first=db.begin_send(&c,"lost-ack").unwrap();
+ assert!(matches!(db.begin_resend(&c,"lost-ack"),Err(Error::Conflict)),"still in flight");
+ db.unknown(&c,"lost-ack").unwrap();
+ // The replica may already contain the first attempt; the exact bytes still go out and the server decides.
+ let delta=json!({"reset_required":false,"next_cursor":11,"permission_epoch":1,"has_more":false,"changes":[{"cursor":11,"layer_id":l,"source_id":src,"content_revision":"c".repeat(64),"upserts":[],"removals":[]}]});
+ db.apply_delta(&c,10,&serde_json::to_vec(&delta).unwrap()).unwrap();
+ assert_eq!(db.begin_resend(&c,"lost-ack").unwrap(),first);
+ assert_eq!(db.state(&c,"lost-ack").unwrap(),"sending");
+ drop(db);let mut db=open(&p,&s,&b);
+ assert_eq!(db.state(&c,"lost-ack").unwrap(),"unknown");
+ drop(db);std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn lease_expiry_locks_the_view_but_keeps_the_queue_for_a_fresh_lease(){
+ let(s,_,src,b)=fixture();let d=temp();let p=d.join("expiry.db");let c=clock();
+ let mut db=open(&p,&s,&b);db.install_snapshot(&c,&b).unwrap();
+ let op=Commit{session_id:s.session,source_id:src,base_content_revision:"a".repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:"before-expiry".into(),allow_deletes:false,operations:vec![json!({"op_type":"update","feature_id":"feature1","properties":{"name":"kept"}})]};
+ db.enqueue(&c,&op).unwrap();
+ let mut late=c.clone();late.monotonic_ms+=60000;late.wall_ms+=60000;
+ assert!(matches!(db.state(&late,"before-expiry"),Err(Error::Locked)));
+ assert!(db.state(&c,"before-expiry").is_err(),"an expired view stays locked");
+ drop(db);
+ // Re-authentication yields a fresh signed lease for the same scope: the queued intent is still there to send.
+ let key=SigningKey::from_bytes(&[7;32]);
+ let claims=Claims{version:1,scope:s.clone(),key_id:"fixture".into(),package_digest:hex_digest(&b),permission_epoch:1,issued_ms:70000,expires_ms:370000,can_edit:true,can_create:false,can_delete:false,can_export:false};
+ let payload=serde_json::to_vec(&claims).unwrap();
+ let fresh=Lease::verify(&payload,&key.sign(&payload).to_bytes(),&key.verifying_key(),"fixture",&s,70000,late.clone()).unwrap();
+ let mut db=Store::open(&p,Zeroizing::new([9;32]),s.clone(),fresh,&late).unwrap();
+ assert_eq!(db.state(&late,"before-expiry").unwrap(),"queued");
+ assert_eq!(db.begin_send(&late,"before-expiry").unwrap(),serde_json::to_vec(&op).unwrap());
+ drop(db);std::fs::remove_dir_all(d).unwrap();
 }

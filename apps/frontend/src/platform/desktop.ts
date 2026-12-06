@@ -445,8 +445,9 @@ export type ManagedCommand=
  |{kind:"recovery_draft_get"}|{kind:"recovery_draft_begin";operation:string;expected:number}
  |{kind:"recovery_draft_save";expected:number;raw:string}
  |{kind:"recovery_draft_recheck"|"recovery_draft_discard"|"recovery_draft_submit";expected:number}
- |{kind:"outbox";after:string|null;limit:number}|{kind:"inspect"|"state"|"discard"|"send"|"recover";operation:string}
+ |{kind:"outbox";after:string|null;limit:number}|{kind:"inspect"|"state"|"discard"|"send"|"recover"|"resend";operation:string}
  |{kind:"queue";intent:ManagedIntent}|{kind:"replace_conflict";operation:string;replacement:ManagedIntent}
+ |{kind:"sync_tick"}|{kind:"sync_step";allow_upload:boolean}|{kind:"configure_sync";enabled:boolean;allow_upload:boolean}
  |{kind:"pull"|"close"|"lock"};
 export const managedCandidate={
  status:()=>host().core.invoke<ManagedCandidateStatus>("desktop_managed_candidate_status"),

@@ -10,12 +10,13 @@ fn bad() -> AppError {
         "invalid or unsupported preview input",
     )
 }
-#[derive(Clone, Copy, Deserialize)]
+/// One observation in planar coordinates (also the input of the SPEC 095 processing grids).
+#[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Sample {
-    x: f64,
-    y: f64,
-    value: f64,
+pub struct Sample {
+    pub x: f64,
+    pub y: f64,
+    pub value: f64,
 }
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -131,10 +132,15 @@ fn distance(x: f64, y: f64, a: f64, b: f64) -> f64 {
     (x - a).hypot(y - b)
 }
 fn valid_samples(s: &[Sample]) -> bool {
-    (2..=128).contains(&s.len())
-        && s.iter().all(|p| {
-            bounded(p.x, 30_000_000.) && bounded(p.y, 30_000_000.) && bounded(p.value, 1e9)
-        })
+    (2..=128).contains(&s.len()) && bounded_samples(s)
+}
+fn bounded_samples(s: &[Sample]) -> bool {
+    s.iter()
+        .all(|p| bounded(p.x, 30_000_000.) && bounded(p.y, 30_000_000.) && bounded(p.value, 1e9))
+}
+/// Duplicate positions make observations ambiguous and leak into leave-one-out checks.
+fn distinct(s: &[Sample]) -> bool {
+    (0..s.len()).all(|i| (i + 1..s.len()).all(|j| s[i].x != s[j].x || s[i].y != s[j].y))
 }
 fn route(n: usize, edges: Vec<Edge>, start: usize, end: usize) -> Result<Value, AppError> {
     if !(1..=256).contains(&n) || start >= n || end >= n || edges.len() > 1024 {
@@ -626,14 +632,8 @@ fn idw(crs: u32, s: Vec<Sample>, targets: Vec<Point>, power: f64) -> Result<Valu
     {
         return Err(bad());
     }
-    // Reject duplicate sample positions: prevents ambiguous observations and
-    // artificial leakage in leave-one-out cross-validation.
-    for i in 0..s.len() {
-        for j in i + 1..s.len() {
-            if s[i].x == s[j].x && s[i].y == s[j].y {
-                return Err(bad());
-            }
-        }
+    if !distinct(&s) {
+        return Err(bad());
     }
     let values = targets
         .iter()
@@ -904,12 +904,8 @@ fn kriging(
     {
         return Err(bad());
     }
-    for i in 0..s.len() {
-        for j in i + 1..s.len() {
-            if s[i].x == s[j].x && s[i].y == s[j].y {
-                return Err(bad());
-            }
-        }
+    if !distinct(&s) {
+        return Err(bad());
     }
     let predict = kriging_predictor(&s, range, sill, nugget)?;
     let predictions = targets
@@ -1015,7 +1011,13 @@ fn kriging_predictor(
 // Deterministic bounded exponential semivariogram fit. Pairwise squared
 // residuals are descriptive, not independent likelihood observations.
 fn fit_variogram(s: &[Sample]) -> Result<(f64, f64, f64, f64), AppError> {
-    if s.len() < 6 || s.len() > 32 || !valid_samples(s) {
+    if s.len() > 32 || !valid_samples(s) {
+        return Err(bad());
+    }
+    fit_exponential(s)
+}
+fn fit_exponential(s: &[Sample]) -> Result<(f64, f64, f64, f64), AppError> {
+    if s.len() < 6 {
         return Err(bad());
     }
     let mut pairs = Vec::new();
@@ -1157,6 +1159,42 @@ fn kriging_surface(
         "model":{"covariance":"exponential","range":range,"partial_sill":sill,"nugget":nugget,"parameter_source":"bounded_pairwise_least_squares","fit_rmse_semivariance":mse.sqrt()},
         "holdout":holdout,"variance_basis":"latent_field_conditional_on_fitted_model","grid":{"width":width,"height":height,"bounds":bounds,"pixel_size":[dx,dy],"row_order":"north_to_south","pixel_registration":"area","values":values,"model_variance":variances},"effect":"preview_only"}),
     )
+}
+/// SPEC 095 processing bounds for the promoted estimators (the preview keeps 128/32 samples).
+pub const MAX_IDW_SAMPLES: usize = 5000;
+pub const MAX_KRIGING_SAMPLES: usize = 256;
+/// IDW (the preview estimator) at each `[x, y]` target, for processing grids in layer units.
+pub fn idw_values(
+    samples: &[Sample],
+    targets: &[[f64; 2]],
+    power: f64,
+) -> Result<Vec<f64>, AppError> {
+    if !(2..=MAX_IDW_SAMPLES).contains(&samples.len())
+        || !bounded_samples(samples)
+        || !(0.5..=4.).contains(&power)
+        || !distinct(samples)
+    {
+        return Err(bad());
+    }
+    targets
+        .iter()
+        .map(|t| estimate(samples, t[0], t[1], power, None))
+        .collect()
+}
+/// Ordinary kriging with the preview's fitted exponential variogram: `(value, model variance)`.
+pub fn kriging_values(
+    samples: &[Sample],
+    targets: &[[f64; 2]],
+) -> Result<Vec<(f64, f64)>, AppError> {
+    if samples.len() > MAX_KRIGING_SAMPLES || !bounded_samples(samples) || !distinct(samples) {
+        return Err(bad());
+    }
+    let (range, sill, nugget, _) = fit_exponential(samples)?;
+    let predict = kriging_predictor(samples, range, sill, nugget)?;
+    targets
+        .iter()
+        .map(|t| predict(Point { x: t[0], y: t[1] }))
+        .collect()
 }
 /// Bounded draft replay, with north-clockwise grid bearing. Relative turn
 /// uses the previous segment's grid bearing, positive clockwise. Never

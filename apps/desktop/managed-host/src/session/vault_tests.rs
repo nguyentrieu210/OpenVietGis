@@ -1264,3 +1264,22 @@ fn windows_fresh_account_login_recovers_only_same_owner_and_keeps_old_outbox_imm
         println!("WINDOWS_RECOVERY_PASS interrupted={interrupted}");
     }
 }
+
+#[test]
+fn windows_fresh_login_reuses_the_sealed_device_after_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = Fixture::new(dir.path().join("managed"));
+    let workspace = fixture.install();
+    let (organization, project) = (fixture.scope.organization, fixture.scope.project);
+    let device = sealed_device(&fixture.root, fixture.slot, ORIGIN, organization, project).unwrap();
+    assert_eq!(device, fixture.scope.device);
+    // A lock (expiry, failed renewal) forces a fresh login; the allowlisted device must survive it.
+    workspace.lock().unwrap();
+    assert_eq!(
+        sealed_device(&fixture.root, fixture.slot, ORIGIN, organization, project).unwrap(),
+        device
+    );
+    let other = Uuid::new_v4();
+    assert!(sealed_device(&fixture.root, fixture.slot, ORIGIN, organization, other).is_err());
+    assert!(sealed_device(&fixture.root, other, ORIGIN, organization, project).is_err());
+}
