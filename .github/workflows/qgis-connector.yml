@@ -6,6 +6,7 @@ concurrency:
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - "integrations/qgis_plugin/**"
       - "Cargo.toml"
@@ -36,6 +37,7 @@ permissions:
 
 jobs:
   qgis-package:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -79,7 +81,7 @@ jobs:
           retention-days: 14
 
   native-qgis-smoke:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.native_qgis }}
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.native_qgis) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
