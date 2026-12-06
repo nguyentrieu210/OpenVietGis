@@ -48,7 +48,7 @@ try{
  const tableToggle=page.locator(".ovg-adaptive-panel-actions").getByRole("button",{name:"Bảng",exact:true});
  await (await tableToggle.isVisible()?tableToggle:page.getByRole("button",{name:"Bảng thuộc tính",exact:true})).click();
  await page.locator(".live-table-row").first().click();
- const tree=page.getByLabel("Cây layer",{exact:true});await tree.waitFor();
+ const tree=page.getByLabel("Cây lớp",{exact:true});await tree.waitFor();
  const mapCanvas=page.locator(".qgis-map-region .maplibregl-canvas");
  const mapIdentity=await mapCanvas.elementHandle();
  const terrain=page.getByRole("region",{name:"Địa hình khảo sát"});

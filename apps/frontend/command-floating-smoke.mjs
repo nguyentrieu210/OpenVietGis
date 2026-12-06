@@ -53,6 +53,6 @@ try{
  await input.fill("TOP");await input.press("Tab");assert.equal(await input.inputValue(),"TOPOLOGY");await input.press("Enter");await page.getByRole("dialog",{name:/Topology/}).waitFor();await page.keyboard.press("Escape");await page.getByRole("dialog",{name:/Topology/}).waitFor({state:"detached"});assert.equal(await input.evaluate(el=>document.activeElement===el),true);
  await input.fill("NEWLAYER");await input.press("Enter");const modal=page.getByRole("dialog",{name:"Tạo layer rỗng"});await modal.waitFor();await modal.getByLabel("Tên layer").fill("Không lưu");await page.keyboard.press("Escape");await modal.waitFor({state:"detached"});await page.waitForFunction(()=>document.activeElement?.getAttribute("aria-label")==="Dòng lệnh GIS");
  const box=await cmd.boundingBox();assert.ok(box.width<=520);assert.ok(box.height<55);
- await page.setViewportSize({width:390,height:844});await page.getByRole("button",{name:"Ẩn quản lý layer"}).click();await page.waitForTimeout(300);await check();assert.equal(errors.length,0,errors.join("\n"));
+ await page.setViewportSize({width:390,height:844});await page.getByRole("button",{name:"Ẩn quản lý lớp"}).click();await page.waitForTimeout(300);await check();assert.equal(errors.length,0,errors.join("\n"));
  console.log("PASS CAD keyboard: direct typing, alias, coordinates, undo vertex, Enter repeat, ESC focus/cancel, zoom, F2/F3/F8, Tab, modal, compact/mobile");
 }finally{await browser.close()}

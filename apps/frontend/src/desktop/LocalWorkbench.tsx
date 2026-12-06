@@ -564,7 +564,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const canEditAttributes=selected&&!busy&&!kind&&!vertexMode&&geometryText===JSON.stringify(selected.geometry,null,2)&&tablePage.rows.some(r=>r.id===selected.id);
   const columns=attributeColumns(tablePage.rows);
   const attributes=<section className="ovg-local-table studio-attributes" aria-label="Bảng thuộc tính">
-      <AttributeTableToolbar scope={<span>{activeName}</span>}
+      <AttributeTableToolbar showTitle={false} scope={<span>{activeName}</span>}
         filter={{value:tablePage.query,onChange:tablePage.changeQuery}}
         summary={tablePage.loading?"Đang tải trang thuộc tính…":tablePage.error?"":tablePage.rows.length+" đối tượng trên trang"}>
         <AttributeEditAction disabledReason={selected&&!busy&&(kind||vertexMode||geometryText!==JSON.stringify(selected.geometry,null,2))?"Hoàn tất bản nháp hình học trước khi mở biểu mẫu thuộc tính.":undefined} open={canEditAttributes?()=>{setAttrError("");setAttrEditor({id:selected.id,revision:selected.revision,original:attributeDraft})}:undefined}/>

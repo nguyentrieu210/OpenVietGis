@@ -39,7 +39,7 @@ try{
  const tableToggle=page.locator(".ovg-adaptive-panel-actions").getByRole("button",{name:"Bảng",exact:true});
  await (await tableToggle.isVisible()?tableToggle:page.getByRole("button",{name:"Bảng thuộc tính",exact:true})).click();
  await page.locator(".live-table-row").first().click();
- const tree=page.getByLabel("Cây layer",{exact:true});await tree.waitFor();
+ const tree=page.getByLabel("Cây lớp",{exact:true});await tree.waitFor();
  await modes.getByRole("button",{name:"Địa cầu",exact:true}).click();
  const globe=page.locator(".qgis-map-region [data-ovg3d-engine=cesium]");await globe.waitFor();
  const sceneMode=await page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).isVisible()?"3D":"GIS";
