@@ -88,8 +88,11 @@ fn native_envelope(srid:u32,b:[f64;4])->Result<Option<[f64;4]>,Error>{
     let (cx,cy)=(|x:f64|x.clamp(ax0+MARGIN,ax1-MARGIN),|y:f64|y.clamp(ay0+MARGIN,ay1-MARGIN));
     let (x0,y0,x1,y1)=(cx(b[0]),cy(b[1]),cx(b[2]),cy(b[3]));
     let mut e=[f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY];
-    for i in 0..=16 {
-        let t=f64::from(i)/16.;let (x,y)=(x0+(x1-x0)*t,y0+(y1-y0)*t);
+    // An edge sample about every 0.25° (at most 16 segments): between samples an edge sags
+    // less than 7 m at 23.4°N (L²·tanφ/8N for L = 28 km), inside the pad below.
+    let n=((x1-x0).max(y1-y0)/0.25).ceil().clamp(1.,16.) as u32;
+    for i in 0..=n {
+        let t=f64::from(i)/f64::from(n);let (x,y)=(x0+(x1-x0)*t,y0+(y1-y0)*t);
         for (px,py) in [(x,y0),(x,y1),(x0,y),(x1,y)] {
             let p=ovg_spatial::transform_national(4326,srid,ovg_spatial::Coord2D::new(px,py)).map_err(|_|Error::Invalid)?;
             e=[e[0].min(p.x),e[1].min(p.y),e[2].max(p.x),e[3].max(p.y)];
