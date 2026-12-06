@@ -1394,7 +1394,8 @@ pub fn analysis_numbers(tool: AlgorithmId, parameters: &Value) -> Result<(f64, f
 }
 
 /// Refusal before computing work above the 4096 vertices/points per feature output bound.
-/// Binds: `$1` org, `$2` project, `$3` input source, `$4` first numeric parameter.
+/// Binds: `$1` org, `$2` project, `$3` input source, `$4` first numeric parameter, and for
+/// overlay tools `$5` overlay source.
 pub fn analysis_limit_sql(tool: AlgorithmId) -> Option<&'static str> {
     match tool {
         AlgorithmId::Densify => Some(
@@ -1408,21 +1409,39 @@ pub fn analysis_limit_sql(tool: AlgorithmId) -> Option<&'static str> {
              FROM spatial.reference_features
              WHERE organization_id = $1 AND project_id = $2 AND source_id = $3",
         ),
-        // Pairwise tools within one layer; `$4` is referenced so every limit query binds alike.
-        AlgorithmId::Voronoi | AlgorithmId::Delaunay | AlgorithmId::TopologyCheck => Some(
+        // Pairwise tools within one layer, and sample tools before loading their samples.
+        // `$4` is referenced so every limit query binds alike.
+        AlgorithmId::Voronoi
+        | AlgorithmId::Delaunay
+        | AlgorithmId::TopologyCheck
+        | AlgorithmId::Hotspot
+        | AlgorithmId::KdeHeatmap
+        | AlgorithmId::Idw
+        | AlgorithmId::Kriging => Some(
             "SELECT count(*) > 5000 OR $4::float8 < 0
              FROM spatial.reference_features
              WHERE organization_id = $1 AND project_id = $2 AND source_id = $3",
+        ),
+        // Every input pairs with every overlay feature: the 5000 x 5000 pairs of the tools above.
+        AlgorithmId::DistanceMatrix => Some(
+            "SELECT count(*) FILTER (WHERE source_id = $3)
+                  * count(*) FILTER (WHERE source_id = $5) > 25000000 OR $4::float8 < 0
+             FROM spatial.reference_features
+             WHERE organization_id = $1 AND project_id = $2 AND source_id IN ($3, $5)",
         ),
         _ => None,
     }
 }
 
 fn limit_message(tool: AlgorithmId) -> &'static str {
-    if matches!(tool, AlgorithmId::Densify | AlgorithmId::PointsAlongLines) {
-        "result would exceed 4096 vertices or points per feature"
-    } else {
-        "this analysis accepts at most 5000 input features"
+    match tool {
+        AlgorithmId::Densify | AlgorithmId::PointsAlongLines => {
+            "result would exceed 4096 vertices or points per feature"
+        }
+        AlgorithmId::DistanceMatrix => {
+            "distance matrix accepts at most 25000000 input x overlay feature pairs"
+        }
+        _ => "this analysis accepts at most 5000 input features",
     }
 }
 
@@ -1545,21 +1564,25 @@ pub fn analysis_sql(tool: AlgorithmId, overlay_geometry: &str) -> String {
                 .to_owned(),
             "SELECT aid, NULL::text AS bid, aa, NULL::jsonb AS ba, NULL::jsonb AS extra,
                     ST_Intersection(cells.geom, cells.env) AS geom, 0 AS ord
-             FROM cells JOIN a ON ST_Intersects(cells.geom, ag)"
+             FROM cells JOIN a ON cells.geom && ag AND ST_Intersects(cells.geom, ag)"
                 .to_owned(),
         ),
-        // Vertices map to the smallest feature id at that position (byte order).
+        // Vertices map to the smallest feature id at that position (byte order); triangle
+        // vertices are input coordinates, so one hash join on x/y finds them.
         A::Delaunay => (
-            "t AS (SELECT d.geom AS tri FROM (SELECT ST_Collect(ag) AS g FROM a) AS v
-                   CROSS JOIN LATERAL ST_Dump(ST_DelaunayTriangles(v.g, 0, 0)) AS d),
-             tv AS (SELECT tri, (SELECT array_agg(id ORDER BY id COLLATE \"C\") FROM (
-                      SELECT (SELECT min(aid COLLATE \"C\") FROM a WHERE ST_Intersects(ag, pt.geom)) AS id
-                      FROM ST_DumpPoints(ST_ExteriorRing(tri)) AS pt WHERE pt.path[1] < 4) AS v
-                    ) AS ids FROM t),"
+            "t AS (SELECT d.k, d.geom AS tri FROM (SELECT ST_Collect(ag) AS g FROM a) AS v
+                   CROSS JOIN LATERAL ST_Dump(ST_DelaunayTriangles(v.g, 0, 0))
+                     WITH ORDINALITY AS d(path, geom, k)),
+             owners AS (SELECT ST_X(ag) AS x, ST_Y(ag) AS y, min(aid COLLATE \"C\") AS id
+                        FROM a GROUP BY 1, 2),
+             tv AS (SELECT t.k, array_agg(o.id ORDER BY o.id COLLATE \"C\") AS ids
+                    FROM t CROSS JOIN LATERAL ST_DumpPoints(ST_ExteriorRing(t.tri)) AS pt
+                    JOIN owners AS o ON o.x = ST_X(pt.geom) AND o.y = ST_Y(pt.geom)
+                    WHERE pt.path[1] < 4 GROUP BY t.k),"
                 .to_owned(),
             "SELECT ids[1] AS aid, NULL::text AS bid, NULL::jsonb AS aa, NULL::jsonb AS ba,
                     jsonb_build_object('point_a', ids[1], 'point_b', ids[2], 'point_c', ids[3]) AS extra,
-                    tri AS geom, 0 AS ord FROM tv"
+                    tri AS geom, 0 AS ord FROM t JOIN tv USING (k)"
                 .to_owned(),
         ),
         A::DistanceMatrix => (
@@ -1585,7 +1608,8 @@ pub fn analysis_sql(tool: AlgorithmId, overlay_geometry: &str) -> String {
         // Same rules as ovg_mobile_engine::topology: invalid features are reported and left out
         // of the overlap and gap checks.
         A::TopologyCheck => (
-            "vp AS (SELECT * FROM a WHERE ST_IsValid(ag) AND ST_GeometryType(ag) = 'ST_Polygon'),
+            "vp AS (SELECT *, ST_Envelope(ag) AS env FROM a
+                    WHERE ST_IsValid(ag) AND ST_GeometryType(ag) = 'ST_Polygon'),
              holes AS (SELECT ST_MakePolygon(ST_InteriorRingN(u.geom, k)) AS h
                        FROM (SELECT (ST_Dump(ST_Union(ag))).geom FROM vp) AS u
                        CROSS JOIN LATERAL generate_series(1, ST_NumInteriorRings(u.geom)) AS k),
@@ -1605,7 +1629,8 @@ pub fn analysis_sql(tool: AlgorithmId, overlay_geometry: &str) -> String {
                                        'area', round(ST_Area(s.g)::numeric, 9)),
                     ST_Centroid(s.g), 1
              FROM vp AS x JOIN vp AS y
-               ON x.aid COLLATE \"C\" < y.aid COLLATE \"C\" AND ST_Relate(x.ag, y.ag, '2********')
+               ON x.env && y.env AND x.aid COLLATE \"C\" < y.aid COLLATE \"C\"
+              AND ST_Relate(x.ag, y.ag, '2********')
              CROSS JOIN LATERAL (SELECT ST_Intersection(x.ag, y.ag) AS g) AS s
              UNION ALL
              SELECT NULL, NULL, NULL, NULL,
@@ -1619,7 +1644,8 @@ pub fn analysis_sql(tool: AlgorithmId, overlay_geometry: &str) -> String {
                                        'area', NULL::numeric),
                     e.pt, 3 + e.k
              FROM ends AS e
-             WHERE NOT EXISTS (SELECT 1 FROM a AS o WHERE o.aid <> e.aid AND ST_Intersects(o.ag, e.pt))"
+             WHERE NOT EXISTS (SELECT 1 FROM a AS o
+                               WHERE o.ag && e.pt AND o.aid <> e.aid AND ST_Intersects(o.ag, e.pt))"
                 .to_owned(),
         ),
         _ => (String::new(), unary("NULL::geometry")),
@@ -1867,14 +1893,17 @@ async fn analysis_outputs(
     }
     let (p1, p2) = analysis_numbers(tool, parameters)?;
     if let Some(limit) = analysis_limit_sql(tool) {
-        let exceeded: bool = sqlx::query_scalar(limit)
+        let query = sqlx::query_scalar(limit)
             .bind(org_id)
             .bind(project_id)
             .bind(input_src_id)
-            .bind(p1)
-            .fetch_one(&mut **sp)
-            .await
-            .map_err(edit_db_error)?;
+            .bind(p1);
+        let query = if tool.requires_overlay() {
+            query.bind(overlay_src_id)
+        } else {
+            query
+        };
+        let exceeded: bool = query.fetch_one(&mut **sp).await.map_err(edit_db_error)?;
         if exceeded {
             return Err(EditError::validation(
                 "PROCESSING_LIMIT",

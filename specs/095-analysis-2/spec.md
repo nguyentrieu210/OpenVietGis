@@ -35,7 +35,8 @@ the processing workbench and the modeler.
   (`ovg_processing::sample_analysis`); Web loads the samples with PostGIS. Geometry tools run
   PostGIS SQL on Web and `geo` on Desktop/mobile.
 - FR-010 Web input bounds: hot spot, KDE and IDW at most 5000 features, kriging at most 256 samples,
-  pairwise geometry tools at most 5000 features; refused before any work.
+  pairwise geometry tools at most 5000 features, distance matrix at most 5000 × 5000 input × overlay
+  pairs; refused before any work. Sample values are bounded by ±1e15 (VND prices fit).
 - FR-011 Migration `0075_processing_analysis_2` (parent `0074_project_data_rules`) extends
   `ck_processing_algo` with the nine ids. 0073 and 0074 are reserved for other open branches; the
   later merge re-chains `down_revision`.
