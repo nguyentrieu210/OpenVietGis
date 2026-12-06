@@ -150,7 +150,7 @@ fn delta<const N: usize>(mut a: [[f64; N]; N], b: [f64; N], damping: f64) -> Opt
     }
     solve(a, b.map(|v| -v))
 }
-fn rotation(w: [f64; 3]) -> [[f64; 3]; 3] {
+pub(super) fn rotation(w: [f64; 3]) -> [[f64; 3]; 3] {
     let t = norm(w);
     let (a, b) = if t < 1e-8 {
         (1. - t * t / 6., 0.5 - t * t / 24.)

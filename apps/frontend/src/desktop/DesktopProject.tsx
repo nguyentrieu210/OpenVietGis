@@ -58,6 +58,7 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  const layerViews=useRef<Record<string,ViewState>>({});
  const current=useRef(handles);current.current=handles;const alive=useRef(true);const lock=useRef(false);
  const reload=useCallback(async()=>{const x=await desktop.listLayers(rootHandle);if(alive.current)setLayers(x)},[rootHandle]);
+ useEffect(()=>{const f=(e:Event)=>{if((e as CustomEvent).detail===rootHandle)void reload().catch(()=>{})};window.addEventListener("ovg:desktop-layers-changed",f);return()=>window.removeEventListener("ovg:desktop-layers-changed",f)},[reload,rootHandle]);
  const run=useCallback(async(f:()=>Promise<void>)=>{
    if(lock.current)return;lock.current=true;setBusy(true);setError("");
    try{await f()}catch(e){if(alive.current)setError(String(e))}

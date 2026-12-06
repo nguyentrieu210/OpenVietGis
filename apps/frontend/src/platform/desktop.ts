@@ -41,6 +41,25 @@ export type PhotoProgress={completed:number;copied:number;total_files:number;tot
 export type PhotoRenderProgress={completed_tiles:number;total_tiles:number;cancelling:boolean};
 export type PhotoRenderReceipt={job_id:string;result:{revision:number;tiles:number;pixels:number;covered:number;written_bytes:number;epsg:number}};
 export type PhotoOverview={width:number;height:number;corners:[[number,number],[number,number],[number,number],[number,number]];rgba:Uint8ClampedArray};
+// SPEC 099 ReportModel (schema openvietgis.photo.report.v1); null = stage not run or value not recorded.
+export type PhotoRmse={x:number|null;y:number|null;z:number|null;xy:number|null;total:number|null};
+export type PhotoReportModel={schema:string;created_utc:string;sparse_id:string;input_sha256:string;model_sha256:string;
+ summary:{images_total:number;images_aligned:number;images_with_gps:number;flying_altitude_m:number|null;gsd_m:number|null;coverage_area_m2:number|null};
+ cameras:{id:number;model:string;width:number;height:number;images:number|null;params:{name:string;value:number;sigma:number|null}[]}[];
+ camera_locations:{source:string;compared:number;rmse_m:PhotoRmse;errors:{image:string;position:[number,number,number];delta_m:[number,number];dz_m:number|null}[]}|null;
+ control:{alignment_id:string;marks:{id:string;role:string;target:[number,number,number];sigma_m:number;images:number}[];rejected_controls:string[];control_residuals:PhotoCheckpointResidual[]|null;control_rmse_m:PhotoRmse|null;check_count:number;check_xy_rmse_m:number;check_z_rmse_m:number;check_max_3d_m:number;check_residuals:PhotoCheckpointResidual[]|null;check_rmse_m:PhotoRmse|null}|null;
+ tie_points:{points:number;observations:number;per_point:number;per_image:number;reprojection_mean_px:number;reprojection_rms_px:number;reprojection_max_px:number;bundle_rmse_px:number|null};
+ parameters:{stage:string;name:string;value:string}[];timings:{stage:string;seconds:number}[]|null;
+ crs:{epsg:number;name:string;vertical_datum:string;geoid:string|null}|null;
+ products:{id:string;kind:string;epsg:number|null;vertical_datum:string;gsd_m:number|null;size_px:[number,number]|null;extent:[number,number,number,number]|null;points:number|null;bytes:number|null}[]|null;
+ mesh:{vertices:number;faces:number;texture_px:[number,number]|null}|null;
+ overlap:{frame:string;origin:[number,number];cell:number;width:number;height:number;counts:number[];cameras:[number,number][]}};
+export type PhotoModelArtifact={path:string;bytes:number;sha256:string};
+export type PhotoModelReceipt={version:1;job_id:string;product_id:string;parent_model:string|null;surface:"height_field";epsg:number;vertical_datum:string;origin:[number,number,number];target_faces:number;triangles:number;vertices:number;dsm_step:number;holes_filled_cells:number;max_quadric_error_m:number;mapping:{min_x:number;max_y:number;texel_m:number;width:number;height:number};texture_mm_per_px:number;texels_inside:number;texels_covered:number;views_used:number;views_total:number;scene:{anchor:[number,number,number];triangles:number;sha256:string}|null;tiles:number;mesh_sha256:string;files:PhotoModelArtifact[]};
+export type PhotoModelProgress={stage:number;completed:number;total:number};
+export type PhotoProductOptions={dsm_gsd:number;ortho_gsd:number|null;dtm:boolean;contour_interval_m:number|null;las:boolean;ply:boolean};
+export type PhotoProductFile={kind:string;file:string;bytes:number;sha256:string;gsd?:number;width?:number;height?:number;extent:[number,number,number,number];coverage?:number;points?:number;features?:number};
+export type PhotoProductRun={job_id:string;product_id:string;manifest:{version:number;epsg:number;vertical_datum:string;crs_wkt:string;options:PhotoProductOptions;products:PhotoProductFile[];contours_geojson:boolean}};
 export type DisplayKey={x:number;y:number;width:number;height:number};
 export type WorkspaceDisplay={key:DisplayKey;name:string;scale:number;current:boolean};
 export type DetachedPayload={title:string;project:string;mode:string;status:string};
@@ -95,6 +114,7 @@ export const desktop={
   photoCameras:(handle:string,sparseId:string)=>host().core.invoke<PhotoCamera[]>("desktop_photo_cameras",{handle,sparseId}),
   photoCameraImage:async(handle:string,sparseId:string,viewId:number)=>{const b=await host().core.invoke<ArrayBuffer|number[]>("desktop_photo_camera_image",{handle,sparseId,viewId});return b instanceof ArrayBuffer?new Uint8Array(b):Uint8Array.from(b);},
   photoProducts:(handle:string)=>host().core.invoke<PhotoProduct[]>("desktop_photo_products",{handle}),
+  photoReport:(handle:string,id:string,sparseId:string,alignmentId:string|null,productId:string|null,pdf:boolean)=>host().core.invoke<PhotoReportModel|null>("desktop_photo_report",{handle,id,sparseId,alignmentId,productId,pdf}),
   photoExportProducts:(handle:string,id:string,productId:string,dtm:boolean,tiles=false)=>host().core.invoke<string|null>("desktop_photo_export_products",{handle,id,productId,dtm,tiles}),
   photoTerrainScene:async(handle:string,productId:string)=>{const b=await host().core.invoke<ArrayBuffer|number[]>("desktop_photo_terrain_scene",{handle,productId});return b instanceof ArrayBuffer?b:Uint8Array.from(b).buffer;},
   photoCloudPreview:(handle:string,productId:string)=>host().core.invoke<PhotoCloudPreview>("desktop_photo_cloud_preview",{handle,productId}),
@@ -110,6 +130,14 @@ export const desktop={
   photoStatus:(handle:string,id:string)=>host().core.invoke<PhotoProgress|null>("desktop_photo_status",{handle,id}),
   photoCancel:(handle:string,id:string)=>host().core.invoke<void>("desktop_photo_cancel",{handle,id}),
   photoInspect:(handle:string)=>host().core.invoke<PhotoInventory|null>("desktop_photo_inspect",{handle}),
+  photoModelBuild:(handle:string,id:string,productId:string,faces:number,atlas:4096|8192)=>host().core.invoke<PhotoModelReceipt>("desktop_photo_model_build",{handle,id,productId,faces,atlas}),
+  photoModelDecimate:(handle:string,id:string,modelId:string,faces:number)=>host().core.invoke<PhotoModelReceipt>("desktop_photo_model_decimate",{handle,id,modelId,faces}),
+  photoModelStatus:(handle:string,id:string)=>host().core.invoke<PhotoModelProgress|null>("desktop_photo_model_status",{handle,id}),
+  photoModelCancel:(handle:string,id:string)=>host().core.invoke<void>("desktop_photo_model_cancel",{handle,id}),
+  photoModels:(handle:string)=>host().core.invoke<PhotoModelReceipt[]>("desktop_photo_models",{handle}),
+  photoModelDelete:(handle:string,modelId:string)=>host().core.invoke<void>("desktop_photo_model_delete",{handle,modelId}),
+  photoModelScene:async(handle:string,modelId:string)=>{const b=await host().core.invoke<ArrayBuffer|number[]>("desktop_photo_model_scene",{handle,modelId});return b instanceof ArrayBuffer?b:Uint8Array.from(b).buffer;},
+  photoModelExport:(handle:string,id:string,modelId:string)=>host().core.invoke<string|null>("desktop_photo_model_export",{handle,id,modelId}),
   displays:()=>host().core.invoke<WorkspaceDisplay[]>("desktop_displays"),
   moveDisplay:(target:DisplayKey)=>host().core.invoke<void>("desktop_move_display",{target}),
   openDetached:(payload:DetachedPayload)=>host().core.invoke<string>("desktop_open_detached",{payload}),
@@ -215,6 +243,12 @@ export const desktop={
     return b;
   },
   menu:(fn:(id:string)=>void)=>host().event?.listen<string>("desktop-menu",e=>fn(e.payload))??Promise.resolve(()=>{}),
+  photoBuildProducts:(handle:string,id:string,productId:string,options:PhotoProductOptions,laz:boolean)=>host().core.invoke<PhotoProductRun>("desktop_photo_build_products",{handle,id,productId,options,laz}),
+  photoProductsStatus:(handle:string,id:string)=>host().core.invoke<PhotoSparseProgress|null>("desktop_photo_products_status",{handle,id}),
+  photoProductRuns:(handle:string)=>host().core.invoke<PhotoProductRun[]>("desktop_photo_product_runs",{handle}),
+  photoExportRun:(handle:string,id:string,runId:string)=>host().core.invoke<string|null>("desktop_photo_export_run",{handle,id,runId}),
+  photoAddContours:(handle:string,runId:string)=>host().core.invoke<LayerInfo>("desktop_photo_add_contours",{handle,runId}),
+  photoDeleteRun:(handle:string,id:string,runId:string)=>host().core.invoke<void>("desktop_photo_delete_run",{handle,id,runId}),
 };
 
 export type UnifiedFilter={op:"exists";field:string}|{op:"eq";field:string;value:unknown}|{op:"contains";field:string;text:string}|{op:"number_range";field:string;min:number;max:number};
@@ -470,4 +504,34 @@ export const managedCandidate={
  onAuthUpdated:(fn:()=>void)=>host().event?.listen<string>("desktop-managed-auth-updated",()=>fn())??Promise.resolve(()=>{}),
  resume:()=>host().core.invoke<{kind:"status";layers:string[];can_edit:boolean;lease_remaining_ms:number}>("desktop_managed_resume"),
  request:(command:ManagedCommand)=>host().core.invoke<Record<string,unknown>>("desktop_managed_request",{command}),
+};
+// SPEC 096 survey georeferencing ("Tối ưu camera"). Coordinates of GCP targets are in settings.gcp_crs.
+export type GeorefHeight="ellipsoidal"|"orthometric";
+export type GeorefCrs={epsg:number;height:GeorefHeight};
+export type GeorefPositionClass="rtk_fixed"|"rtk_float"|"gnss"|"ppk_fixed"|"ppk_float";
+export type GeorefPositionPrior={lon:number;lat:number;altitude_m:number|null;sigma_m:[number,number,number];class:GeorefPositionClass};
+export type GeorefDrone={latitude:number|null;longitude:number|null;absolute_altitude_m:number|null;relative_altitude_m:number|null;gimbal_ypr_deg:[number,number,number]|null;flight_ypr_deg:[number,number,number]|null;rtk_flag:number|null;rtk_std_m:[number,number,number]|null;accuracy_m:[number,number]|null};
+export type GeorefCameraRef={name:string;view_id:number|null;captured_ns:number|null;drone:GeorefDrone|null;prior:GeorefPositionPrior|null;warnings:string[]};
+export type GeorefMark={view_id:number;pixel:[number,number];sigma_px:number};
+export type GeorefGcp={id:string;role:"control"|"checkpoint";target:[number,number,number];sigma_xy_m:number;sigma_z_m:number;marks:GeorefMark[]};
+export type GeorefSettings={gcp_crs:GeorefCrs;output_crs:GeorefCrs;free:boolean[];camera_priors:boolean;tie_sigma_px:number;max_iterations:number;max_points:number};
+export type GeorefPriorSource="none"|"metadata"|"ppk";
+export type GeorefRequest={settings:GeorefSettings;gcps:GeorefGcp[];prior_source:GeorefPriorSource;metadata_height:GeorefHeight|null;geoid_sha256:string|null};
+export type GeorefAccuracy={count:number;rmse_m:[number,number,number];rmse_xy_m:number;rmse_3d_m:number;max_3d_m:number};
+export type GeorefResidual={id:string;role:"control"|"checkpoint";images:number;delta_m:[number,number,number]|null;distance_m:number|null;reprojection_rmse_px:number|null;estimated:[number,number,number]|null};
+export type GeorefIntrinsics={f:number;aspect:number;cx:number;cy:number;k:[number,number,number];p:[number,number]};
+export type GeorefReport={schema:string;gcp_crs:GeorefCrs;output_crs:GeorefCrs;frame:{datum:"wgs84"|"vn2000";height:GeorefHeight;origin:[number,number,number]};geoid_sha256:string|null;cameras:number;cameras_dropped:string[];tie_points:number;tie_observations:number;iterations:number;initial_cost:number;final_cost:number;reprojection_rmse_px:number;control:GeorefAccuracy;check:GeorefAccuracy;camera_prior:GeorefAccuracy;gcps:GeorefResidual[];intrinsics:{width:number;height:number;images:number;intrinsics:GeorefIntrinsics}[];warnings:string[]};
+export type GeorefReceipt={job_id:string;sparse_id:string;model_sha256:string;prior_source:GeorefPriorSource;priors:number;report:GeorefReport};
+export type GeorefPpkOptions={mrk:boolean;offset_s:number;allow_float:boolean;max_gap_s:number};
+export type GeorefPpk={options:GeorefPpkOptions;pos_sha256:string;mrk_sha256:string|null;priors:{name:string;prior:GeorefPositionPrior;height:GeorefHeight}[];missing:string[]};
+export type GeorefGeoid={sha256:string;west:number;south:number;east:number;north:number;cols:number;rows:number};
+export type GeorefSuggestion={id:string;images:{view_id:number;pixel:[number,number]}[]};
+export const photoGeoref={
+ cameras:(handle:string,sparseId:string)=>host().core.invoke<GeorefCameraRef[]>("desktop_photo_georef_cameras",{handle,sparseId}),
+ ppk:(handle:string,sparseId:string,options:GeorefPpkOptions)=>host().core.invoke<GeorefPpk|null>("desktop_photo_georef_ppk",{handle,sparseId,options}),
+ geoid:(handle:string)=>host().core.invoke<GeorefGeoid|null>("desktop_photo_georef_geoid",{handle}),
+ suggest:(handle:string,sparseId:string,request:GeorefRequest)=>host().core.invoke<GeorefSuggestion[]>("desktop_photo_georef_suggest",{handle,sparseId,request}),
+ optimize:(handle:string,id:string,sparseId:string,request:GeorefRequest)=>host().core.invoke<GeorefReceipt>("desktop_photo_georef_optimize",{handle,id,sparseId,request}),
+ cancel:(handle:string,id:string)=>host().core.invoke<void>("desktop_photo_georef_cancel",{handle,id}),
+ list:(handle:string)=>host().core.invoke<GeorefReceipt[]>("desktop_photo_georef_list",{handle}),
 };
