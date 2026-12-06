@@ -102,7 +102,9 @@ mod native_catalog_tests{
   let parcel=crate::edit::draft("polygon",&[105.85,21.03,105.851,21.03,105.851,21.031,105.85,21.031]).unwrap();
   let native=reproject_wkb(&parcel,4326,5897).unwrap();
   let back=xy(&transform_wkb(&native,5897,4326).unwrap());
-  assert!(back.iter().zip(xy(&parcel)).all(|(a,b)|(a-b).abs()<1e-9));
+  // SC-002 round trip: 1 cm is about 9e-8 degrees.
+  let worst=back.iter().zip(xy(&parcel)).map(|(a,b)|(a-b).abs()).fold(0.,f64::max);
+  assert!(worst<9e-8,"{worst}");
   // One vertex outside the EPSG:6960 area refuses the whole geometry.
   let far=crate::edit::draft("polygon",&[105.85,21.03,120.0,21.03,105.851,21.031]).unwrap();
   assert!(matches!(reproject_wkb(&far,4326,5897),Err(Error::Spatial(c)) if c=="TRANSFORMATION_OUT_OF_AREA"));
