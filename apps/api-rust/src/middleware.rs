@@ -4,8 +4,9 @@ use axum::extract::{Request, State};
 use axum::http::{header, HeaderName, HeaderValue, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use axum::Json;
 use futures_util::FutureExt;
-use ovg_core::AppError;
+use ovg_core::{AppError, ErrorEnvelope};
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::time::{Duration, Instant};
@@ -14,8 +15,10 @@ use uuid::Uuid;
 use crate::error::ApiError;
 use crate::state::AppState;
 
-/// Longest a handler may run: nginx `proxy_read_timeout` (infra/prod/nginx.conf). By then the
-/// client has already been answered 504, so the work is dropped and its transaction rolls back.
+/// Longest a handler may take to produce its response head, as nginx `proxy_read_timeout`
+/// (infra/prod/nginx.conf). Its future is then dropped. An open transaction rolls back, but a
+/// statement already sent runs to its end in Postgres, and a commit in flight or spawned work may
+/// still take effect: hence 504 (outcome unknown), never 503, which the SDKs repeat.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub static REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
@@ -40,7 +43,7 @@ pub async fn request_id_and_metrics(
 
     req.extensions_mut().insert(RequestId(req_id.clone()));
     let started = Instant::now();
-    let mut response = guarded(next.run(req), REQUEST_TIMEOUT, &req_id).await;
+    let mut response = next.run(req).await;
     state
         .metrics
         .record_request(response.status().as_u16(), started.elapsed());
@@ -64,15 +67,47 @@ pub async fn request_id_and_metrics(
     response
 }
 
-/// Run a handler so that a panic or a hang still answers with the JSON error envelope and the
-/// request ID, instead of a dropped connection or a request that never ends.
-async fn guarded(run: impl Future<Output = Response>, limit: Duration, req_id: &str) -> Response {
-    let error = match tokio::time::timeout(limit, AssertUnwindSafe(run).catch_unwind()).await {
-        Ok(Ok(response)) => return response,
-        Ok(Err(_)) => AppError::internal("request handler panicked"),
-        Err(_) => AppError::service_unavailable("REQUEST_TIMEOUT", "The request took too long."),
-    };
-    ApiError::new(error, Some(req_id.to_owned())).into_response()
+/// Answer a handler's panic or hang with the JSON error envelope and request ID, instead of a
+/// dropped connection or a request that never ends. Layered inside CORS and tracing (lib.rs), so
+/// browsers can read the answer and the trace layer sees the 5xx.
+pub async fn guard_handler(req: Request, next: Next) -> Response {
+    let req_id = req.extensions().get::<RequestId>().map(|id| id.0.clone());
+    guarded(next.run(req), REQUEST_TIMEOUT, req_id).await
+}
+
+/// Only until the response head is ready: a panic inside a streamed body is not caught here.
+async fn guarded(
+    run: impl Future<Output = Response>,
+    limit: Duration,
+    req_id: Option<String>,
+) -> Response {
+    match tokio::time::timeout(limit, AssertUnwindSafe(run).catch_unwind()).await {
+        Ok(Ok(response)) => response,
+        Ok(Err(panic)) => {
+            let message = if let Some(text) = panic.downcast_ref::<&str>() {
+                *text
+            } else if let Some(text) = panic.downcast_ref::<String>() {
+                text.as_str()
+            } else {
+                "non-text payload"
+            };
+            let error = AppError::internal(format!("request handler panicked: {message}"));
+            ApiError::new(error, req_id).into_response()
+        }
+        Err(_) => {
+            tracing::error!(
+                request_id = req_id.as_deref().unwrap_or(""),
+                limit_secs = limit.as_secs(),
+                "request handler timed out"
+            );
+            let mut envelope = ErrorEnvelope::new(
+                "REQUEST_TIMEOUT",
+                "The request took too long. It may still have taken effect.",
+            );
+            envelope.request_id = req_id;
+            (StatusCode::GATEWAY_TIMEOUT, Json(envelope)).into_response()
+        }
+    }
 }
 
 /// Query keys that carry credentials (the OGC services refuse `access_token`; clients may still send it).
@@ -124,13 +159,19 @@ mod tests {
     #[tokio::test]
     async fn panics_and_hangs_answer_with_the_error_envelope() {
         let limit = Duration::from_millis(50);
-        let ok = guarded(async { StatusCode::ACCEPTED.into_response() }, limit, "r1").await;
+        let id = |id: &str| Some(id.to_owned());
+        let ok = guarded(
+            async { StatusCode::ACCEPTED.into_response() },
+            limit,
+            id("r1"),
+        )
+        .await;
         assert_eq!(ok.status(), StatusCode::ACCEPTED);
 
         fn handler_bug() -> Response {
             panic!("handler bug")
         }
-        let panicked = guarded(async { handler_bug() }, limit, "r2").await;
+        let panicked = guarded(async { handler_bug() }, limit, id("r2")).await;
         assert_eq!(panicked.status(), StatusCode::INTERNAL_SERVER_ERROR);
         let body = envelope(panicked).await.to_string();
         assert!(body.contains("r2"), "{body}");
@@ -145,10 +186,10 @@ mod tests {
                 StatusCode::OK.into_response()
             },
             limit,
-            "r3",
+            id("r3"),
         )
         .await;
-        assert_eq!(hung.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(hung.status(), StatusCode::GATEWAY_TIMEOUT);
         let body = envelope(hung).await.to_string();
         assert!(
             body.contains("REQUEST_TIMEOUT") && body.contains("r3"),
