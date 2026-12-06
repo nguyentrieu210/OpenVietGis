@@ -84,7 +84,7 @@ pub fn run(algorithm:AlgorithmId,epsg:u32,input:&[Input],overlay:&[Input],parame
    for(j,h)in b.iter().enumerate(){emit(Geometry::MultiPolygon(poly(h)?.difference(&ua)),json!({"input":null,"overlay":overlay[j].attributes}),vec![],ids(&overlay[j]))?;}
   },
   algorithm if crate::analysis::handles(algorithm)=>{
-   for(g,attributes,source_ids,overlay_ids)in crate::analysis::run(algorithm,&params,input,&a,overlay,&b,&cancel)?{emit(g,attributes,source_ids,overlay_ids)?;}
+   for(g,attributes,source_ids,overlay_ids)in crate::analysis::run(algorithm,epsg,&params,input,&a,overlay,&b,&cancel)?{emit(g,attributes,source_ids,overlay_ids)?;}
   },
   _=>{
    let mask=if matches!(algorithm,AlgorithmId::Clip|AlgorithmId::Difference){Some(combined(&b,&cancel)?)}else{None};

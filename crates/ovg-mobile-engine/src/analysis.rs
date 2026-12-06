@@ -198,6 +198,7 @@ fn attribute_text(value: Option<&Value>) -> Option<String> {
 /// Shared sample tools (`ovg_processing::sample_analysis`) over feature centroids.
 fn sample_rows(
     algorithm: AlgorithmId,
+    epsg: u32,
     params: &Value,
     input: &[Input],
     a: &[Geometry<f64>],
@@ -211,7 +212,7 @@ fn sample_rows(
         .zip(&centres)
         .map(|(r, c)| SampleFeature { id: &r.id, attributes: &r.attributes, x: c.x(), y: c.y() })
         .collect();
-    let out = sample_analysis::run(algorithm, params, &features).map_err(|e| {
+    let out = sample_analysis::run(algorithm, params, &features, epsg).map_err(|e| {
         if e.code() == "PROCESSING_LIMIT" {
             Error::Limit
         } else {
@@ -241,9 +242,10 @@ fn nearest(g: &Geometry<f64>, b: &[Geometry<f64>], overlay: &[Input]) -> Option<
         .min_by(|x, y| x.1.total_cmp(&y.1).then(overlay[x.0].id.cmp(&overlay[y.0].id)))
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 pub(crate) fn run(
     algorithm: AlgorithmId,
+    epsg: u32,
     params: &Value,
     input: &[Input],
     a: &[Geometry<f64>],
@@ -475,7 +477,7 @@ pub(crate) fn run(
                 rows.push((Geometry::Polygon(t.to_polygon()), attributes, ids.iter().map(|s| (*s).to_owned()).collect(), vec![]));
             }
         }
-        A::Hotspot | A::KdeHeatmap | A::Idw | A::Kriging => rows = sample_rows(algorithm, params, input, a)?,
+        A::Hotspot | A::KdeHeatmap | A::Idw | A::Kriging => rows = sample_rows(algorithm, epsg, params, input, a)?,
         A::TopologyCheck => {
             let ids: Vec<&str> = input.iter().map(|r| r.id.as_str()).collect();
             for issue in crate::topology::check(&ids, a, cancel)? {

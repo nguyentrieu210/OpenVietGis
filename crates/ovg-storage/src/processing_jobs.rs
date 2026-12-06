@@ -1760,13 +1760,14 @@ pub fn sample_rows(
             y: *y,
         })
         .collect();
-    let out = sample_analysis::run(tool, parameters, &features)
+    let srid = loaded.first().and_then(|row| row.4.srid);
+    let epsg = srid.and_then(|s| u32::try_from(s).ok()).unwrap_or_default();
+    let out = sample_analysis::run(tool, parameters, &features, epsg)
         .map_err(|e| EditError::validation(e.code(), e.to_string()))?;
     let cells = out
         .iter()
         .filter(|r| matches!(r, sample_analysis::SampleRow::Cell { .. }))
         .count() as i64;
-    let srid = loaded.first().and_then(|row| row.4.srid);
     out.into_iter()
         .map(|row| match row {
             sample_analysis::SampleRow::Feature { index, fields } => {
