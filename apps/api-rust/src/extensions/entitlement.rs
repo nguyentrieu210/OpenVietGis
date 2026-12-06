@@ -18,6 +18,7 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::{Signature, VerifyingKey};
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use ovg_module_sdk::{
     entitlement::{verify_grant, CommercialPolicy, LicenseGrant},
     trust::fingerprint,

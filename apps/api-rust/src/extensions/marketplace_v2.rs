@@ -15,6 +15,7 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::Signature;
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use ovg_module_sdk::entitlement::CommercialPolicy;
 use ovg_module_sdk::release_v2::{
     catalog_membership_bytes, verify_bundle_integrity, Bundle, CatalogMember, ContributionEnvelope,
