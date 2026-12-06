@@ -1,6 +1,31 @@
-# OpenVietGIS active specifications
+# OpenVietGIS active specifications (SPEC 084–099)
 
-**Current active specification set:** [SPEC 084 — Unified Frontend](084-product-architecture/spec.md) and [SPEC 085 — Unified Rust Backend & Identity/Rauthy](085-native-identity-kanidm/spec.md).
+**Current `main` baseline (2026-12-06):** 16 active specifications integrated on `main` (foundation + Waves A–D), moving into **Feature Freeze after SPEC 100** (`#209` photogrammetry `georef.json` integration) followed by real-data v1.0 QA.
+
+| SPEC | Title / Scope | Status on `main` | Link |
+| --- | --- | --- | --- |
+| **084** | Unified Frontend (`apps/frontend`, Web + Desktop, Arco Design & Dockview) | Integrated | [spec.md](084-product-architecture/spec.md) |
+| **085** | Unified Rust Backend, Local-First Runtime & Identity (Rauthy; 4 candidate Cargo features opt-in) | Integrated | [spec.md](085-native-identity-kanidm/spec.md) |
+| **086** | VN-2000 vector import, export, display and editing end to end | Integrated | [spec.md](086-vn2000-vector/spec.md) |
+| **087** | Production raster and terrain analysis (`ovg-raster-worker`, `ovg-terrain`) | Integrated | [spec.md](087-raster-terrain/spec.md) |
+| **088** | Desktop GIS parity with Web (`apps/desktop`, unified frontend) | Integrated | [spec.md](088-desktop-gis-parity/spec.md) |
+| **089** | Vector analysis toolbox (PostGIS on Web + `ovg-mobile-engine`) | Integrated (Desktop local: 7/31 ops) | [spec.md](089-vector-analysis/spec.md) |
+| **090** | OGC publishing (OGC API Features, WFS 2.0, WMS 1.3.0; header bearer auth) | Integrated | [spec.md](090-ogc-services/spec.md) |
+| **091** | Wider vector formats on Web and Desktop (`ovg-formats`) | Integrated | [spec.md](091-formats/spec.md) |
+| **092** | Data rules and editing power (domains, subtypes, attribute rules, field calc) | Integrated | [spec.md](092-data-rules-editing/spec.md) |
+| **093** | Professional and cadastral cartography (`cartography/symbols.rs`, `pdf.rs`) | Integrated | [spec.md](093-cartography/spec.md) |
+| **094** | Point-cloud analytics and 3D analysis tools | Integrated | [spec.md](094-pointcloud-3d/spec.md) |
+| **095** | Vector analysis part 2 (spatial stats, clustering, interpolation — 31 tools total) | Integrated | [spec.md](095-analysis-2/spec.md) |
+| **096** | Survey-grade drone georeferencing on Desktop (`camera_opt.rs`, `georef.rs`) | Integrated | [spec.md](096-photo-georef/spec.md) |
+| **097** | Photogrammetry deliverables (COG DSM/DTM/ortho, contours, LAS 1.4/LAZ/PLY) | Integrated | [spec.md](097-photo-products/spec.md) |
+| **098** | Flycam textured 3D model (mesh, texture, OBJ/GLB/3D Tiles, Desktop view) | Integrated | [spec.md](098-photo-mesh/spec.md) |
+| **099** | Metashape-style photogrammetry processing report (PDF + JSON) | Integrated (end-to-end `georef.json` wiring in SPEC 100) | [spec.md](099-photo-report/spec.md) |
+
+> **Honest qualification boundaries:** Source integration on `main` is not production certification. Desktop local processing currently exposes 7/31 vector ops (the remaining 23 await Desktop parameter IPC wiring to `ovg-mobile-engine::analysis`); COLMAP photogrammetry execution targets Linux with NVIDIA GPU; `desktop-auth-candidate`, `mobile-auth-candidate`, `spec085-rebase-candidate`, `e11-candidate`, and `mlt-tiles-candidate` remain opt-in Cargo features in `infra/rust-platform/Dockerfile.api-rust`.
+
+---
+
+## Historical specifications archive
 
 The 78 historical spec directories and their 964 files are preserved in Git history at `e58dc615d81dc967cc2416e16531cc0b98fd5ddb` and the read-only archive branch `archive/specs-before-084-20261202` (https://github.com/nguyentrieu210/OpenVietGis/tree/archive/specs-before-084-20261202/specs). Their removal from the current tree **does not repeal** accepted data/security/CRS/compatibility constraints or imply that previous capabilities were delivered. Review historical acceptance on the pinned commit when required by SPEC 084.
 

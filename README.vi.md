@@ -23,13 +23,13 @@ Bảng thuộc tính thật với dữ liệu Natural Earth; API kiểm thử, k
 <!-- spec078:capabilities:start -->
 | Tính năng | Phạm vi | Tài liệu |
 | --- | --- | --- |
-| GIS Core | Biên tập, thuộc tính, CRS rõ ràng và phân tích dữ liệu. | [SPEC](specs/084-product-architecture/spec.md) |
-| CAD & precision | Trao đổi DXF và thao tác chính xác theo phạm vi hỗ trợ. | [SPEC](specs/084-product-architecture/spec.md) |
-| 3D, địa hình & Point Cloud | Khám phá mô hình, LAS/LAZ/COPC và dữ liệu địa hình. | [SPEC](specs/084-product-architecture/spec.md) |
-| Ảnh hàng không | Quy trình ảnh UAV, GCP, DSM/DTM và orthomosaic đang nghiệm thu. | [SPEC](specs/084-product-architecture/spec.md) |
-| Khảo sát & offline | Thu thập hiện trường, dữ liệu cục bộ và đồng bộ theo quyền. | [SPEC](specs/084-product-architecture/spec.md) |
-| AI & MCP | Copilot và công cụ hỗ trợ quy trình, giới hạn bởi quyền của người dùng. | [SPEC](specs/084-product-architecture/spec.md) |
-| Plugin & SDK | Mở rộng nghiệp vụ bằng hợp đồng và SDK của nền tảng. | [SPEC](specs/084-product-architecture/spec.md) |
+| GIS Core & VN-2000 | Biên tập vector VN-2000/WGS84, Data Branches, domains/subtypes/attribute rules, 31 công cụ phân tích (PostGIS; 7 offline trên Desktop), OGC API Features/WFS/WMS, đọc/ghi đa định dạng (ovg-formats) và in PDF/PNG thuần Rust. | [SPEC](specs/086-vn2000-vector) |
+| Cầu nối CAD / DXF | Trao đổi DXF R2010, cầu nối georeference và kho bản vẽ dự án (biên tập CAD chuyên sâu giao cho OpenVietCAD). | [SPEC](specs/084-product-architecture) |
+| 3D, Địa hình & Point Cloud | Mô hình 3D (GLB/OBJ/3D Tiles), phân tích đám mây điểm LAS 1.4/LAZ/COPC, xử lý raster và địa hình (ovg-terrain, ovg-raster-worker). | [SPEC](specs/094-pointcloud-3d) |
+| Ảnh Flycam / UAV | Đo ảnh UAV trên Desktop: georef khảo sát, xuất COG DSM/DTM/ortho, đường đồng mức, LAS 1.4/LAZ, mô hình 3D có texture và báo cáo PDF/JSON (COLMAP Linux NVIDIA; đang nối georef đầu-cuối). | [SPEC](specs/096-photo-georef) |
+| Desktop, Mobile & Đồng bộ | Thu thập hiện trường (Flutter + Rust FFI), gói GeoPackage offline, đồng bộ 2 chiều có kiểm soát với QGIS, đồng bộ Desktop GIS và cộng tác nhóm. | [SPEC](specs/088-desktop-gis-parity) |
+| AI & MCP | Máy chủ MCP thuần Rust (39 công cụ GIS/CAD đã chuẩn hóa) và AI Copilot giới hạn chặt theo quyền người dùng. | [SPEC](specs/085-native-identity-kanidm) |
+| Plugin, SDK & Open Core | Plugin SDK, sandbox Wasmtime, Marketplace ký Ed25519, module tham chiếu Số nhà và kiến trúc Open Core tách module Enterprise. | [SPEC](specs/085-native-identity-kanidm) |
 <!-- spec078:capabilities:end -->
 
 Mã nguồn đã tích hợp; mức hỗ trợ tùy phiên bản, quyền và nghiệm thu.
@@ -70,4 +70,4 @@ Cấu hình phát triển trong kho mã dùng [Rauthy qua OIDC](infra/dev/compos
 OpenVietGIS Core: [AGPL-3.0-or-later](LICENSE) · Bản quyền thương mại & mô hình Open Core (module Enterprise riêng): [LICENSING.md](LICENSING.md) · Đóng góp vào Core: [CLA.md](CLA.md). Dự án độc lập; thành phần bên thứ ba có thể áp dụng giấy phép riêng.
 
 
-**Đặc tả đang hoạt động** · [SPEC 084 — Frontend thống nhất](specs/084-product-architecture/spec.md) · [SPEC 085 — Rust Native Backend và định danh](specs/085-native-identity-kanidm/spec.md). [Kho lưu trữ đặc tả](docs/spec-history.md) lưu yêu cầu và bằng chứng lịch sử theo revision đã ghi nhận.
+**Đặc tả đang hoạt động (baseline `main` 2026-12-06):** [Danh mục SPEC (084–099)](specs/README.md) · [SPEC 084 — Frontend thống nhất](specs/084-product-architecture/spec.md) · [SPEC 085 — Rust Native Backend và định danh Rauthy](specs/085-native-identity-kanidm/spec.md), cùng các SPEC đã tích hợp 086–099 (VN-2000, Raster/Terrain, Desktop parity, 31 công cụ phân tích Vector, OGC Services, `ovg-formats`, Data Rules, Cartography, Point-Cloud 3D, Photogrammetry UAV). [Kho lưu trữ đặc tả](docs/spec-history.md) lưu yêu cầu và bằng chứng lịch sử theo revision đã ghi nhận.

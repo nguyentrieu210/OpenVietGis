@@ -9,9 +9,7 @@ Build from repository root with the project Node/pnpm versions:
 - cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 - cargo run --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 
-Tauri runtime/toolchain resolution and lockfile still exploratory until W0 qualification. The shared engine and LocalStore use one exact 073 git revision (2acf58d897bb093966f18639d087ef904a72a720) from the earlier SPEC 073 candidate. PR 103 has since merged; the native dependency graph still needs convergence and qualification. Check the actual Cargo.toml pins rather than treating the historical revision above as current. See [Downloads](../../docs/DOWNLOADS.md) for platform build status.
-
-The host creates its own app-local standalone projects, using UUID-based directories and real GeoPackage store; no arbitrary path, Cloud credentials, managed data, shell or network API. Create/open/close and native CRS jobs are typed IPC. W1 data plane is fail-closed pending W2 real tile provider. No remote access, installer, arbitrary local file import, protected sync, full rendering or performance claims. Do not use with real protected data. No release until platform and security qualification.
+**Current `main` status (2026-12-06, SPEC 084–099):** OpenVietGIS Studio shares the single `apps/frontend/` React workbench with WebGIS (`SPEC 084` / `SPEC 088`), uses local UUID-based GeoPackage project storage (`ovg-project-store`), reads/writes local vector formats via `ovg-formats` (`SPEC 091`), and runs 7 local vector processing operations (`Buffer`, `Clip`, `Dissolve`, `Difference`, `Intersection`, `Union`, `SpatialJoin`) with the remaining 23 `ovg-mobile-engine::analysis` operations queued for Desktop parameter IPC wiring. UAV photogrammetry workflows (`SPEC 096–099`) target Linux with NVIDIA GPU for COLMAP while end-to-end `georef.json` deliverable integration (`SPEC 100`) and production Rauthy auth (`desktop-auth-candidate` + code signing) are completed before v1.0 release. Check the actual `Cargo.toml` pins and [Downloads](../../docs/DOWNLOADS.md) for current build status.
 
 ## Windows GeoTIFF GPU smoke test
 
