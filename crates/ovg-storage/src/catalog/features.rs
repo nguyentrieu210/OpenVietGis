@@ -298,22 +298,26 @@ impl ProjectRead<'_> {
         if let Some(datum) = &snapshot.datum_read {
             response = datum.expression.clone();
         }
-        // Bound after the pipelines: the offset, then an optional bbox envelope and its SRID.
+        // Bound after the pipelines: the offset, then the bbox envelopes, each with its SRID.
         let extra = steps.len() + 6;
         let transformed = !steps.is_empty()
             || snapshot.native_projection.is_some()
             || snapshot.datum_read.is_some();
-        let (filter, key, maximum, offset, envelope) = match selection {
+        let (filter, key, maximum, offset, envelopes) = match selection {
             Selection::Page { after, limit } => (
                 r#"($4::text IS NULL OR f.feature_id COLLATE "C" > $4)"#.to_owned(),
                 after,
                 limit as i64 + 1,
                 0_i64,
-                None,
+                Vec::new(),
             ),
-            Selection::One(feature_id) => {
-                ("f.feature_id = $4".to_owned(), Some(feature_id), 1, 0, None)
-            }
+            Selection::One(feature_id) => (
+                "f.feature_id = $4".to_owned(),
+                Some(feature_id),
+                1,
+                0,
+                Vec::new(),
+            ),
             Selection::Window(window) => {
                 // The native column keeps its spatial index (an untransformed response has the
                 // native coordinates); a transformed response-CRS bbox filters the same
@@ -328,28 +332,48 @@ impl ProjectRead<'_> {
                         .map_or(snapshot.native, |(code, _)| *code);
                     ("t.geometry", code)
                 };
-                let envelope = window
-                    .bbox
-                    .map(|bbox| (bbox, i32::try_from(srid).unwrap_or_default()));
-                let filter = if envelope.is_some() {
+                let envelope = |index: usize| {
+                    let n = extra + 5 * index;
                     format!(
-                        "$4::text IS NULL AND ST_Intersects({geometry}, \
-                         ST_MakeEnvelope(${}, ${}, ${}, ${}, ${}))",
-                        extra + 1,
-                        extra + 2,
-                        extra + 3,
-                        extra + 4,
-                        extra + 5
+                        "ST_MakeEnvelope(${}, ${}, ${}, ${}, ${})",
+                        n + 1,
+                        n + 2,
+                        n + 3,
+                        n + 4,
+                        n + 5
                     )
-                } else {
-                    "$4::text IS NULL".to_owned()
                 };
+                let mut filter = "$4::text IS NULL".to_owned();
+                let mut envelopes = Vec::new();
+                if let Some(bbox) = window.bbox {
+                    // The partial GiST index covers present rows only, and a ready source holds
+                    // nothing else (any other row fails the pinned-source check below).
+                    filter.push_str(" AND f.geometry_state = 'present'");
+                    // A transformed exact test transforms each row it sees, so the indexed
+                    // native column narrows the rows first. No candidate can fail that
+                    // transform: the snapshot verified every feature of the pinned source under
+                    // this same pipeline (the unverified Web Mercator inverse is total).
+                    let prefilter = if native {
+                        None
+                    } else {
+                        native_prefilter(srid, snapshot.native, bbox)
+                    };
+                    if let Some(native_box) = prefilter {
+                        filter.push_str(&format!(" AND f.geometry && {}", envelope(0)));
+                        envelopes.push((native_box, snapshot.native));
+                    }
+                    filter.push_str(&format!(
+                        " AND ST_Intersects({geometry}, {})",
+                        envelope(envelopes.len())
+                    ));
+                    envelopes.push((bbox, srid));
+                }
                 (
                     filter,
                     None,
                     window.limit as i64 + 1,
                     window.offset,
-                    envelope,
+                    envelopes,
                 )
             }
         };
@@ -383,13 +407,13 @@ impl ProjectRead<'_> {
             query = query.bind(step.pipeline);
         }
         query = query.bind(offset);
-        if let Some((bbox, srid)) = envelope {
+        for (bbox, srid) in envelopes {
             query = query
                 .bind(bbox[0])
                 .bind(bbox[1])
                 .bind(bbox[2])
                 .bind(bbox[3])
-                .bind(srid);
+                .bind(i32::try_from(srid).unwrap_or_default());
         }
         let rows = query
             .fetch_all(&mut **self.tx.tx_mut())
@@ -492,6 +516,58 @@ fn geometry(wkb: Option<&[u8]>, family: &str) -> Option<Value> {
     (value["type"] == family).then_some(value)
 }
 
+/// A native-CRS box around every feature whose WGS 84 response geometry can meet lon/lat
+/// `bbox`, for an index prefilter (`None`: keep the exact test alone). A transformed read only
+/// serves geometry inside its route's area (each read checks it), so the bbox is clamped to
+/// that area, shrunk where a datum shift could push a node outside; its densified boundary is
+/// projected once with the portable national route, then widened by a margin covering the
+/// shrink, regional-versus-national datum differences and chord error.
+fn native_prefilter(response: u32, native: u32, bbox: [f64; 4]) -> Option<[f64; 4]> {
+    const STEPS: u32 = 32;
+    if response != 4326 {
+        return None;
+    }
+    let area = ovg_core::crs::crs_route(4326, native)?
+        .profile
+        .geographic_bounds;
+    // The EPSG:6960 shift is under 0.003 degrees; Web Mercator has none.
+    let shrink = if ovg_core::crs::is_native_vn2000(native) {
+        0.005
+    } else {
+        0.0
+    };
+    let x = |v: f64| v.max(area.min_x + shrink).min(area.max_x - shrink);
+    let y = |v: f64| v.max(area.min_y + shrink).min(area.max_y - shrink);
+    let [w, s, e, n] = [x(bbox[0]), y(bbox[1]), x(bbox[2]), y(bbox[3])];
+    let mut out = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for i in 0..=STEPS {
+        let t = f64::from(i) / f64::from(STEPS);
+        let (lon, lat) = (x(w + (e - w) * t), y(s + (n - s) * t));
+        for (px, py) in [(lon, s), (lon, n), (w, lat), (e, lat)] {
+            let p =
+                ovg_spatial::transform_national(4326, native, ovg_spatial::Coord2D::new(px, py))
+                    .ok()?;
+            out = [
+                out[0].min(p.x),
+                out[1].min(p.y),
+                out[2].max(p.x),
+                out[3].max(p.y),
+            ];
+        }
+    }
+    let margin = if matches!(native, 4326 | 4756) {
+        0.02
+    } else {
+        2_000.0
+    };
+    Some([
+        out[0] - margin,
+        out[1] - margin,
+        out[2] + margin,
+        out[3] + margin,
+    ])
+}
+
 fn within(coordinates: &Value, bounds: &CoordinateBounds) -> bool {
     let Some(items) = coordinates.as_array() else {
         return false;
@@ -538,5 +614,43 @@ mod tests {
         assert!(!within(&json!([[0.0, 0.0], [1.0, 86.0]]), &bounds));
         assert!(!within(&json!([]), &bounds));
         assert!(!within(&json!("x"), &bounds));
+    }
+
+    #[test]
+    fn native_prefilter_covers_the_window_and_stays_bounded() {
+        let native = |code, lon, lat| {
+            ovg_spatial::transform_national(4326, code, ovg_spatial::Coord2D::new(lon, lat))
+                .unwrap()
+        };
+        let inside = |b: [f64; 4], p: ovg_spatial::Coord2D| {
+            b[0] <= p.x && p.x <= b[2] && b[1] <= p.y && p.y <= b[3]
+        };
+        // A WGS 84 tile over a VN-2000 TM-3 layer: a small native box around the tile.
+        let tile = [106.0, 16.0, 106.01, 16.01];
+        let b = native_prefilter(4326, 9210, tile).expect("VN-2000 route");
+        for (lon, lat) in [
+            (106.0, 16.0),
+            (106.01, 16.01),
+            (106.005, 16.0),
+            (106.0, 16.005),
+        ] {
+            assert!(inside(b, native(9210, lon, lat)), "{lon},{lat}");
+        }
+        assert!(b[2] - b[0] < 6_000.0 && b[3] - b[1] < 6_000.0);
+        // A world request (QGIS zoomed out) is clamped to the route's area, never diverging.
+        let world = native_prefilter(4326, 9210, [-180.0, -90.0, 180.0, 90.0]).expect("world");
+        assert!(world.iter().all(|v| v.is_finite()));
+        assert!(inside(world, native(9210, 105.8, 21.0)));
+        assert!(world[2] - world[0] < 2_000_000.0 && world[3] - world[1] < 2_000_000.0);
+        // Outside the area: a sliver at its edge, so the exact test sees few rows.
+        let away = native_prefilter(4326, 9210, [0.0, 0.0, 1.0, 1.0]).expect("edge");
+        assert!(away[2] - away[0] <= 4_001.0 && away[3] - away[1] <= 4_001.0);
+        // Web Mercator up to its latitude limit; geographic VN-2000 widens in degrees.
+        let web = native_prefilter(4326, 3857, [-180.0, -90.0, 180.0, 90.0]).expect("web");
+        assert!(inside(web, native(3857, 180.0, 85.0)));
+        let geo = native_prefilter(4326, 4756, tile).expect("geographic");
+        assert!(inside(geo, native(4756, 106.0, 16.0)) && geo[2] - geo[0] < 0.1);
+        // Only a WGS 84 response has a portable inverse here.
+        assert!(native_prefilter(9210, 4326, tile).is_none());
     }
 }
