@@ -17,6 +17,8 @@ const H: f32 = 841.8898;
 const M: f32 = 56.7;
 const CW: f32 = W - 2. * M;
 const BODY: f32 = 9.5;
+/// Height of the DSM colour-ramp legend drawn under a thumbnail with `range`.
+const LEGEND_H: f32 = 26.;
 const LIMIT: usize = 64 << 20;
 pub const NOT_RUN: &str = "Chưa chạy";
 pub const NOT_RECORDED: &str = "Chưa ghi nhận";
@@ -423,7 +425,8 @@ impl Doc {
     fn image(&mut self, t: &Thumbnail, max_h: f32) {
         let s = (CW / t.width as f32).min(max_h / t.height as f32);
         let (w, h) = (t.width as f32 * s, t.height as f32 * s);
-        self.need(h + 6.);
+        // Keep the ramp legend on the image's page, clear of the page footer.
+        self.need(h + 6. + if t.range.is_some() { LEGEND_H } else { 0. });
         let id = self.images.len();
         self.images
             .push((t.width, t.height, compress_to_vec_zlib(&t.rgb, 6)));
@@ -1167,7 +1170,7 @@ pub fn render(
                     let hi = format!("{} m", dec(f64::from(hi), 2));
                     let w = d.font.width(&hi, BODY - 1.);
                     d.text(&hi, x + 150. - w, y + 18., BODY - 1., false, false);
-                    d.y += 26.;
+                    d.y += LEGEND_H;
                 }
             }
             if let Some(t) = ortho {
@@ -1687,6 +1690,25 @@ mod tests {
             assert!(all.contains(s), "missing {s:?}");
         }
         assert!(!all.contains("NaN") && !all.contains("inf"));
+    }
+
+    #[test]
+    fn dsm_legend_space_is_reserved_with_its_image() {
+        let thumb = |range| Thumbnail {
+            width: 2,
+            height: 1,
+            rgb: vec![0; 6],
+            range,
+        };
+        // The image (CW × CW/2) fits above the footer with 10 pt spare; its legend does not.
+        let start = H - M - 14. - (CW / 2. + 6.) - 10.;
+        for (range, pages) in [(None, 1), (Some([0., 1.]), 2)] {
+            let mut d = Doc::new().unwrap();
+            d.page();
+            d.y = start;
+            d.image(&thumb(range), 280.);
+            assert_eq!(d.pages.len(), pages, "{range:?}");
+        }
     }
 
     #[test]

@@ -35,6 +35,7 @@ const REASONS:Record<string,string>={
  PHOTO_RECONSTRUCTION_LIMIT:"Đã đạt giới hạn kết quả được lưu trong dự án",
  PHOTO_JOB_BUSY:"Đang có tác vụ ảnh khác chạy",
  PHOTO_REPORT_FAILED:"Không lập được báo cáo xử lý",
+ DESTINATION_UNAVAILABLE:"Tệp đích đã tồn tại hoặc không ghi được, hãy chọn tên tệp khác",
  CANCELLED:"Đã hủy xử lý",
 };
 const explain=(code:string)=>REASONS[code]?`${REASONS[code]} (${code})`:code;

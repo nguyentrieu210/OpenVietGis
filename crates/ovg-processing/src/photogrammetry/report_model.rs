@@ -686,7 +686,8 @@ fn bounded(path: &Path, cap: u64) -> Result<Vec<u8>, Error> {
 }
 
 /// Builds the sparse sections from a verified sparse job directory. The model hash
-/// is re-verified; `aligned` must come from qualifying the same model.
+/// is re-verified; `aligned` must come from qualifying the same model. The original
+/// `sparse/<n>/cameras.bin` is outside that hash: it is only size- and format-checked.
 pub fn from_sparse_job(
     root: &Path,
     model_sha256: &str,
