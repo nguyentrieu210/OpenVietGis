@@ -1,6 +1,10 @@
 # OpenVietGIS
 
-![OpenVietGIS logo](apps/frontend/public/brand/ovg-mark.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="apps/frontend/public/brand/ovg-logo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="apps/frontend/public/brand/ovg-logo-light.svg" />
+  <img alt="OpenVietGIS" src="apps/frontend/public/brand/ovg-logo-light.svg" width="290" />
+</picture>
 
 **Open-source geospatial platform.**
 
@@ -23,13 +27,13 @@ Actual attribute table using Natural Earth public data; test API, not a producti
 <!-- spec078:capabilities:start -->
 | Capability | Scope | Evidence |
 | --- | --- | --- |
-| GIS Core | Edit geometry, inspect attributes, use explicit CRS and analyze spatial data. | [SPEC](specs/084-product-architecture/spec.md) |
-| CAD & precision | DXF interoperability and precision workflows within supported scope. | [SPEC](specs/084-product-architecture/spec.md) |
-| 3D, terrain & point clouds | Explore models, LAS/LAZ/COPC and terrain data. | [SPEC](specs/084-product-architecture/spec.md) |
-| Photogrammetry | UAV, GCP, DSM/DTM and orthomosaic workflows under qualification. | [SPEC](specs/084-product-architecture/spec.md) |
-| Field & offline | Field collection, local data and authorized synchronization. | [SPEC](specs/084-product-architecture/spec.md) |
-| AI & MCP | Copilot and tools bounded by user permissions. | [SPEC](specs/084-product-architecture/spec.md) |
-| Plugins & SDK | Extend workflows through platform contracts and SDKs. | [SPEC](specs/084-product-architecture/spec.md) |
+| GIS Core & VN-2000 | VN-2000 & WGS84 vector editing, Data Branches, domains/subtypes/rules, 31 analysis tools (PostGIS; 7 offline on Desktop), OGC API Features/WFS/WMS, multi-format I/O (ovg-formats) and Rust PDF/PNG cartography. | [SPEC](specs/086-vn2000-vector) |
+| CAD / DXF Bridge | DXF R2010 interoperability, CAD georeferencing bridge and project drawing vault (advanced native CAD authoring is delegated to OpenVietCAD). | [SPEC](specs/084-product-architecture) |
+| 3D, Terrain & Point Clouds | 3D models (GLB/OBJ/3D Tiles), LAS 1.4/LAZ/COPC point-cloud analytics, production raster and terrain analysis (ovg-terrain, ovg-raster-worker). | [SPEC](specs/094-pointcloud-3d) |
+| UAV Photogrammetry | Desktop UAV photogrammetry: survey georeferencing, COG DSM/DTM/ortho, contours, LAS 1.4/LAZ, textured 3D mesh and Metashape-style PDF/JSON reports (COLMAP Linux NVIDIA; end-to-end georef integration in progress). | [SPEC](specs/096-photo-georef) |
+| Desktop, Mobile & Sync | Field collection (Flutter + Rust FFI), offline GeoPackage snapshots, QGIS two-way managed sync, Desktop GIS parity and team collaboration. | [SPEC](specs/088-desktop-gis-parity) |
+| AI & MCP | Native Rust MCP server (39 validated GIS/CAD tools) and AI Copilot strictly bounded by user permissions. | [SPEC](specs/085-native-identity-kanidm) |
+| Plugins, SDK & Open Core | Plugin SDK, Wasmtime sandbox, Ed25519-signed Marketplace, House Numbering reference module and Open Core Enterprise module boundary. | [SPEC](specs/085-native-identity-kanidm) |
 <!-- spec078:capabilities:end -->
 
 Source integrated; support depends on build, permissions and qualification.
@@ -76,4 +80,4 @@ Conceptual architecture; not a claim that every host has converged.
 OpenVietGIS Core: [AGPL-3.0-or-later](LICENSE) · Commercial licensing & Open Core Enterprise modules: [LICENSING.md](LICENSING.md) · Core contributions: [CLA.md](CLA.md). Independent project; third-party components may have separate licenses.
 
 
-**Active specifications:** [SPEC 084 — Unified Frontend](specs/084-product-architecture/spec.md) · [SPEC 085 — Unified Rust Backend & Identity/Rauthy](specs/085-native-identity-kanidm/spec.md). Historical specs remain accessible through [the pinned archive](docs/spec-history.md); historical links are not release qualification.
+**Active specifications (2026-12-06 `main` baseline):** [SPEC Index (084–099)](specs/README.md) · [SPEC 084 — Unified Frontend](specs/084-product-architecture/spec.md) · [SPEC 085 — Unified Rust Backend & Identity/Rauthy](specs/085-native-identity-kanidm/spec.md), together with integrated SPECs 086–099 (VN-2000, Raster/Terrain, Desktop parity, 31 Vector Analysis tools, OGC API Features/WFS/WMS, `ovg-formats`, Data Rules, Cartography, Point-Cloud 3D, UAV Photogrammetry). Historical specs remain accessible through [the pinned archive](docs/spec-history.md); historical links are not release qualification.

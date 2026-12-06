@@ -4,7 +4,7 @@
 
 WebGIS runs in a browser. Choose the operating system, CPU architecture and release channel in Download Center. Stable requires release qualification. Preview entries are development candidates; GitHub Actions ZIP artifacts may require sign-in, expire, and are not official installers. Never disable platform security checks to install an unsigned candidate.
 
-Release metadata is maintained in [the shared manifest](../apps/web-next/src/public-site/content.json). It records source commit, archive size/digest, installer checksum when independently verified, signature and qualification status, expiration and evidence links. The web download page validates this metadata before offering an artifact. An archive SHA-256 is not the checksum of the installer inside it. Manifest updates must be reviewed against actual build evidence. No stable build is asserted here.
+Release metadata is maintained in [the shared manifest](../apps/frontend/src/public-site/content.json). It records source commit, archive size/digest, installer checksum when independently verified, signature and qualification status, expiration and evidence links. The web download page validates this metadata before offering an artifact. An archive SHA-256 is not the checksum of the installer inside it. Manifest updates must be reviewed against actual build evidence. No stable build is asserted here.
 
 If an asset is unavailable, use WebGIS or consult the actual build status. Do not download an unverified replacement from a third-party mirror.
 
@@ -21,4 +21,4 @@ If an asset is unavailable, use WebGIS or consult the actual build status. Do no
 
 Chọn hệ điều hành, kiến trúc CPU và kênh Stable hoặc Preview tại Trung tâm tải xuống. Stable chỉ xuất hiện khi đáp ứng điều kiện phát hành. Preview là ứng viên kiểm thử, có thể cần đăng nhập GitHub và hết hạn; không mặc định đã ký số, bảo mật hay tương thích với mọi thiết bị. Kiểm tra nguồn, checksum và trạng thái xác minh. Không vô hiệu hóa SmartScreen, Gatekeeper hay cơ chế bảo vệ thiết bị. Nếu không có bản phù hợp, dùng WebGIS. Xem các hướng dẫn nền tảng ở trên.
 
-Current platform scope: [SPEC 084](../specs/084-product-architecture/spec.md), [SPEC 085](../specs/085-native-identity-kanidm/spec.md). Earlier release notes remain pinned historical references.
+Current platform scope: [SPEC Index (084–099)](../specs/README.md) ([SPEC 084](../specs/084-product-architecture/spec.md), [SPEC 085](../specs/085-native-identity-kanidm/spec.md)) · Licensing: [LICENSING.md](../LICENSING.md). Earlier release notes remain pinned historical references.
