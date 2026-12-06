@@ -249,6 +249,27 @@ fn start(handle: Uuid, id: Uuid) -> Result<Running, &'static str> {
     *s = Some((handle, id, c.clone()));
     Ok(Running(c))
 }
+/// Completed run folders (named by job id). Staging folders are swept: callers hold
+/// the single job slot and create their own staging afterwards, so a `.optimize-*`
+/// found here was left by a crashed or killed run.
+fn completed_runs(runs: &Path) -> Result<usize, &'static str> {
+    let mut n = 0;
+    for e in fs::read_dir(runs).map_err(|_| "STORAGE_UNAVAILABLE")? {
+        let e = e.map_err(|_| "STORAGE_UNAVAILABLE")?;
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        if name.starts_with(".optimize-") {
+            // Best effort: one that cannot be removed now is still not counted.
+            let _ = fs::remove_dir_all(e.path());
+        } else if Uuid::parse_str(&name).is_ok() {
+            n += 1;
+        }
+    }
+    Ok(n)
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Receipt {
     pub job_id: Uuid,
@@ -279,7 +300,7 @@ pub async fn desktop_photo_georef_optimize(window: WebviewWindow, host: State<'_
         if !fs::symlink_metadata(&runs).map_err(|_| "STORAGE_UNAVAILABLE")?.file_type().is_dir() {
             return Err("INVALID_PHOTO_ROOT");
         }
-        if fs::read_dir(&runs).map_err(|_| "STORAGE_UNAVAILABLE")?.take(32).count() >= 32 {
+        if completed_runs(&runs)? >= 32 {
             return Err("PHOTO_OPTIMIZE_LIMIT");
         }
         let stage = tempfile::Builder::new().prefix(".optimize-").tempdir_in(&runs).map_err(|_| "STORAGE_UNAVAILABLE")?;
@@ -356,5 +377,15 @@ mod tests {
         assert_eq!((r.prior_source, r.gcps[0].marks[0].view_id), (PriorSource::Metadata, 1));
         assert!(serde_json::from_str::<GeorefRequest>(&ok.replace("\"gcps\"", "\"extra\":1,\"gcps\"")).is_err());
         assert!(serde_json::from_str::<GeorefRequest>(&ok.replace("\"control\"", "\"anchor\"")).is_err());
+    }
+    #[test]
+    fn run_limit_counts_completed_runs_and_sweeps_crashed_staging() {
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir(t.path().join(Uuid::new_v4().to_string())).unwrap();
+        fs::create_dir_all(t.path().join(".optimize-abc").join("model-text")).unwrap();
+        fs::write(t.path().join("notes.txt"), b"x").unwrap();
+        assert_eq!(completed_runs(t.path()), Ok(1));
+        assert!(!t.path().join(".optimize-abc").exists());
+        assert!(t.path().join("notes.txt").exists());
     }
 }
