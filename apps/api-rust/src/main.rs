@@ -45,7 +45,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return openvietgis_api_rust::connector_transfer_cli(std::path::Path::new(&dir));
     }
     let shapefile = mode.as_deref() == Some(std::ffi::OsStr::new("--inspect-shapefile"));
-    if shapefile || mode.as_deref() == Some(std::ffi::OsStr::new("--inspect-geopackage")) {
+    let convert = mode.as_deref() == Some(std::ffi::OsStr::new("--convert-vector"));
+    if shapefile || convert || mode.as_deref() == Some(std::ffi::OsStr::new("--inspect-geopackage"))
+    {
         let request = args.next().ok_or("missing inspection request")?;
         if args.next().is_some() {
             return Err("unexpected argument".into());
@@ -53,6 +55,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let path = std::path::Path::new(&request);
         return if shapefile {
             openvietgis_api_rust::inspect_shapefile_request(path)
+        } else if convert {
+            openvietgis_api_rust::convert_vector_request(path)
         } else {
             openvietgis_api_rust::inspect_file_request(path)
         };

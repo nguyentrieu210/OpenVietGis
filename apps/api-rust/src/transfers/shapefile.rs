@@ -8,104 +8,15 @@ use std::{collections::HashSet, io::Write, path::Path};
 mod archive;
 mod dbf;
 mod geometry;
-pub(crate) use archive::unpack_with_limits;
+pub(crate) use archive::{unpack_with_limits, PROFILE};
 pub(crate) use dbf::RawTable;
 pub(crate) use geometry::{header as shape_header, next_record};
 #[cfg(test)]
 mod tests;
 
-/// Numeric value of `PARAMETER["name",value]` in upper-cased, space-free WKT1.
-fn parameter(flat: &str, name: &str) -> Option<f64> {
-    let marker = format!("PARAMETER[\"{name}\",");
-    let rest = &flat[flat.find(&marker)? + marker.len()..];
-    rest[..rest.find(']')?].parse().ok()
-}
-
-/// Transverse Mercator `.prj` without an EPSG authority (ESRI, MapInfo or a QGIS
-/// custom CRS): match datum, central meridian and scale to a supported zone.
-fn transverse_mercator_code(flat: &str) -> Option<i32> {
-    let vn2000 = [
-        "VIETNAM_2000",
-        "VN_2000",
-        "VN-2000",
-        "VN2000",
-        "TOWGS84[-191.904",
-    ]
-    .iter()
-    .any(|s| flat.contains(s));
-    let wgs84 = ["DATUM[\"WGS_1984\"", "DATUM[\"D_WGS_1984\""]
-        .iter()
-        .any(|s| flat.contains(s));
-    let tm = flat.contains("TRANSVERSE_MERCATOR") || flat.contains("GAUSS_KRUGER");
-    let zero = |name| parameter(flat, name).unwrap_or(0.0).abs() < 1e-9;
-    if !tm
-        || vn2000 == wgs84
-        || (parameter(flat, "FALSE_EASTING")? - 500_000.0).abs() > 1e-6
-        || !zero("FALSE_NORTHING")
-        || !zero("LATITUDE_OF_ORIGIN")
-    {
-        return None;
-    }
-    let meridian = parameter(flat, "CENTRAL_MERIDIAN")?;
-    let scale = parameter(flat, "SCALE_FACTOR")?;
-    ovg_core::crs::exchange_crs_codes()
-        .into_iter()
-        .filter(|code| ovg_core::crs::is_native_vn2000(*code) == vn2000)
-        .find(|code| {
-            ovg_core::crs::transverse_mercator(*code)
-                .is_some_and(|(m, k)| (m - meridian).abs() < 1e-7 && (k - scale).abs() < 1e-9)
-        })
-        .and_then(|code| i32::try_from(code).ok())
-}
-
+/// `.prj` EPSG code restricted to the supported import CRS (also used for GeoPackage custom SRS).
 pub(super) fn projection(raw: &[u8]) -> Option<i32> {
-    let decoded = String::from_utf8_lossy(raw);
-    let text = decoded.trim();
-    if let Some(t) = text
-        .strip_suffix(']')
-        .and_then(|t| t.trim_end().strip_suffix(']'))
-    {
-        for (marker, quoted) in [("AUTHORITY[\"EPSG\"", true), ("ID[\"EPSG\"", false)] {
-            let Some((_, suffix)) = t.rsplit_once(marker) else {
-                continue;
-            };
-            let Some(raw) = suffix.trim_start().strip_prefix(',') else {
-                continue;
-            };
-            let code = if quoted {
-                raw.trim_start()
-                    .strip_prefix('"')
-                    .and_then(|v| v.strip_suffix('"'))
-            } else {
-                Some(raw.trim_start())
-            };
-            if let Some(code) =
-                code.filter(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()))
-            {
-                return code.parse().ok().filter(|n: &i32| supported_crs(*n));
-            }
-        }
-    }
-    let upper = text.to_ascii_uppercase();
-    if upper.starts_with("GEOGCS[") {
-        if ["\"WGS_1984\"", "\"GCS_WGS_1984\"", "\"WGS 84\""]
-            .iter()
-            .any(|s| upper.contains(s))
-            && (upper.contains("DATUM[\"WGS_1984\"") || upper.contains("DATUM[\"D_WGS_1984\""))
-        {
-            return Some(4326);
-        }
-        if upper.contains("VIETNAM_2000") || upper.replace(' ', "").contains("TOWGS84[-191.904") {
-            return Some(4756);
-        }
-    }
-    if upper.starts_with("PROJCS[") {
-        if upper.contains("PSEUDO-MERCATOR") || upper.contains("MERCATOR_AUXILIARY_SPHERE") {
-            return Some(3857);
-        }
-        return transverse_mercator_code(&upper.replace(' ', ""));
-    }
-    None
+    ovg_formats::shp::prj_epsg(raw).filter(|n| supported_crs(*n))
 }
 
 struct Member<'a> {

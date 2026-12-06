@@ -2,7 +2,7 @@ import type {CloudPoint} from "@openvietgis/spatial-workspace/maplibre3d";
 import {cameraRegion,type CameraRegion} from "./pointStream";
 import type {CopcSceneMetadata,CopcSceneRequest,UnifiedAsset} from "../platform/desktop";
 
-const HEADER=56, RECORD=32, MAX_POINTS=16_384, MAX_CACHE=8*1024*1024, MAX_READ=16*1024*1024;
+const HEADER=56, RECORD=36, MAX_POINTS=16_384, MAX_CACHE=8*1024*1024, MAX_READ=16*1024*1024;
 export type CopcFrame={points:CloudPoint[];limited:boolean;hasRgb:boolean;level:number;nodes:number;examined:number;decoded:number;cacheHits:number;readBytes:number;cacheBytes:number};
 export type SceneCamera={longitude:number;latitude:number;zoom:number};
 export function copcMetadata(asset:UnifiedAsset):CopcSceneMetadata|null{
@@ -17,7 +17,7 @@ export function copcMetadata(asset:UnifiedAsset):CopcSceneMetadata|null{
 export function decodeCopcFrame(bytes:ArrayBuffer,expectedRgb:boolean):CopcFrame{
  if(bytes.byteLength<HEADER||bytes.byteLength>HEADER+MAX_POINTS*RECORD)throw Error("INVALID_COPC_FRAME");
  const d=new DataView(bytes);
- if(d.getUint32(0,false)!==0x4f564743||d.getUint16(4,true)!==1||d.getUint16(6,true)!==HEADER||d.getUint32(36,true)!==0)throw Error("INVALID_COPC_FRAME");
+ if(d.getUint32(0,false)!==0x4f564743||d.getUint16(4,true)!==2||d.getUint16(6,true)!==HEADER||d.getUint32(36,true)!==0)throw Error("INVALID_COPC_FRAME");
  const flags=d.getUint32(8,true),count=d.getUint32(12,true),level=d.getUint32(16,true),
  nodes=d.getUint32(20,true),examined=d.getUint32(24,true),decoded=d.getUint32(28,true),cacheHits=d.getUint32(32,true),
  readBytes=Number(d.getBigUint64(40,true)),cacheBytes=Number(d.getBigUint64(48,true));
@@ -30,8 +30,8 @@ export function decodeCopcFrame(bytes:ArrayBuffer,expectedRgb:boolean):CopcFrame
   const longitude=d.getFloat64(i,true),latitude=d.getFloat64(i+8,true),height=d.getFloat64(i+16,true);
   const rgb:[number,number,number]=[d.getUint16(i+24,true),d.getUint16(i+26,true),d.getUint16(i+28,true)];
   if(![longitude,latitude,height].every(Number.isFinite)||Math.abs(longitude)>180||Math.abs(latitude)>85||
-   height< -12000||height>100000||d.getUint16(i+30,true)!==0||!hasRgb&&rgb.some(x=>x!==0))throw Error("INVALID_COPC_FRAME");
-  points.push({longitude,latitude,height,intensity:0,...(hasRgb?{rgb}:{})});
+   height< -12000||height>100000||d.getUint16(i+34,true)!==0||!hasRgb&&rgb.some(x=>x!==0))throw Error("INVALID_COPC_FRAME");
+  points.push({longitude,latitude,height,intensity:d.getUint16(i+30,true),classification:d.getUint8(i+32),returnNumber:d.getUint8(i+33),...(hasRgb?{rgb}:{})});
  }
  return {points,limited:!!(flags&1),hasRgb,level,nodes,examined,decoded,cacheHits,readBytes,cacheBytes};
 }

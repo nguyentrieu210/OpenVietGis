@@ -20,6 +20,7 @@
     "./tiles3d": "./src/tiles3d.ts",
     "./snap-math": "./src/snap-math.ts",
     "./survey-math": "./src/survey-math.ts",
+    "./point-analysis": "./src/point-analysis.ts",
     "./terrain-analysis": "./src/terrain-analysis.ts",
     "./digitizing": "./src/digitizing.ts",
     "./advanced-geometry": "./src/advanced-geometry.ts",

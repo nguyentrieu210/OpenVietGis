@@ -185,29 +185,7 @@ pub fn push_canonical(out: &mut String, value: &Value) {
     }
 }
 
-pub(crate) fn decode_text(bytes: &[u8], enc: &str) -> Option<String> {
-    match enc {
-        "utf-8" => std::str::from_utf8(bytes).ok().map(str::to_string),
-        "latin-1" => Some(bytes.iter().map(|&b| char::from(b)).collect()),
-        "windows-1258" | "cp1252" => {
-            let viet = enc == "windows-1258";
-            if bytes.iter().any(|b| {
-                matches!(b, 0x81 | 0x8d | 0x8f | 0x90 | 0x9d)
-                    || (viet && matches!(b, 0x8a | 0x8e | 0x9a | 0x9e))
-            }) {
-                return None;
-            }
-            let page = if viet {
-                encoding_rs::WINDOWS_1258
-            } else {
-                encoding_rs::WINDOWS_1252
-            };
-            page.decode_without_bom_handling_and_without_replacement(bytes)
-                .map(|s| s.into_owned())
-        }
-        _ => None,
-    }
-}
+pub(crate) use ovg_formats::dbf::{decode_text, normalize_encoding};
 
 /// `canonical_fingerprint` / `canonical_manifest_digest`.
 #[must_use]
@@ -868,7 +846,8 @@ pub fn detect_format(data: &[u8]) -> Result<&'static str> {
     Err(TransferError::validation(
         "UNSUPPORTED_FORMAT",
         "Unrecognized file content; supported formats are GeoPackage, \
-         RFC 7946 GeoJSON, and ZIP Shapefile.",
+         RFC 7946 GeoJSON, ZIP Shapefile, KML/KMZ, CSV with WKT or X/Y columns, \
+         FlatGeobuf and GeoParquet.",
     ))
 }
 
@@ -1440,17 +1419,6 @@ pub struct Inspection {
     pub resolved_encoding: Option<String>,
     pub selected_member: Option<String>,
     pub parsed: Option<Parsed>,
-}
-
-/// `normalize_encoding`.
-pub(crate) fn normalize_encoding(raw: &str) -> Option<&'static str> {
-    match raw.trim().to_lowercase().replace('_', "-").as_str() {
-        "utf8" | "utf-8" | "utf-8-sig" => Some("utf-8"),
-        "windows-1258" | "cp1258" | "1258" => Some("windows-1258"),
-        "windows-1252" | "cp1252" | "1252" => Some("cp1252"),
-        "iso-8859-1" | "latin1" | "latin-1" => Some("latin-1"),
-        _ => None,
-    }
 }
 
 /// `TransferService._build_inspection` for GeoJSON assets.

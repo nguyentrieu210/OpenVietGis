@@ -63,6 +63,28 @@ fn static_code(raw: &str) -> &'static str {
         "UNKNOWN_MEMBER" => "UNKNOWN_MEMBER",
         "UNSUPPORTED_DIMENSIONS" => "UNSUPPORTED_DIMENSIONS",
         "UNSUPPORTED_GEOMETRY" => "UNSUPPORTED_GEOMETRY",
+        "UNSUPPORTED_CRS" => "UNSUPPORTED_CRS",
+        // Vector conversion (ovg-formats readers, `convert_vector_request`).
+        "FEATURE_LIMIT" => "FEATURE_LIMIT",
+        "FIELD_LIMIT" => "FIELD_LIMIT",
+        "FILE_TOO_LARGE" => "FILE_TOO_LARGE",
+        "FILE_UNREADABLE" => "FILE_UNREADABLE",
+        "INVALID_COORDINATE" => "INVALID_COORDINATE",
+        "INVALID_CSV" => "INVALID_CSV",
+        "INVALID_FILE" => "INVALID_FILE",
+        "INVALID_FLATGEOBUF" => "INVALID_FLATGEOBUF",
+        "INVALID_KML" => "INVALID_KML",
+        "INVALID_KMZ" => "INVALID_KMZ",
+        "INVALID_PARQUET" => "INVALID_PARQUET",
+        "INVALID_SHAPEFILE" => "INVALID_SHAPEFILE",
+        "INVALID_UTF8" => "INVALID_UTF8",
+        "INVALID_WKT" => "INVALID_WKT",
+        "MULTIPLE_SHAPEFILES" => "MULTIPLE_SHAPEFILES",
+        "NOT_GEOPARQUET" => "NOT_GEOPARQUET",
+        "UNSUPPORTED_COMPRESSION" => "UNSUPPORTED_COMPRESSION",
+        "UNSUPPORTED_ENCODING" => "UNSUPPORTED_ENCODING",
+        "UNSUPPORTED_FORMAT" => "UNSUPPORTED_FORMAT",
+        "UPLOAD_SIZE_EXCEEDED" => "UPLOAD_SIZE_EXCEEDED",
         _ => "VALIDATION_ERROR",
     }
 }
@@ -280,6 +302,26 @@ pub(crate) async fn inspect_transfer_payload(
         .await
         .map_err(|_| unavailable("transfer inspection read failed"))?;
     serde_json::from_slice(&bytes).map_err(|_| unavailable("invalid transfer inspection data"))
+}
+
+/// KML, KMZ, CSV, FlatGeobuf or GeoParquet as RFC 7946 GeoJSON, decoded by the same
+/// resource-limited child as the binary inspectors. The parent still inspects the result.
+pub(crate) async fn convert_transfer_payload(
+    format: &str,
+    payload: &[u8],
+) -> Result<Vec<u8>, WorkerError> {
+    let scratch = private_directory()?;
+    tokio::fs::write(scratch.0.join("source.bin"), payload)
+        .await
+        .map_err(|_| unavailable("transfer input staging failed"))?;
+    run_driver(&scratch, &json!({"format": format}), "--convert-vector").await?;
+    let bytes = tokio::fs::read(scratch.0.join("inspection.json"))
+        .await
+        .map_err(|_| unavailable("missing converted transfer"))?;
+    if bytes.is_empty() || bytes.len() > crate::transfers::codec::MAX_UPLOAD_BYTES {
+        return Err(unavailable("invalid converted transfer size"));
+    }
+    Ok(bytes)
 }
 
 /// Encode already-authorized, revision-pinned rows. The adapter receives no
@@ -584,5 +626,18 @@ mod tests {
         .err()
         .expect("out-of-AOI point rejected");
         assert_eq!(err.code, "OUTSIDE_PACKAGE_SCOPE");
+    }
+
+    #[test]
+    fn conversion_codes_reach_the_client() {
+        for code in [
+            "INVALID_KML",
+            "INVALID_WKT",
+            "NOT_GEOPARQUET",
+            "UPLOAD_SIZE_EXCEEDED",
+        ] {
+            assert_eq!(static_code(code), code);
+        }
+        assert_eq!(static_code("anything else"), "VALIDATION_ERROR");
     }
 }

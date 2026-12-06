@@ -8,13 +8,14 @@ import type {SelectableTileEngine} from "./tiles3d";
 import type {PlacedModel} from "./mesh-layer";
 import {checkSceneBudget} from "./mesh-picking";
 import {geographic3857,terrainTriangles,type TerrainGrid} from "./terrain";
+import {asprsClass,filterPoints,sunSwitch,validateDisplay,type GeoPoint,type PointColorMode,type PointDisplay,type Scene3dAnalysis} from "./point-analysis";
 
 type C=typeof Cesium;
 type Pick={kind:"footprint"|"model"|"terrain";id:string};
 type MeshGroup={id:Pick;positions:number[];color:Cesium.Color};
 export type ProjectImagery={name:string;url:string;bounds:[number,number,number,number];maxzoom:number};
 export type LegacyImagery={id:"google-satellite"|"google-hybrid";name:string;url:string;maxzoom:number;credit:string};
-type SceneOptions={offlineOnly?:boolean;localMesh?:{nodes:readonly (readonly [number,number,number])[];triangles:readonly number[];minHeight:number;maxHeight:number;dataset?:{frames:readonly (readonly (number|null)[])[];min:number;max:number}};pointCloud?:readonly {longitude:number;latitude:number;height:number;intensity:number;rgb?:readonly [number,number,number]}[];pointStyle?:{colorMode:"height"|"intensity"|"rgb";pixelSize:number};vectors?:readonly SharedVector[];initialBasemap?:string;onBasemapChange?:(id:string)=>void;legacyImagery?:readonly LegacyImagery[];imagery?:readonly ProjectImagery[];terrain?:TerrainGrid;model?:PlacedModel;models?:readonly NamedModel[];onModelPick?:(id:string)=>void};
+type SceneOptions={offlineOnly?:boolean;localMesh?:{nodes:readonly (readonly [number,number,number])[];triangles:readonly number[];minHeight:number;maxHeight:number;dataset?:{frames:readonly (readonly (number|null)[])[];min:number;max:number}};pointCloud?:readonly CloudPoint[];pointStyle?:{colorMode:PointColorMode;pixelSize:number};vectors?:readonly SharedVector[];initialBasemap?:string;onBasemapChange?:(id:string)=>void;legacyImagery?:readonly LegacyImagery[];imagery?:readonly ProjectImagery[];terrain?:TerrainGrid;model?:PlacedModel;models?:readonly NamedModel[];onModelPick?:(id:string)=>void};
 const abortError=()=>new DOMException("Aborted","AbortError");
 let runtime:Promise<C>|undefined;
 export function loadCesium():Promise<C>{
@@ -76,6 +77,58 @@ function createLocationFocus(c: C, widget: Cesium.CesiumWidget) {
    }
   }
   widget.scene.requestRender();
+ };
+}
+type CloudHooks={display(next:PointDisplay):void;current():PointDisplay;all():readonly CloudPoint[];visible():readonly CloudPoint[];listen(handler:()=>void):()=>void;exclude():object[]};
+const noCloud:CloudHooks={display(){},current:()=>({colorMode:"intensity",pixelSize:3}),all:()=>[],visible:()=>[],listen:()=>()=>{},exclude:()=>[]};
+// Survey picking, sketch overlay, height sampling and sun shadows shared by both Cesium engines.
+function createAnalysis(c:C,widget:Cesium.CesiumWidget,cloud:CloudHooks=noCloud):Scene3dAnalysis{
+ const sketch:Cesium.Entity[]=[],T=c.ScreenSpaceEventType.LEFT_CLICK;
+ let picking:((p:GeoPoint)=>void)|null=null,previous:unknown;
+ const live=()=>!widget.isDestroyed();
+ const sun=sunSwitch(()=>({shadows:widget.scene.shadowMap.enabled,lighting:widget.scene.globe.enableLighting,time:widget.clock.currentTime.clone()}),
+  s=>{widget.scene.shadowMap.enabled=s.shadows;widget.scene.globe.enableLighting=s.lighting;widget.clock.currentTime=s.time});
+ const geo=(p:Cesium.Cartesian3|undefined):GeoPoint|undefined=>{const g=p&&c.Cartographic.fromCartesian(p);return g?{longitude:c.Math.toDegrees(g.longitude),latitude:c.Math.toDegrees(g.latitude),height:g.height}:undefined};
+ // Real point position first, then the depth buffer, then the ellipsoid.
+ const pick=(at:Cesium.Cartesian2)=>{
+  const scene=widget.scene,hit=scene.pick(at);
+  if(hit?.primitive instanceof c.PointPrimitive)return geo(hit.primitive.position);
+  let p:Cesium.Cartesian3|undefined;
+  if(scene.pickPositionSupported){const depth=scene.useDepthPicking;scene.useDepthPicking=true;try{p=scene.pickPosition(at)}finally{scene.useDepthPicking=depth}}
+  return geo(p??widget.camera.pickEllipsoid(at));
+ };
+ return {
+  setPointDisplay:display=>cloud.display(validateDisplay(display)),pointDisplay:()=>cloud.current(),allPoints:()=>cloud.all(),visiblePoints:()=>cloud.visible(),onPointsChange:handler=>cloud.listen(handler),
+  pickPositions(handler){
+   if(!live())return;const events=widget.screenSpaceEventHandler;
+   if(handler&&!picking)previous=events.getInputAction(T);
+   if(!handler&&picking){if(previous)events.setInputAction(previous as (e:{position:Cesium.Cartesian2})=>void,T);else events.removeInputAction(T)}
+   picking=handler;
+   if(handler)events.setInputAction((e:{position:Cesium.Cartesian2})=>{const p=pick(e.position);if(p&&picking)picking(p)},T);
+  },
+  showSketch(lines){
+   if(!live())return;
+   for(const e of sketch)widget.entities.remove(e);sketch.length=0;
+   if(lines.length>16||lines.some(l=>l.points.length>1000))throw Error("Sketch limit");
+   for(const line of lines){
+    const color=c.Color.fromCssColorString(line.color)??c.Color.YELLOW,pos=line.points.map(p=>c.Cartesian3.fromDegrees(p.longitude,p.latitude,p.height));
+    for(const position of pos)sketch.push(widget.entities.add({position,point:{pixelSize:8,color,outlineColor:c.Color.BLACK,outlineWidth:1,disableDepthTestDistance:Number.POSITIVE_INFINITY}}));
+    if(pos.length>1)sketch.push(widget.entities.add({polyline:{positions:line.closed?[...pos,pos[0]!]:pos,width:3,material:color,depthFailMaterial:color.withAlpha(.45),arcType:c.ArcType.NONE}}));
+    if(line.closed&&pos.length>2)sketch.push(widget.entities.add({polygon:{hierarchy:new c.PolygonHierarchy(pos),perPositionHeight:true,material:color.withAlpha(.25)}}));
+   }
+   widget.scene.requestRender();
+  },
+  sampleHeight(longitude,latitude){
+   if(!live()||!widget.scene.sampleHeightSupported)return undefined;
+   return widget.scene.sampleHeight(c.Cartographic.fromDegrees(longitude,latitude),[...sketch,...cloud.exclude()]);
+  },
+  setSun(date){
+   if(!live())return;const scene=widget.scene;
+   if(date&&!Number.isFinite(date.getTime()))throw Error("Invalid sun time");
+   if(!sun(!!date))return;
+   if(date){widget.clock.currentTime=c.JulianDate.fromDate(date);scene.shadowMap.enabled=true;scene.globe.enableLighting=true}
+   scene.requestRender();
+  },
  };
 }
 function addNavigation(c:C,widget:Cesium.CesiumWidget,surface:HTMLElement,initial:GeographicCamera,imagery:readonly ProjectImagery[]=[],legacyImagery:readonly LegacyImagery[]=[],initialBasemap?:string,onBasemapChange?:(id:string)=>void,offlineOnly=false){
@@ -254,7 +307,7 @@ function meshPrimitive(c:C,groups:MeshGroup[]):Cesium.Primitive{
   return new c.GeometryInstance({id:g.id,geometry:new c.Geometry({attributes,primitiveType:c.PrimitiveType.TRIANGLES,boundingSphere:c.BoundingSphere.fromVertices(g.positions)}),attributes:{color:c.ColorGeometryInstanceAttribute.fromColor(g.color)}});
  });
  if(!instances.length)throw Error("No valid mesh triangles");
- return new c.Primitive({geometryInstances:instances,appearance:new c.PerInstanceColorAppearance({flat:true,translucent:false,closed:false}),asynchronous:false});
+ return new c.Primitive({geometryInstances:instances,appearance:new c.PerInstanceColorAppearance({flat:true,translucent:false,closed:false}),asynchronous:false,shadows:c.ShadowMode.ENABLED});
 }
 function terrainGroups(c:C,g:TerrainGrid):MeshGroup[]{
  const [l,b,r,t]=g.extent,points=g.values.map((h,i)=>h===null?null:c.Cartesian3.fromDegrees(...geographic3857(l+(r-l)*(i%g.width)/(g.width-1),t-(t-b)*Math.floor(i/g.width)/(g.height-1)),h-g.render_origin_m));
@@ -333,31 +386,41 @@ export async function prepareCesium3d(host:HTMLElement,view:FootprintView,camera
   }
   surface.dataset.ovgPointCount="0";
  };
+ // The display (colour mode and filter) is applied to every frame, including LOD refreshes.
+ let display:PointDisplay={colorMode:extras?.pointStyle?.colorMode??"intensity",pixelSize:extras?.pointStyle?.pixelSize??3},cloudAll:readonly CloudPoint[]=[],cloudShown:readonly CloudPoint[]=[];
+ const cloudListeners=new Set<()=>void>(),classColors=new Map<number,Cesium.Color>();
  const replacePointCloud=(points:readonly CloudPoint[])=>{
   if(!widget||disposed)return;
   if(points.length>100000)throw Error("Point cloud exceeds preview limit");
-  if(!points.length){releasePointCloud();render();return}
-  const style=extras?.pointStyle??{colorMode:"intensity",pixelSize:3};
-  if(!["height","intensity","rgb"].includes(style.colorMode)||!Number.isFinite(style.pixelSize)||style.pixelSize<1||style.pixelSize>8)throw Error("Invalid point cloud style");
-  let lo=Infinity,hi=-Infinity;
+  const style=validateDisplay(display);
   for(const p of points){
    if(![p.longitude,p.latitude,p.height,p.intensity].every(Number.isFinite)||Math.abs(p.longitude)>180||Math.abs(p.latitude)>85.051129||p.height< -12000||p.height>100000)throw Error("Invalid point cloud coordinate");
+   if(p.classification!==undefined&&(!Number.isInteger(p.classification)||p.classification<0||p.classification>255))throw Error("Invalid point classification");
+  }
+  const shown=filterPoints(points,style.filter);let lo=Infinity,hi=-Infinity;
+  for(const p of shown){
    if(style.colorMode==="rgb"&&(!p.rgb||p.rgb.length!==3||p.rgb.some(x=>!Number.isInteger(x)||x<0||x>65535)))throw Error("Missing or invalid LAS RGB");
    lo=Math.min(lo,p.height);hi=Math.max(hi,p.height);
   }
-  const next=new c.PointPrimitiveCollection();
-  try{
-   for(const p of points){
-    const shade=.25+.75*Math.max(0,Math.min(1,p.intensity/65535)),t=hi>lo?(p.height-lo)/(hi-lo):.5;let color=new c.Color(.15,shade,.9,1);
-    if(style.colorMode==="height")color=new c.Color(t,.35,1-t,1);
-    if(style.colorMode==="rgb"){const rgb=p.rgb!;color=new c.Color(rgb[0]/65535,rgb[1]/65535,rgb[2]/65535,1)}
-    next.add({position:c.Cartesian3.fromDegrees(p.longitude,p.latitude,p.height),pixelSize:style.pixelSize,color});
-   }
-   next.show=cloudVisible;widget.scene.primitives.add(next);
-  }catch(e){if(!next.isDestroyed())next.destroy();throw e}
-  releasePointCloud();pointCloud=next;surface.dataset.ovgPointCount=String(points.length);render();
+  if(!shown.length)releasePointCloud();
+  else{
+   const next=new c.PointPrimitiveCollection();
+   try{
+    for(const p of shown){
+     const shade=.25+.75*Math.max(0,Math.min(1,p.intensity/65535)),t=hi>lo?(p.height-lo)/(hi-lo):.5;let color=new c.Color(.15,shade,.9,1);
+     if(style.colorMode==="height")color=new c.Color(t,.35,1-t,1);
+     if(style.colorMode==="rgb"){const rgb=p.rgb!;color=new c.Color(rgb[0]/65535,rgb[1]/65535,rgb[2]/65535,1)}
+     if(style.colorMode==="classification"){const k=p.classification??0;color=classColors.get(k)??c.Color.fromCssColorString(asprsClass(k).color);classColors.set(k,color)}
+     next.add({position:c.Cartesian3.fromDegrees(p.longitude,p.latitude,p.height),pixelSize:style.pixelSize,color});
+    }
+    next.show=cloudVisible;widget.scene.primitives.add(next);
+   }catch(e){if(!next.isDestroyed())next.destroy();throw e}
+   releasePointCloud();pointCloud=next;surface.dataset.ovgPointCount=String(shown.length);
+  }
+  cloudAll=points;cloudShown=shown;render();for(const h of cloudListeners)h();
  };
- const dispose=()=>{if(disposed)return;disposed=true;active=false;cleanupNav?.();releasePointCloud();if(widget&&!widget.isDestroyed())widget.destroy();surface.remove()};
+ const cloudHooks={display(next:PointDisplay){const prev=display;display=next;try{replacePointCloud(cloudAll)}catch(e){display=prev;throw e}},current:()=>display,all:()=>cloudAll,visible:()=>cloudShown,listen(h:()=>void){cloudListeners.add(h);return()=>{cloudListeners.delete(h)}},exclude:()=>pointCloud?[pointCloud]:[]};
+ const dispose=()=>{if(disposed)return;disposed=true;active=false;cloudListeners.clear();cleanupNav?.();releasePointCloud();if(widget&&!widget.isDestroyed())widget.destroy();surface.remove()};
  const color=c.Color.fromCssColorString("#326dba"),highlight=c.Color.fromCssColorString("#f59e0b");
  const select=(id:string)=>{for(const [key,entities] of footprintEntities)for(const entity of entities)if(entity.polygon)entity.polygon.material=new c.ColorMaterialProperty(key===id?highlight:color);for(const [key,v] of vectorEntities)for(const entity of v.items){const tint=key===id?highlight:v.color;if(entity.point)entity.point.color=new c.ConstantProperty(tint);if(entity.polyline)entity.polyline.material=new c.ColorMaterialProperty(tint);if(entity.polygon)entity.polygon.material=new c.ColorMaterialProperty(tint.withAlpha(.4))}render()};
  const applyModelHighlight=()=>{for(const [id,{primitive,groups}] of modelLayers){if(!primitive.ready)continue;for(const group of groups){const a=primitive.getGeometryInstanceAttributes(group.id);if(a)a.color=c.ColorGeometryInstanceAttribute.toValue(id===selectedModel?highlight:group.color,a.color)}}};
@@ -428,8 +491,8 @@ export async function prepareCesium3d(host:HTMLElement,view:FootprintView,camera
   // Render once before the mode transaction can commit.
   widget.resize();widget.render();
   if(signal.aborted)throw abortError();
-  const focusLocation=createLocationFocus(c,widget);
-  return {select,selectModel,setLayerVisible,focusLocation(target){if(active&&!disposed)focusLocation(target)},replaceVectors,replacePointCloud,replaceModels,onCameraSettled(handler){if(!widget||disposed)return ()=>{};return widget.scene.camera.moveEnd.addEventListener(()=>{if(active&&!disposed&&widget)handler(getCamera(c,widget))})},setMeshFrame(index){if(active&&!disposed)updateMeshFrame?.(index)},getCamera(){if(!widget||disposed)throw Error("Disposed Cesium");return getCamera(c,widget)},activate(){if(disposed||!widget)throw Error("Disposed Cesium");active=true;surface.style.visibility="visible";surface.style.pointerEvents="auto";widget.resize();render()},dispose};
+  const focusLocation=createLocationFocus(c,widget),analysis=createAnalysis(c,widget,cloudHooks);
+  return {analysis,select,selectModel,setLayerVisible,focusLocation(target){if(active&&!disposed)focusLocation(target)},replaceVectors,replacePointCloud,replaceModels,onCameraSettled(handler){if(!widget||disposed)return ()=>{};return widget.scene.camera.moveEnd.addEventListener(()=>{if(active&&!disposed&&widget)handler(getCamera(c,widget))})},setMeshFrame(index){if(active&&!disposed)updateMeshFrame?.(index)},getCamera(){if(!widget||disposed)throw Error("Disposed Cesium");return getCamera(c,widget)},activate(){if(disposed||!widget)throw Error("Disposed Cesium");active=true;surface.style.visibility="visible";surface.style.pointerEvents="auto";widget.resize();render()},dispose};
  }catch(e){dispose();throw e}
 }
 
@@ -458,7 +521,7 @@ export async function prepareCesiumTiles3d(host:HTMLElement,root:Tile,manifestPa
   tiles.tileFailed.addEventListener((e:{message?:string})=>{failed++;console.warn("Cesium tile failed:",e.message?.slice(0,300)??"Unknown error");if(active&&!disposed)status("CesiumJS · "+failed+" tile lỗi hoặc không có quyền truy cập")});
   tiles.allTilesLoaded.addEventListener(()=>{if(active&&!disposed&&!failed)status("CesiumJS · 3D Tiles sẵn sàng")});
   widget.resize();widget.render();if(signal.aborted)throw abortError();
-  const focusLocation=createLocationFocus(c,widget);
-  return {select(){},selectModel(){},focusLocation(target){if(active&&!disposed)focusLocation(target)},clearFeature(){},highlightFeature(){return false},async focusFeature(){return false},getCamera(){if(!widget||disposed)throw Error("Disposed Cesium");return getCamera(c,widget)},setLayerVisible(id,value){if(id==="tileset"&&tiles&&!disposed){tiles.show=value;widget?.scene.requestRender()}},activate(){if(disposed||!widget)throw Error("Disposed Cesium");active=true;surface.style.visibility="visible";surface.style.pointerEvents="auto";widget.resize();status(loaded?"CesiumJS · đã tải nội dung tile":failed?"CesiumJS · "+failed+" tile lỗi hoặc không có quyền truy cập":"CesiumJS · đang tải 3D Tiles…");widget.scene.requestRender()},dispose};
+  const focusLocation=createLocationFocus(c,widget),analysis=createAnalysis(c,widget);
+  return {analysis,select(){},selectModel(){},focusLocation(target){if(active&&!disposed)focusLocation(target)},clearFeature(){},highlightFeature(){return false},async focusFeature(){return false},getCamera(){if(!widget||disposed)throw Error("Disposed Cesium");return getCamera(c,widget)},setLayerVisible(id,value){if(id==="tileset"&&tiles&&!disposed){tiles.show=value;widget?.scene.requestRender()}},activate(){if(disposed||!widget)throw Error("Disposed Cesium");active=true;surface.style.visibility="visible";surface.style.pointerEvents="auto";widget.resize();status(loaded?"CesiumJS · đã tải nội dung tile":failed?"CesiumJS · "+failed+" tile lỗi hoặc không có quyền truy cập":"CesiumJS · đang tải 3D Tiles…");widget.scene.requestRender()},dispose};
  }catch(e){dispose();throw e}
 }

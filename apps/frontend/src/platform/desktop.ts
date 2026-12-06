@@ -8,6 +8,8 @@ export type ProjectState={version:1;revision:number;view:ViewState;active:string
 export type AttributeField={name:string;kind:"text"|"integer"|"number"|"boolean";required:boolean;max_length:number|null;min:number|null;max:number|null};
 export type LayerInfo={id:string;name:string;source_epsg:number|null;source_table:string|null};
 export type Project = {id:string};
+// Pure-Rust vector exchange; "zip" is a Shapefile archive.
+export type VectorFileFormat="zip"|"kml"|"kmz"|"csv"|"fgb"|"parquet"|"dxf";
 export type Opened = {id:string; handle:string};
 export type Poll = {status:"pending"} | {status:"complete";xy:number[]};
 export type AssetInfo={id:string;kind:"cad"|"las"|"laz"|"copc"|"glb";count:number;epsg:number|null};
@@ -248,6 +250,8 @@ export const unified={
  feature:(handle:string,layer:string,feature:string,expected:string)=>host().core.invoke<GeoJSON.Feature>("unified_feature",{handle,layer,feature,expected}),
  importGeoJSON:(handle:string,layer:string,expected:string)=>host().core.invoke<{revision:string}|null>("unified_import_geojson",{handle,layer,expected}),
  exportGeoJSON:(handle:string,layer:string,expected:string)=>host().core.invoke<number|null>("unified_export_geojson",{handle,layer,expected}),
+ importFile:(handle:string,name:string,expected:string,epsg:number|null,encoding:string|null)=>host().core.invoke<{layer:string;revision:string;count:number;digest:string;skipped:number;source_epsg:number}|null>("unified_import_file",{handle,name,expected,epsg,encoding}),
+ exportFile:(handle:string,layer:string,expected:string,format:VectorFileFormat,epsg:number|null)=>host().core.invoke<number|null>("unified_export_file",{handle,layer,expected,format,epsg}),
  backup:(handle:string,expected:string)=>host().core.invoke<boolean>("unified_backup",{handle,expected}),
  restore:()=>host().core.invoke<Project|null>("unified_restore"),
  tile:async(handle:string,layer:string,expected:string,z:number,x:number,y:number,signal?:AbortSignal,format:"mvt"|"mlt"="mvt"):Promise<ArrayBuffer>=>{
@@ -281,6 +285,8 @@ export type UnifiedAssetKind="cad"|"las"|"laz"|"copc"|"glb"|"mbtiles"|"tiff"|"ti
 export type UnifiedAsset={id:string;kind:UnifiedAssetKind;count:number;epsg:number|null;metadata:{width:number;height:number;bands:number;epsg:number|null;geotransform:number[];tileset?:unknown;copc_scene?:CopcSceneMetadata}|null};
 export type AssetRead={chunk?:number;bbox?:[number,number,number,number];bounds?:[number,number,number,number,number,number];level?:number;tile?:[number,number,number];band?:number;pixel?:[number,number,number,number];shape?:[number,number]};
 export type PersistentAsset={id:string;kind:UnifiedAssetKind|"cad-native-dwg"|"cad-native-dxf";epsg:number|null;bytes:number;sha256:string};
+export type PointGroundRequest={gsd:number;tolerance:number;object:number;dtm:boolean;las:boolean};
+export type PointGroundReceipt={points:number;ground:number|null;width:number;height:number;accepted:number;rejected:number;unsupported:number};
 export const unifiedAssets={
  copcView:async(handle:string,id:string,expected:string,copcView:CopcSceneRequest,signal:AbortSignal)=>{
   signal.throwIfAborted();const requestId=crypto.randomUUID();
@@ -290,7 +296,7 @@ export const unifiedAssets={
    const raw=await host().core.invoke<ArrayBuffer|number[]>("unified_scene_asset",{handle,id,expected,chunk:0,requestId,bounds:null,level:null,copcView});
    signal.throwIfAborted();
    const length=raw instanceof ArrayBuffer?raw.byteLength:raw.length;
-   if(length>56+16384*32)throw Error("RESOURCE_LIMIT");
+   if(length>56+16384*36)throw Error("RESOURCE_LIMIT");
    return raw instanceof ArrayBuffer?raw:Uint8Array.from(raw).buffer;
   }finally{signal.removeEventListener("abort",cancel)}
  },
@@ -301,6 +307,13 @@ export const unifiedAssets={
   try{const raw=await host().core.invoke<ArrayBuffer|number[]>("unified_scene_asset",{handle,id,expected,chunk,requestId,bounds:spatial?.bounds??null,level:spatial?.level??null});if(signal.aborted)throw new DOMException("Aborted","AbortError");const b=raw instanceof ArrayBuffer?raw:Uint8Array.from(raw).buffer;if(b.byteLength>4*1024*1024)throw Error("RESOURCE_LIMIT");return b}finally{signal.removeEventListener("abort",cancel)}
  },
 
+ /** PMF ground classification of a projected LAS/LAZ asset; native save dialogs pick the outputs. Null when a dialog is cancelled. */
+ pointGround:async(handle:string,id:string,expected:string,request:PointGroundRequest,signal:AbortSignal)=>{
+  signal.throwIfAborted();const requestId=crypto.randomUUID();
+  const cancel=()=>{void host().core.invoke<void>("desktop_cancel_resource",{requestId}).catch(()=>{})};
+  signal.addEventListener("abort",cancel,{once:true});
+  try{return await host().core.invoke<PointGroundReceipt|null>("unified_point_ground",{handle,id,expected,requestId,request})}finally{signal.removeEventListener("abort",cancel)}
+ },
  renderRaster:async(handle:string,id:string,expected:string,z:number,x:number,y:number,band:number|null,stretch:[number,number]|null,signal:AbortSignal)=>{
   if(signal.aborted)throw new DOMException("Aborted","AbortError");const requestId=crypto.randomUUID();
   const cancel=()=>{void host().core.invoke<void>("desktop_cancel_resource",{requestId}).catch(()=>{})};

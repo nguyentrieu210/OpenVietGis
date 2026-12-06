@@ -32,7 +32,9 @@ export type IntegrationExportFormat =
   | "geopackage"
   | "geojson"
   | "postgis_sql"
-  | "dxf";
+  | "dxf"
+  | "flatgeobuf"
+  | "geoparquet";
 
 export type IntegrationExportAdapterKey = "qgis" | "postgis" | "autocad";
 
@@ -207,6 +209,12 @@ function extensionForExportFormat(format: IntegrationExportFormat): string {
   }
   if (format === "dxf") {
     return "dxf";
+  }
+  if (format === "flatgeobuf") {
+    return "fgb";
+  }
+  if (format === "geoparquet") {
+    return "parquet";
   }
   return "gpkg";
 }

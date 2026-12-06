@@ -633,7 +633,7 @@ export function previewPrintExport(
   orgId: string,
   projectId: string,
   layoutId: string,
-  body: { output_format: "png" | "pdf"; dpi: 150 | 300; atlas?: PrintAtlasRequest },
+  body: { output_format: "png" | "pdf"; dpi: 150 | 300; scale_denominator?: number; atlas?: PrintAtlasRequest },
   csrf: string
 ): Promise<PrintExportPreview> {
   return client.request<PrintExportPreview>(
@@ -647,7 +647,7 @@ export function exportPrintLayout(
   orgId: string,
   projectId: string,
   layoutId: string,
-  body: { output_format: "png" | "pdf"; dpi: 150 | 300; expected_revision_fingerprint: string; atlas?: PrintAtlasRequest },
+  body: { output_format: "png" | "pdf"; dpi: 150 | 300; scale_denominator?: number; expected_revision_fingerprint: string; atlas?: PrintAtlasRequest },
   csrf: string
 ): Promise<PrintExport> {
   return client.request<PrintExport>(

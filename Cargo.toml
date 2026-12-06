@@ -11,6 +11,7 @@ members = [
     "crates/ovg-processing",
     "crates/ovg-terrain",
     "crates/ovg-module-sdk",
+    "crates/ovg-formats",
     "tools/qgis-packager-rust",
     "tools/ovg-ops",
     "tools/ovg-pyjson",
@@ -61,6 +62,7 @@ ovg-sync = { path = "crates/ovg-sync" }
 ovg-processing = { path = "crates/ovg-processing" }
 ovg-terrain = { path = "crates/ovg-terrain" }
 ovg-module-sdk = { path = "crates/ovg-module-sdk" }
+ovg-formats = { path = "crates/ovg-formats" }
 ovg-module-house-numbering = { path = "modules/house_numbering/rust" }
 ovg-module-land-asset = { path = "modules/land_asset/rust" }
 

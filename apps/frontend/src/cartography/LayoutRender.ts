@@ -1,4 +1,5 @@
 import * as ml from "../map-surface";
+import {installSymbolImages} from "../symbology/symbols";
 export type Camera={lng:number;lat:number;zoom:number;bearing:number;reference_width:number};
 export type GridLine={path:string;label:string;x:number;y:number};
 export type Shot={url:string;meters:number;bearing:number;ratio:number;effectiveDpi:number;grid:GridLine[];attribution:string};
@@ -12,7 +13,7 @@ export async function captureFrame(live:ml.Map,camera:Camera,wmm:number,hmm:numb
  try{
   const style=live.getStyle();const attrs=new Set<string>();const active=new Set(style.layers.filter(l=>l.layout?.visibility!=="none"&&"source" in l).map(l=>(l as {source:string}).source));
   for(const [id,s] of Object.entries(style.sources))if(active.has(id)&&"attribution" in s&&typeof s.attribution==="string"){const decoded=new DOMParser().parseFromString(s.attribution,"text/html").body.textContent?.trim();if(decoded)attrs.add(decoded)}
-  map=new ml.Map({container:host,style,center:[camera.lng,camera.lat],zoom:clamp(camera.zoom+Math.log2(width/camera.reference_width),0,24),bearing:camera.bearing,pitch:0,maxZoom:24,interactive:false,attributionControl:false,pixelRatio:1,canvasContextAttributes:{preserveDrawingBuffer:true,antialias:true}});
+  map=new ml.Map({container:host,style,center:[camera.lng,camera.lat],zoom:clamp(camera.zoom+Math.log2(width/camera.reference_width),0,24),bearing:camera.bearing,pitch:0,maxZoom:24,interactive:false,attributionControl:false,pixelRatio:1,canvasContextAttributes:{preserveDrawingBuffer:true,antialias:true}});installSymbolImages(map,1);
   const m=map;
   await new Promise<void>((resolve,reject)=>{let done=false;let issue="";const clean=()=>{clearTimeout(timer);m.off("idle",idle);m.off("error",err)};const idle=()=>{if(done)return;done=true;clean();if(issue)reject(Error("Một nguồn bản đồ không tải được: "+issue));else resolve()};const err=(e:ml.ErrorEvent)=>{issue=String(e.error?.message??"Lỗi nguồn bản đồ").slice(0,180)};const timer=setTimeout(()=>{if(done)return;done=true;clean();reject(Error("Quá thời gian tải bản đồ in. Thử thu nhỏ vùng hoặc đổi bản đồ nền."))},30000);m.on("error",err);m.on("idle",idle)});
   const cv=m.getCanvas(),url=cv.toDataURL("image/png"),a=m.unproject([0,height/2]),b=m.unproject([width,height/2]),meters=a.distanceTo(b),box=m.getBounds(),grid:GridLine[]=[];
