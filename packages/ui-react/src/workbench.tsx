@@ -340,18 +340,24 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  const registry=useMemo(()=>Object.fromEntries(registryIds.split('|').map(id=>[id,RegisteredPanel])),[registryIds]);
  const specs=new Map(panels.map(s=>[s.id,s]));
  // A narrow-host layout is derived from the saved wide one; never persist it.
- const narrowed=useRef<NarrowedDocks>(new Map()),narrowMode=useRef(false),openedNarrow=useRef(new Set<string>());
+ const narrowed=useRef<NarrowedDocks>(new Map()),narrowMode=useRef(false);
  const persist=(a:DockviewApi)=>{if(windowFlight.current||a.getPopouts().length||hidden.current.size||narrowMode.current)return;live.current.onSettledLayout?.(a);if(!persistLayout||fixedState.current)return;try{const saved=saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
  // Constraints and persistence run after the gesture/host resize settles, never
  // while Dockview is applying a pointer delta. A constraint cannot schedule itself.
  const settle=(a:DockviewApi)=>{clearTimeout(timer.current);timer.current=setTimeout(()=>{const host=bodyRef.current;if(!host||dragging.current||sizing.current||!host.clientWidth||!host.clientHeight)return;sizing.current=true;try{
   // Only on crossing the threshold, so a dock the user re-pins on a phone stays put.
   if(!fixedState.current&&!fixedDockOrder&&!liveLock.current){
-   const narrow=host.clientWidth<NARROW_WORKBENCH_WIDTH,drawer=narrowDrawerWidth(host.clientWidth),opened=openedNarrow.current;openedNarrow.current=new Set();
+   const narrow=host.clientWidth<NARROW_WORKBENCH_WIDTH,drawer=narrowDrawerWidth(host.clientWidth);
    if(narrow&&!narrowMode.current){narrowMode.current=true;wideLayouts.set(a,a.toJSON());collapseSideDocks(a,live.current.panels,narrowed.current,drawer)}
    else if(!narrow&&narrowMode.current){narrowMode.current=false;wideLayouts.delete(a);restoreSideDocks(a,narrowed.current)}
-   // A tool opened on a phone becomes an open drawer instead of squeezing the map.
-   else if(narrow&&opened.size)collapseSideDocks(a,live.current.panels,narrowed.current,drawer,opened);
+   // A tool opened on a phone (added, or a hidden managed group shown) becomes an open drawer
+   // instead of squeezing the map. Panels that already went through a drawer and that the user
+   // docked back into the grid are recorded in `narrowed` and stay where the user put them.
+   else if(narrow){
+    const map=a.getPanel('map')?.group;
+    const opened=new Set(a.groups.filter(g=>g!==map&&g.api.location.type==='grid'&&g.api.isVisible).flatMap(g=>g.panels.map(p=>p.id)).filter(id=>!narrowed.current.has(id)));
+    if(opened.size)collapseSideDocks(a,live.current.panels,narrowed.current,drawer,opened);
+   }
   }
   constrainWorkbench(a,host.clientWidth,host.clientHeight,live.current.panels,!!fixedState.current||fixedDockOrder)}finally{sizing.current=false}persist(a)},180)};
  // The map can occupy the whole group without a redundant tab strip. Restore
@@ -368,9 +374,7 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
   let restored=false;if(!fixedAxis)try{let layout=readLayout(localStorage,storageKey,panels),migrated=false;if(!layout&&legacyStorageKey!==storageKey){layout=readLayout(localStorage,legacyStorageKey,panels);migrated=!!layout}if(layout){a.fromJSON(layout);restored=true;if(migrated&&saveLayout(localStorage,storageKey,a.toJSON(),panels))localStorage.removeItem(legacyStorageKey)}}catch{/* fallback */}
   if(!restored)initPreset(a,panels,preset,visiblePanels);
   syncMapHeader(a);
-  disposables.current.push(a.onDidLayoutChange(()=>{syncMapHeader(a);if(!sizing.current&&!dragging.current)settle(a)}));
-  disposables.current.push(a.onDidAddPanel(p=>{if(narrowMode.current&&!sizing.current&&!dragging.current)openedNarrow.current.add(p.id)}));
-  disposables.current.push(a.onDidRemovePopoutGroup(()=>{if(!a.getPopouts().length){reportWindow(false);setWindowNotice('');clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}}));
+  disposables.current.push(a.onDidLayoutChange(()=>{syncMapHeader(a);if(!sizing.current&&!dragging.current)settle(a)}));  disposables.current.push(a.onDidRemovePopoutGroup(()=>{if(!a.getPopouts().length){reportWindow(false);setWindowNotice('');clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}}));
   setApi(a);live.current.onReady?.(a);persist(a);
  };
  // The Dockview React child applies its component options before this host effect.
@@ -395,7 +399,11 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
    for(const group of api.groups)group.header.hidden=true;
    restoreSizes(api,fixedAxis);
    settle(api);
-  }else syncMapHeader(api);
+  }else{
+   syncMapHeader(api);
+   // Registry adds/removes emit no layout-change event; settle so a tool opened on a phone becomes a drawer.
+   settle(api);
+  }
   let pruned=false;for(const id of hidden.current)if(!api.getGroup(id)){hidden.current.delete(id);pruned=true}if(pruned){setHiddenGroups([...hidden.current]);clearTimeout(timer.current);timer.current=setTimeout(()=>persist(api),120)}
  },[api,panels,managed,visiblePanels,fixedAxis,fixedDockOrder]);
  useEffect(()=>()=>{clearTimeout(timer.current);for(const d of disposables.current)d.dispose();disposables.current=[]},[]);
