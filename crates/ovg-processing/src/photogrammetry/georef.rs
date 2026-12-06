@@ -6,6 +6,7 @@ use super::{
     alignment3d,
     camera_opt::{self as opt, Intrinsics},
     colmap_model::{Alignment, View},
+    exif::Sensor,
     gcp,
     geodesy::{self, Crs, Datum, Frame, Height},
     survey::Control,
@@ -582,33 +583,56 @@ fn residual(
     };
     Ok((d, in_crs))
 }
-/// One intrinsics group per COLMAP camera (same size and intrinsics) over the kept
-/// views, seeded from that camera: another lens or zoom at the same size stays apart.
-/// Each group: width, height, member view indices, seed.
-fn intrinsics_groups(views: &[View], kept: &[usize]) -> Vec<(u32, u32, Vec<usize>, Intrinsics)> {
-    let mut groups: Vec<(u32, u32, Vec<usize>, Intrinsics)> = Vec::new();
+/// Intrinsics groups over the kept views: (width, height, member views, seed).
+/// Estimated intrinsics are shared per physical camera: image size plus the EXIF
+/// identity (make, model, focal length), or the size alone without EXIF. Another
+/// lens or zoom at the same size stays apart, while COLMAP's default of one camera
+/// per image still gives one group per drone camera. Fixed intrinsics keep each
+/// COLMAP camera's own values. Each group is seeded from its members' mean.
+fn intrinsics_groups(
+    views: &[View],
+    kept: &[usize],
+    sensors: &HashMap<String, Sensor>,
+    free: bool,
+) -> Vec<(u32, u32, Vec<usize>, Intrinsics)> {
+    let mut groups: Vec<(u32, u32, Vec<usize>)> = Vec::new();
     let mut group_of = HashMap::new();
     for &i in kept {
         let (v, c) = (&views[i], views[i].camera);
-        let key = (
-            v.width,
-            v.height,
-            [c.fx, c.fy, c.cx, c.cy].map(f64::to_bits),
-        );
+        let key = if free {
+            let sensor = sensors.get(&v.name).cloned().unwrap_or_default();
+            (v.width, v.height, sensor, [0; 4])
+        } else {
+            let bits = [c.fx, c.fy, c.cx, c.cy].map(f64::to_bits);
+            (v.width, v.height, Sensor::default(), bits)
+        };
         let g = *group_of.entry(key).or_insert_with(|| {
-            let seed = Intrinsics::pinhole(c.fx, c.fy, c.cx, c.cy);
-            groups.push((v.width, v.height, Vec::new(), seed));
+            groups.push((v.width, v.height, Vec::new()));
             groups.len() - 1
         });
         groups[g].2.push(i);
     }
     groups
+        .into_iter()
+        .map(|(w, h, m)| {
+            let n = m.len() as f64;
+            let mean = |f: &dyn Fn(&View) -> f64| m.iter().map(|&i| f(&views[i])).sum::<f64>() / n;
+            let seed = Intrinsics::pinhole(
+                mean(&|v| v.camera.fx),
+                mean(&|v| v.camera.fx) * mean(&|v| v.camera.fy / v.camera.fx),
+                mean(&|v| v.camera.cx),
+                mean(&|v| v.camera.cy),
+            );
+            (w, h, m, seed)
+        })
+        .collect()
 }
 pub fn run(
     views: &[View],
     tracks: &Tracks,
     gcps: &[Gcp],
     priors: &[CameraPrior],
+    sensors: &HashMap<String, Sensor>,
     s: &Settings,
     geoid: Option<(&Grid, &str)>,
     max_work_bytes: u64,
@@ -719,7 +743,7 @@ pub fn run(
         .filter(|&i| !keep[i])
         .map(|i| views[i].name.clone())
         .collect();
-    let groups = intrinsics_groups(views, &kept);
+    let groups = intrinsics_groups(views, &kept, sensors, s.free.iter().any(|v| *v));
     let mut cam_group = vec![usize::MAX; views.len()];
     for (g, (_, _, m, _)) in groups.iter().enumerate() {
         m.iter().for_each(|&i| cam_group[i] = g);
@@ -1166,6 +1190,7 @@ mod tests {
             &tracks,
             &gcps,
             &[],
+            &HashMap::new(),
             &settings(),
             None,
             1 << 30,
@@ -1214,6 +1239,7 @@ mod tests {
                 &tracks,
                 &only_checks,
                 &[],
+                &HashMap::new(),
                 &settings(),
                 None,
                 1 << 30,
@@ -1228,6 +1254,7 @@ mod tests {
                 &tracks,
                 &gcps,
                 &[],
+                &HashMap::new(),
                 &settings(),
                 None,
                 1 << 30,
@@ -1242,7 +1269,18 @@ mod tests {
         let (views, tracks, gcps, _, _) = colmap_case(5);
         let mut s = settings();
         s.free = [false, false, false, true, true, true, true, true];
-        let out = run(&views, &tracks, &gcps, &[], &s, None, 1 << 30, || false).unwrap();
+        let out = run(
+            &views,
+            &tracks,
+            &gcps,
+            &[],
+            &HashMap::new(),
+            &s,
+            None,
+            1 << 30,
+            || false,
+        )
+        .unwrap();
         let r = &out.report;
         assert!(r.warnings.contains(&"MODEL_DISTORTION_OPENCV".to_owned()));
         assert!(out.cameras_txt.contains(" FULL_OPENCV "));
@@ -1341,6 +1379,7 @@ mod tests {
             &tracks,
             &gcps,
             &priors,
+            &HashMap::new(),
             &settings(),
             None,
             1 << 30,
@@ -1411,6 +1450,7 @@ mod tests {
             &tracks,
             &gcps,
             &[],
+            &HashMap::new(),
             &settings(),
             None,
             1 << 30,
@@ -1424,12 +1464,11 @@ mod tests {
         );
         assert_eq!(r.intrinsics[0].images, 48);
     }
-    #[test]
-    fn intrinsics_group_per_colmap_camera_seeded_from_it() {
-        // Two lenses (or zoom levels) at one image size, and a camera not kept.
-        let view = |fx: f64| View {
+    /// A 4000 × 3000 view with its own COLMAP camera of focal `fx`.
+    fn own_camera(name: String, fx: f64) -> View {
+        View {
             id: 1,
-            name: "a.jpg".into(),
+            name,
             width: 4000,
             height: 3000,
             camera: Camera {
@@ -1440,21 +1479,67 @@ mod tests {
                 cx: 2000.,
                 cy: 1500.,
             },
-        };
-        let views = [view(3000.), view(5000.), view(3000.), view(8000.)];
-        let g = intrinsics_groups(&views, &[0, 1, 2]);
+        }
+    }
+    fn dji(focal_dmm: u32) -> Sensor {
+        Sensor {
+            make: Some("DJI".into()),
+            model: Some("FC6310R".into()),
+            focal_dmm: Some(focal_dmm),
+            focal_35mm: None,
+        }
+    }
+    #[test]
+    fn intrinsics_group_per_exif_camera_seeded_from_its_members() {
+        // Two zoom levels at one image size, each image with its own COLMAP
+        // camera, and a camera that was not kept.
+        let views: Vec<View> = [3000., 5000., 3002., 8000.]
+            .iter()
+            .enumerate()
+            .map(|(i, f)| own_camera(format!("{i}.jpg"), *f))
+            .collect();
+        let sensors: HashMap<String, Sensor> = [88, 240, 88, 88]
+            .into_iter()
+            .enumerate()
+            .map(|(i, f)| (format!("{i}.jpg"), dji(f)))
+            .collect();
+        let g = intrinsics_groups(&views, &[0, 1, 2], &sensors, true);
         assert_eq!(
             g.iter().map(|g| (g.2.clone(), g.3)).collect::<Vec<_>>(),
             [
                 (
                     vec![0usize, 2],
-                    Intrinsics::pinhole(3000., 3000., 2000., 1500.)
+                    Intrinsics::pinhole(3001., 3001., 2000., 1500.)
                 ),
                 (
                     vec![1usize],
                     Intrinsics::pinhole(5000., 5000., 2000., 1500.)
                 )
             ]
+        );
+        // Fixed intrinsics keep each COLMAP camera's own values.
+        assert_eq!(
+            intrinsics_groups(&views, &[0, 1, 2], &sensors, false).len(),
+            3
+        );
+    }
+    #[test]
+    fn one_intrinsics_group_for_a_colmap_camera_per_image() {
+        // COLMAP's default gives every image its own refined camera; with free
+        // intrinsics one drone camera stays one group (camera_opt allows 256).
+        let views: Vec<View> = (0..300u32)
+            .map(|i| own_camera(format!("{i}.jpg"), 3000. + f64::from(i) * 0.01))
+            .collect();
+        let kept: Vec<usize> = (0..views.len()).collect();
+        let sensors: HashMap<String, Sensor> =
+            views.iter().map(|v| (v.name.clone(), dji(88))).collect();
+        let g = intrinsics_groups(&views, &kept, &sensors, true);
+        assert_eq!((g.len(), g[0].2.len()), (1, 300));
+        assert!((g[0].3.f - 3001.495).abs() < 1e-6, "{}", g[0].3.f);
+        // Without EXIF the image size alone groups them, as before.
+        assert_eq!(
+            intrinsics_groups(&views, &kept, &HashMap::new(), true).len(),
+            1
         );
     }
 }

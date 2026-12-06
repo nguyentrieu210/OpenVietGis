@@ -5,6 +5,7 @@ use super::{read_dataset, read_json, sparse_receipt, write_new};
 use crate::{host::Host, Reply};
 use ovg_processing::photogrammetry::{
     colmap_model::View,
+    exif::Sensor,
     flight,
     geodesy::Height,
     georef::{self, CameraPrior, Gcp, Settings},
@@ -12,6 +13,7 @@ use ovg_processing::photogrammetry::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -176,22 +178,26 @@ struct Inputs {
     views: Vec<View>,
     priors: Vec<CameraPrior>,
     geoid: Option<Geoid>,
+    /// EXIF camera per image name; read only when `inputs` is asked for it.
+    sensors: HashMap<String, Sensor>,
 }
-fn inputs(h: &Host, handle: Uuid, project: &Path, sparse_id: Uuid, r: &GeorefRequest, cancel: &AtomicBool) -> Result<Inputs, &'static str> {
+fn inputs(h: &Host, handle: Uuid, project: &Path, sparse_id: Uuid, r: &GeorefRequest, cancel: &AtomicBool, read_sensors: bool) -> Result<Inputs, &'static str> {
     if r.gcps.len() > 1024 || r.gcps.iter().any(|g| g.marks.len() > 256) {
         return Err("RESOURCE_LIMIT");
     }
     let (root, model_sha256, count, views) = model(project, sparse_id, cancel)?;
+    let cams = if read_sensors || r.prior_source == PriorSource::Metadata { refs(h, handle, project, count, &views, cancel)? } else { Vec::new() };
     let priors = match r.prior_source {
         PriorSource::None => Vec::new(),
-        PriorSource::Metadata => georef_io::metadata_priors(&refs(h, handle, project, count, &views, cancel)?, r.metadata_height),
+        PriorSource::Metadata => georef_io::metadata_priors(&cams, r.metadata_height),
         PriorSource::Ppk => {
             let path = project.join(ROOT).join(sparse_id.to_string()).join("ppk.json");
             read_json::<PpkPriors>(&path, 64 << 20).map_err(|_| "GEOREF_PPK_MISSING")?.priors
         }
     };
     let geoid = r.geoid_sha256.as_deref().map(|s| load_geoid(project, s)).transpose()?;
-    Ok(Inputs { root, model_sha256, views, priors, geoid })
+    let sensors = cams.into_iter().map(|c| (c.name, c.sensor)).collect();
+    Ok(Inputs { root, model_sha256, views, priors, geoid, sensors })
 }
 #[derive(Serialize)]
 pub struct SuggestedMark {
@@ -209,7 +215,7 @@ pub struct Suggestion {
 pub async fn desktop_photo_georef_suggest(window: WebviewWindow, host: State<'_, Host>, handle: Uuid, sparse_id: Uuid, request: GeorefRequest) -> Reply<Vec<Suggestion>> {
     crate::run(window, host.inner().clone(), move |h| {
         let project = h.photo_project_dir(handle)?;
-        let i = inputs(&h, handle, &project, sparse_id, &request, &AtomicBool::new(false))?;
+        let i = inputs(&h, handle, &project, sparse_id, &request, &AtomicBool::new(false), false)?;
         let grid = i.geoid.as_ref().map(Geoid::grid);
         let s = &request.settings;
         let fa = georef::model_alignment(&i.views, &request.gcps, &i.priors, s, grid.as_ref()).ok();
@@ -290,11 +296,12 @@ pub async fn desktop_photo_georef_optimize(window: WebviewWindow, host: State<'_
         let cancel = &*running.0;
         let generation = h.generation(handle)?;
         let stop = || cancel.load(Ordering::Acquire) || h.generation(handle).ok().as_ref() != Some(&generation);
-        let i = inputs(&h, handle, &project, sparse_id, &request, cancel)?;
+        // Free intrinsics are grouped per EXIF camera.
+        let i = inputs(&h, handle, &project, sparse_id, &request, cancel, request.settings.free.iter().any(|v| *v))?;
         let tracks = georef_io::load_tracks(&i.root, &i.views, request.settings.max_points).map_err(georef_io::Error::code)?;
         let grid = i.geoid.as_ref().map(Geoid::grid);
         let geoid = grid.as_ref().zip(i.geoid.as_ref()).map(|(g, s)| (g, s.sha256.as_str()));
-        let out = georef::run(&i.views, &tracks, &request.gcps, &i.priors, &request.settings, geoid, MAX_WORK_BYTES, &stop).map_err(georef::Error::code)?;
+        let out = georef::run(&i.views, &tracks, &request.gcps, &i.priors, &i.sensors, &request.settings, geoid, MAX_WORK_BYTES, &stop).map_err(georef::Error::code)?;
         let runs = project.join(RUNS);
         fs::create_dir_all(&runs).map_err(|_| "STORAGE_UNAVAILABLE")?;
         if !fs::symlink_metadata(&runs).map_err(|_| "STORAGE_UNAVAILABLE")?.file_type().is_dir() {

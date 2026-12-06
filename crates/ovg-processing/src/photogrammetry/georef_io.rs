@@ -70,6 +70,9 @@ pub struct CameraRef {
     pub prior: Option<xmp::PositionPrior>,
     /// Malformed metadata left out of this row: EXIF_INVALID, EXIF_TIME_INVALID, XMP_INVALID.
     pub warnings: Vec<String>,
+    /// EXIF camera identity, used only to group intrinsics in the job.
+    #[serde(skip)]
+    pub sensor: exif::Sensor,
 }
 pub const HEADER_BYTES: u64 = 256 << 10;
 /// All `count` staged photos (`image_NNNNNN.jpg`, the ingest naming) in order.
@@ -95,7 +98,7 @@ pub fn camera_refs(
             let warnings = [
                 (meta.is_err(), "EXIF_INVALID"),
                 (
-                    matches!(meta, Ok(Some(m)) if m.captured_error.is_some()),
+                    matches!(&meta, Ok(Some(m)) if m.captured_error.is_some()),
                     "EXIF_TIME_INVALID",
                 ),
                 (drone.is_err(), "XMP_INVALID"),
@@ -104,14 +107,16 @@ pub fn camera_refs(
             .filter(|w| w.0)
             .map(|w| w.1.to_owned())
             .collect();
-            let (meta, drone) = (meta.ok().flatten(), drone.ok().flatten());
+            let meta = meta.ok().flatten().unwrap_or_default();
+            let drone = drone.ok().flatten();
             Ok(CameraRef {
                 view_id: views.iter().find(|v| v.name == name).map(|v| v.id),
-                captured_ns: meta.and_then(|m| m.captured_ns),
-                prior: xmp::prior(meta.and_then(|m| m.gps), drone),
+                captured_ns: meta.captured_ns,
+                prior: xmp::prior(meta.gps, drone),
                 drone,
                 name,
                 warnings,
+                sensor: meta.sensor,
             })
         })
         .collect()
@@ -320,6 +325,7 @@ mod tests {
                 drone: None,
                 prior: None,
                 warnings: Vec::new(),
+                sensor: Default::default(),
             })
             .collect();
         let o = PpkOptions {
@@ -416,6 +422,7 @@ mod tests {
                     drone: None,
                     prior: None,
                     warnings: Vec::new(),
+                    sensor: Default::default(),
                 }],
                 None
             ),

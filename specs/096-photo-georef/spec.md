@@ -26,7 +26,9 @@ RTK/PPK camera positions, GCPs, joint camera optimization and products in VN-200
 - FR-005 Mark suggestions: project a GCP into every camera from (a) its existing marks (triangulated in the model) or
   (b) its surveyed coordinates through the current camera-prior/GCP alignment. Only in-frame, in-front points.
 - FR-006 Joint BA in a local Cartesian (ENU) frame on the GCP datum: poses, tie points, control GCPs, optional
-  intrinsics groups (f, cx, cy, k1-k3, p1-p2, Brown model); robust reprojection loss; priors weighted by 1/σ².
+  intrinsics groups (f, cx, cy, k1-k3, p1-p2, Brown model), one per physical camera: image size plus EXIF Make, Model
+  and focal length (size alone without EXIF), seeded from the group's own COLMAP cameras; robust reprojection loss;
+  priors weighted by 1/σ².
 - FR-007 Reduced camera system by Schur complement over points, matrix-free PCG with block-Jacobi preconditioner
   including intrinsics blocks. Bounded cameras/points/observations/iterations/memory; cancellable; transactional.
 - FR-008 Check GCPs never constrain the solution; they are triangulated with the optimized cameras afterwards.

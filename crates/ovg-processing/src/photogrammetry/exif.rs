@@ -6,7 +6,17 @@ pub struct Gps {
     pub longitude: f64,
     pub altitude_m: Option<f64>,
 }
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The physical camera as the photo names it, to group shared intrinsics.
+/// Absent or unreadable values are `None` and never fail the image.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct Sensor {
+    pub make: Option<String>,
+    pub model: Option<String>,
+    /// FocalLength in 0.1 mm, rounded so float noise does not split one lens.
+    pub focal_dmm: Option<u32>,
+    pub focal_35mm: Option<u16>,
+}
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Metadata {
     pub orientation: Option<u16>,
     pub gps: Option<Gps>,
@@ -16,6 +26,7 @@ pub struct Metadata {
     /// Why the capture time (or the Exif IFD holding it) was unreadable; the
     /// time is then missing while GPS and orientation are still returned.
     pub captured_error: Option<Error>,
+    pub sensor: Sensor,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -95,6 +106,13 @@ impl<'a> Tiff<'a> {
         let b = self.bytes(self.field(p, 2, count)?, count as usize)?;
         Ok(&b[..b.iter().position(|v| *v == 0).unwrap_or(b.len())])
     }
+    /// Trimmed identity text; unreadable or empty counts as absent.
+    fn text(&self, p: usize) -> Option<String> {
+        let s = String::from_utf8_lossy(self.ascii(p, 256).ok()?)
+            .trim()
+            .to_owned();
+        (!s.is_empty()).then_some(s)
+    }
     fn rational(&self, off: usize) -> Result<f64, Error> {
         let n = self.u32(off)?;
         let d = self.u32(off + 4)?;
@@ -132,12 +150,7 @@ pub fn parse_tiff(bytes: &[u8]) -> Result<Metadata, Error> {
     if off < 8 {
         return Err(Error::Invalid);
     }
-    let mut out = Metadata {
-        orientation: None,
-        gps: None,
-        captured_ns: None,
-        captured_error: None,
-    };
+    let mut out = Metadata::default();
     let mut gps = None;
     let mut sub = None;
     for (tag, p) in t.entries(off)? {
@@ -149,6 +162,8 @@ pub fn parse_tiff(bytes: &[u8]) -> Result<Metadata, Error> {
                 }
                 out.orientation = Some(v);
             }
+            0x010f => out.sensor.make = t.text(p),
+            0x0110 => out.sensor.model = t.text(p),
             0x8825 => gps = Some(t.u32(t.field(p, 4, 1)?)? as usize),
             0x8769 => sub = Some(t.field(p, 4, 1).and_then(|v| t.u32(v))),
             _ => {}
@@ -156,9 +171,8 @@ pub fn parse_tiff(bytes: &[u8]) -> Result<Metadata, Error> {
     }
     // A malformed Exif IFD or clock loses only the capture time (FR-002).
     if let Some(ptr) = sub {
-        match ptr.and_then(|e| capture_time(&t, e as usize, off)) {
-            Ok(ns) => out.captured_ns = ns,
-            Err(e) => out.captured_error = Some(e),
+        if let Err(e) = ptr.and_then(|e| exif_ifd(&t, e as usize, off, &mut out)) {
+            out.captured_error = Some(e);
         }
     }
     if let Some(g) = gps {
@@ -206,21 +220,39 @@ pub fn parse_tiff(bytes: &[u8]) -> Result<Metadata, Error> {
     }
     Ok(out)
 }
-/// DateTimeOriginal (+ SubSecTimeOriginal) from the Exif sub-IFD at `e`.
-fn capture_time(t: &Tiff<'_>, e: usize, ifd0: usize) -> Result<Option<i64>, Error> {
+/// Exif sub-IFD at `e`: focal lengths (best effort) and DateTimeOriginal
+/// (+ SubSecTimeOriginal), whose error is returned.
+fn exif_ifd(t: &Tiff<'_>, e: usize, ifd0: usize, out: &mut Metadata) -> Result<(), Error> {
     if e < 8 || e == ifd0 {
         return Err(Error::Invalid);
     }
     let (mut time, mut frac) = (None, None);
     for (tag, p) in t.entries(e)? {
         match tag {
-            0x9003 => time = Some(t.ascii(p, 20)?),
-            0x9291 => frac = Some(t.ascii(p, 10)?),
+            0x9003 => time = Some(t.ascii(p, 20)),
+            0x9291 => frac = Some(t.ascii(p, 10)),
+            0x920a => {
+                out.sensor.focal_dmm = t
+                    .field(p, 5, 1)
+                    .and_then(|o| t.rational(o))
+                    .ok()
+                    .filter(|f| *f > 0. && *f < 10_000.)
+                    .map(|f| (f * 10.).round() as u32)
+            }
+            0xa405 => {
+                out.sensor.focal_35mm = t
+                    .field(p, 3, 1)
+                    .and_then(|o| t.u16(o))
+                    .ok()
+                    .filter(|v| *v > 0)
+            }
             _ => {}
         }
     }
-    time.map(|time| capture_ns(time, frac.unwrap_or(b"")))
-        .transpose()
+    if let Some(time) = time {
+        out.captured_ns = Some(capture_ns(time?, frac.transpose()?.unwrap_or(b""))?);
+    }
+    Ok(())
 }
 /// "YYYY:MM:DD HH:MM:SS" plus decimal sub-second digits; no zone, no leap seconds.
 fn capture_ns(time: &[u8], frac: &[u8]) -> Result<i64, Error> {
@@ -469,5 +501,39 @@ mod capture_tests {
         check(&b);
         e(&mut b, 22, 0x8769, 3, 1, &50u32.to_le_bytes());
         check(&b);
+    }
+    #[test]
+    fn camera_identity_for_intrinsics_groups() {
+        let mut b = vec![0u8; 96];
+        b[..8].copy_from_slice(b"II\x2a\0\x08\0\0\0");
+        let e = |b: &mut [u8], p: usize, tag: u16, kind: u16, n: u32, v: &[u8]| {
+            b[p..p + 2].copy_from_slice(&tag.to_le_bytes());
+            b[p + 2..p + 4].copy_from_slice(&kind.to_le_bytes());
+            b[p + 4..p + 8].copy_from_slice(&n.to_le_bytes());
+            b[p + 8..p + 8 + v.len()].copy_from_slice(v);
+        };
+        b[8] = 3;
+        e(&mut b, 10, 0x010f, 2, 4, b"DJI\0");
+        e(&mut b, 22, 0x0110, 2, 8, &50u32.to_le_bytes());
+        e(&mut b, 34, 0x8769, 4, 1, &58u32.to_le_bytes());
+        b[50..58].copy_from_slice(b"FC6310R\0");
+        b[58] = 2;
+        e(&mut b, 60, 0x920a, 5, 1, &88u32.to_le_bytes());
+        e(&mut b, 72, 0xa405, 3, 1, &24u16.to_le_bytes());
+        b[88..92].copy_from_slice(&8800u32.to_le_bytes());
+        b[92..96].copy_from_slice(&1000u32.to_le_bytes());
+        let m = parse_tiff(&b).unwrap();
+        assert_eq!(
+            (m.sensor, m.captured_error),
+            (
+                Sensor {
+                    make: Some("DJI".into()),
+                    model: Some("FC6310R".into()),
+                    focal_dmm: Some(88),
+                    focal_35mm: Some(24),
+                },
+                None
+            )
+        );
     }
 }
