@@ -3,8 +3,11 @@
 use ovg_core::timestamp::Timestamp;
 use ovg_core::AppError;
 use serde_json::{json, Value};
-use sqlx::postgres::{PgListener, PgPool};
+use std::sync::Arc;
+
+use sqlx::postgres::PgListener;
 use sqlx::{Postgres, Row, Transaction};
+use tokio::sync::{broadcast, Mutex};
 use uuid::Uuid;
 
 use crate::DbPool;
@@ -153,50 +156,109 @@ pub async fn list_activities(
         .map(Some)
 }
 
-/// One dedicated LISTEN connection outside the request pool, like the Python stream.
+/// Channels the API streams use; the shared connection LISTENs on all of them.
+const CHANNELS: [&str; 2] = ["ovg_team_collaboration", "ovg_chat"];
+/// Notices a stream may fall behind before it must end so its client refreshes.
+const BACKLOG: usize = 1024;
+
+type Notice = (Arc<str>, Arc<str>);
+
+/// One dedicated LISTEN connection per API process, shared by every stream, instead of one
+/// connection per open stream. The first subscriber starts it. If the connection is lost, every
+/// subscription ends (clients reconnect and refresh) and the next subscriber starts a new one.
+#[derive(Clone, Default)]
+pub struct NoticeHub(Arc<Mutex<Option<Live>>>);
+
+struct Live {
+    /// Never read: kept to hand out new receivers.
+    notices: broadcast::Receiver<Notice>,
+    pump: tokio::task::JoinHandle<()>,
+}
+
+impl NoticeHub {
+    /// Subscribe to `channel`. LISTEN is already active when this returns, so a read made after
+    /// it cannot miss a change.
+    pub async fn listen(
+        &self,
+        pool: &DbPool,
+        channel: &'static str,
+    ) -> Result<ChangeListener, AppError> {
+        let mut live = self.0.lock().await;
+        let running = live.as_ref().filter(|live| !live.pump.is_finished());
+        let notices = match running {
+            Some(live) => live.notices.resubscribe(),
+            None => {
+                let started = start(pool).await?;
+                let notices = started.notices.resubscribe();
+                *live = Some(started);
+                notices
+            }
+        };
+        Ok(ChangeListener { notices, channel })
+    }
+}
+
+async fn start(pool: &DbPool) -> Result<Live, AppError> {
+    // Same runtime-role verification as the request pool.
+    let dedicated = pool.dedicated().await.map_err(listener_error)?;
+    let mut listener = match PgListener::connect_with(&dedicated).await {
+        Ok(listener) => listener,
+        Err(error) => {
+            dedicated.close().await;
+            return Err(listener_error(error));
+        }
+    };
+    if let Err(error) = listener.listen_all(CHANNELS).await {
+        drop(listener);
+        dedicated.close().await;
+        return Err(listener_error(error));
+    }
+    let (sender, notices) = broadcast::channel(BACKLOG);
+    let pump = tokio::spawn(async move {
+        // A lost connection may have dropped notices: end here, which closes every
+        // subscription, rather than let PgListener reconnect silently.
+        loop {
+            match listener.try_recv().await {
+                Ok(Some(notice)) => {
+                    let _ = sender.send((notice.channel().into(), notice.payload().into()));
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    tracing::warn!(%error, "shared listener failed");
+                    break;
+                }
+            }
+        }
+        drop(listener);
+        dedicated.close().await;
+    });
+    Ok(Live { notices, pump })
+}
+
+/// One stream's view of the shared LISTEN connection, for a single channel.
 pub struct ChangeListener {
-    listener: PgListener,
-    pool: PgPool,
+    notices: broadcast::Receiver<Notice>,
+    channel: &'static str,
 }
 
 impl ChangeListener {
-    pub async fn connect(pool: &DbPool, channel: &str) -> Result<Self, AppError> {
-        // Same runtime-role verification as the request pool.
-        let dedicated = pool.dedicated().await.map_err(listener_error)?;
-        let listener = match PgListener::connect_with(&dedicated).await {
-            Ok(listener) => listener,
-            Err(error) => {
-                dedicated.close().await;
-                return Err(listener_error(error));
-            }
-        };
-        let mut this = Self {
-            listener,
-            pool: dedicated,
-        };
-        if let Err(error) = this.listener.listen(channel).await {
-            this.close().await;
-            return Err(listener_error(error));
-        }
-        Ok(this)
-    }
-
-    /// Next notification payload; an error once the connection is lost.
+    /// Next notification payload on this channel. An error once the shared connection is lost
+    /// or this stream fell too far behind: either way it may have missed a change.
     pub async fn next(&mut self) -> Result<String, AppError> {
-        match self.listener.try_recv().await {
-            Ok(Some(notice)) => Ok(notice.payload().to_owned()),
-            Ok(None) => Err(AppError::service_unavailable(
-                "LISTENER_UNAVAILABLE",
-                "listener connection lost",
-            )),
-            Err(error) => Err(listener_error(error)),
+        loop {
+            match self.notices.recv().await {
+                Ok((channel, payload)) if &*channel == self.channel => {
+                    return Ok(payload.to_string())
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    return Err(AppError::service_unavailable(
+                        "LISTENER_UNAVAILABLE",
+                        "listener connection lost",
+                    ))
+                }
+            }
         }
-    }
-
-    /// Close the dedicated connection now; a dropped pool is only reaped later.
-    pub async fn close(self) {
-        drop(self.listener);
-        self.pool.close().await;
     }
 }
 

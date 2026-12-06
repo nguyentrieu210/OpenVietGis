@@ -27,6 +27,8 @@ on:
       - "crates/ovg-storage/tests/common/**"
       - "apps/api-rust/tests/spec085_rebase_http.rs"
       - ".github/workflows/rauthy-migration-trial.yml"
+      - "crates/ovg-storage/src/collaboration.rs"
+      - "crates/ovg-storage/tests/notice_hub.rs"
 
 permissions:
   contents: read
@@ -82,6 +84,8 @@ jobs:
           cargo test --locked -p ovg-storage --test spec085_features_branches -- --ignored --nocapture
           cargo test --locked -p openvietgis-api-rust --features spec085-rebase-candidate --test spec085_rebase_http -- --ignored --nocapture
           cargo test --locked -p openvietgis-api-rust --lib --features spec085-rebase-candidate editing::tests
+          # SSE streams share one LISTEN connection per API process.
+          cargo test --locked -p ovg-storage --test notice_hub -- --ignored --nocapture
           for suite in spec085_migration_runner spec085_rls_inventory spec085_native_identity_schema; do
             docker compose -f infra/dev/compose.yaml exec -T postgres-test createdb -U openvietgis "$suite"
             docker compose -f infra/dev/compose.yaml exec -T postgres-test psql -v ON_ERROR_STOP=1 -U openvietgis -d "$suite" -c "CREATE EXTENSION postgis"
