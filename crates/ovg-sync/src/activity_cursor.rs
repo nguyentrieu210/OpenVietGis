@@ -6,13 +6,13 @@
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use chrono::{DateTime, Datelike, SecondsFormat, TimeDelta, Timelike, Utc};
+use ovg_core::timestamp::{Duration, SecondsFormat, Timestamp};
 use ovg_core::{ActorType, AppError, TenantScope};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 pub const CURSOR_MAX_LENGTH: usize = 512;
-const CURSOR_LIFETIME: TimeDelta = TimeDelta::minutes(15);
+const CURSOR_LIFETIME: Duration = Duration::minutes(15);
 const WIRE_VERSION: u8 = 1;
 
 /// Digest of the actor, credential, organization, and project for one activity request.
@@ -50,8 +50,8 @@ pub enum ActivityStream {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActivityCursor {
-    pub cutoff: DateTime<Utc>,
-    pub created_at: DateTime<Utc>,
+    pub cutoff: Timestamp,
+    pub created_at: Timestamp,
     pub stream: ActivityStream,
     pub id: Uuid,
 }
@@ -77,7 +77,7 @@ impl ActivityCursor {
     pub fn decode(
         token: &str,
         scope: &ActivityCursorScope,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Self, AppError> {
         if token.is_empty() || token.len() > CURSOR_MAX_LENGTH {
             return Err(invalid_cursor());
@@ -107,11 +107,9 @@ impl ActivityCursor {
             },
             id,
         };
-        let now = now
-            .with_nanosecond(now.nanosecond() / 1_000 * 1_000)
-            .ok_or_else(invalid_cursor)?;
+        let now = now.trunc_subsecs(6);
         if cursor.cutoff > now
-            || now.signed_duration_since(cursor.cutoff) > CURSOR_LIFETIME
+            || now - cursor.cutoff > CURSOR_LIFETIME
             || cursor.created_at > cursor.cutoff
             || cursor.encode(scope)? != token
         {
@@ -121,15 +119,14 @@ impl ActivityCursor {
     }
 }
 
-fn wire_time(time: DateTime<Utc>) -> Option<String> {
-    ((1..=9999).contains(&time.year()) && time.nanosecond() < 1_000_000_000)
+fn wire_time(time: Timestamp) -> Option<String> {
+    (1..=9999)
+        .contains(&time.year())
         .then(|| time.to_rfc3339_opts(SecondsFormat::Micros, false))
 }
 
-fn parse_time(time: &str) -> Result<DateTime<Utc>, AppError> {
-    DateTime::parse_from_rfc3339(time)
-        .map(|time| time.with_timezone(&Utc))
-        .map_err(|_| invalid_cursor())
+fn parse_time(time: &str) -> Result<Timestamp, AppError> {
+    Timestamp::parse_rfc3339(time).map_err(|_| invalid_cursor())
 }
 
 fn invalid_cursor() -> AppError {

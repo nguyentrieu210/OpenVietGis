@@ -1,7 +1,7 @@
 //! dBASE III tables used by Shapefile: bounded reader, typed cells and a header writer.
-use chrono::{Datelike, NaiveDate, Utc};
 use std::io::{self, Write};
 use std::ops::Range;
+use time::{Date, Month, OffsetDateTime};
 
 /// Decode DBF text in one of the accepted code pages. `None` when the bytes are
 /// not valid in that page, so the caller can report the row instead of guessing.
@@ -159,16 +159,46 @@ pub fn cell(col: &RawColumn, row: &[u8], enc: &str) -> Result<Cell, &'static str
                 return Ok(Cell::Null);
             }
             let raw = std::str::from_utf8(bytes).map_err(|_| "Invalid DBF date.")?;
-            Ok(Cell::Text(
-                NaiveDate::parse_from_str(raw, "%Y%m%d")
-                    .map(|v| v.to_string())
-                    .unwrap_or_else(|_| raw.to_string()),
-            ))
+            Ok(Cell::Text(iso_date(raw).unwrap_or_else(|| raw.to_string())))
         }
         _ => decode_text(trim_pad(bytes), enc)
             .map(Cell::Text)
             .ok_or("Invalid DBF text encoding."),
     }
+}
+
+/// A real date in chrono's `%Y%m%d` as `YYYY-MM-DD`: each field skips leading
+/// whitespace and takes up to 4 (year) or 2 digits.
+fn iso_date(raw: &str) -> Option<String> {
+    // shortcut: chrono also took a signed year (`+12026...`); DBF never writes one.
+    let mut rest = raw;
+    let mut parts = [0u32; 3];
+    for (part, width) in parts.iter_mut().zip([4, 2, 2]) {
+        rest = rest.trim_start();
+        let digits = rest
+            .bytes()
+            .take(width)
+            .take_while(u8::is_ascii_digit)
+            .count();
+        if digits == 0 {
+            return None;
+        }
+        *part = rest[..digits].parse().ok()?;
+        rest = &rest[digits..];
+    }
+    if !rest.is_empty() {
+        return None;
+    }
+    let [year, month, day] = parts;
+    let month = Month::try_from(u8::try_from(month).ok()?).ok()?;
+    let date =
+        Date::from_calendar_date(i32::try_from(year).ok()?, month, u8::try_from(day).ok()?).ok()?;
+    Some(format!(
+        "{:04}-{:02}-{:02}",
+        date.year(),
+        u8::from(date.month()),
+        date.day()
+    ))
 }
 
 /// Longest prefix of `text` within `width` bytes that ends on a character boundary.
@@ -196,13 +226,13 @@ pub fn header<'a>(
     )
     .map_err(|_| io::ErrorKind::InvalidInput)?;
     let count = u32::try_from(count).map_err(|_| io::ErrorKind::InvalidInput)?;
-    let now = Utc::now();
+    let now = OffsetDateTime::now_utc();
     let mut header = [0; 32];
     header[..4].copy_from_slice(&[
         3,
         (now.year() - 1900) as u8,
-        now.month() as u8,
-        now.day() as u8,
+        u8::from(now.month()),
+        now.day(),
     ]);
     header[4..8].copy_from_slice(&count.to_le_bytes());
     header[8..10].copy_from_slice(&header_len.to_le_bytes());
@@ -225,6 +255,27 @@ pub fn header<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dates_normalize_like_chrono() {
+        assert_eq!(iso_date("20261206").as_deref(), Some("2026-12-06"));
+        assert_eq!(iso_date("00000101").as_deref(), Some("0000-01-01"));
+        assert_eq!(iso_date("20240229").as_deref(), Some("2024-02-29"));
+        assert_eq!(iso_date("2026126").as_deref(), Some("2026-12-06"));
+        assert_eq!(iso_date("2026 1 6").as_deref(), Some("2026-01-06"));
+        assert_eq!(iso_date(" 20261206").as_deref(), Some("2026-12-06"));
+        for bad in [
+            "20260229",
+            "20261306",
+            "20261200",
+            "2026120a",
+            "20261206 ",
+            "2026",
+            "",
+        ] {
+            assert_eq!(iso_date(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn code_pages_reject_undefined_bytes() {

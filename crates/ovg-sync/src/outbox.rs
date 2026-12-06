@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use chrono::{DateTime, Utc};
+use ovg_core::Timestamp;
 use ovg_core::{AppError, RevisionId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -50,7 +50,7 @@ pub struct OutboxEvent {
     pub event_type: String,
     pub payload: Value,
     pub idempotency_key: Option<IdempotencyKey>,
-    pub occurred_at: DateTime<Utc>,
+    pub occurred_at: Timestamp,
 }
 
 /// Opaque stream cursor capturing stream epoch and last acknowledged sequence number.
@@ -186,7 +186,7 @@ impl InMemoryOutboxLog {
             event_type: event_type.into(),
             payload,
             idempotency_key: idempotency_key.clone(),
-            occurred_at: Utc::now(),
+            occurred_at: Timestamp::now(),
         };
 
         if let Some(key) = idempotency_key {

@@ -1,6 +1,6 @@
 //! R013 offline intent candidate. Only use with an authenticated, integrity-verified
 //! package and native CRS. This is not an authorization or persistence layer.
-use chrono::{DateTime, SecondsFormat, Utc};
+use ovg_core::timestamp::{SecondsFormat, Timestamp};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -97,20 +97,19 @@ fn decimal(s: &str) -> bool {
         && s != "-0"
 }
 fn timestamp(s: &str) -> bool {
-    let Ok(dt) = DateTime::parse_from_rfc3339(s) else {
+    let Ok(utc) = Timestamp::parse_rfc3339(s) else {
         return false;
     };
-    let utc = dt.with_timezone(&Utc);
-    if s.len() < 4 || s.starts_with("0000") || utc.timestamp_subsec_nanos() % 1000 != 0 {
+    if s.len() < 4 || s.starts_with("0000") || utc.nanosecond() % 1000 != 0 {
         return false;
     }
-    let format = if utc.timestamp_subsec_nanos() == 0 {
+    let format = if utc.nanosecond() == 0 {
         SecondsFormat::Secs
     } else {
         SecondsFormat::Micros
     };
-    // Python datetime rejects leap seconds and only accepts years 1..9999.
-    utc.timestamp_subsec_nanos() < 1_000_000_000 && utc.to_rfc3339_opts(format, true) == s
+    // Python datetime rejects leap seconds (so does the parser) and only accepts years 1..9999.
+    utc.to_rfc3339_opts(format, true) == s
 }
 fn canonical_value(value: &Value, kind: &str, nullable: bool) -> bool {
     if value.is_null() {

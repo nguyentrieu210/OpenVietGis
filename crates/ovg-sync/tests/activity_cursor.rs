@@ -1,6 +1,6 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use chrono::{DateTime, TimeDelta, Utc};
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_core::{ActorContext, ActorType, Permission, TenantScope};
 use ovg_sync::activity_cursor::{
     ActivityCursor, ActivityCursorScope, ActivityStream, CURSOR_MAX_LENGTH,
@@ -14,8 +14,8 @@ struct Fixture {
     organization_id: Uuid,
     project_id: Uuid,
     actor_id: Uuid,
-    cutoff: DateTime<Utc>,
-    created_at: DateTime<Utc>,
+    cutoff: Timestamp,
+    created_at: Timestamp,
     row_id: Uuid,
     cases: Vec<Case>,
 }
@@ -78,7 +78,7 @@ fn reads_and_writes_python_reference_tokens() {
     }
 }
 
-fn assert_invalid(token: &str, scope: &ActivityCursorScope, now: DateTime<Utc>) {
+fn assert_invalid(token: &str, scope: &ActivityCursorScope, now: Timestamp) {
     let error = ActivityCursor::decode(token, scope, now).unwrap_err();
     assert_eq!(error.status_code(), 422);
     assert_eq!(error.code(), "INVALID_ACTIVITY_CURSOR");
@@ -96,16 +96,16 @@ fn validates_actor_credential_tenant_and_time_window() {
     let scope = ActivityCursorScope::from(&tenant);
     let cursor = ActivityCursor::decode(&case.token, &scope, fixture.cutoff).unwrap();
 
-    let expiry = fixture.cutoff + TimeDelta::minutes(15);
+    let expiry = fixture.cutoff + Duration::minutes(15);
     assert_eq!(
         ActivityCursor::decode(&case.token, &scope, expiry).unwrap(),
         cursor
     );
-    assert_invalid(&case.token, &scope, expiry + TimeDelta::microseconds(1));
+    assert_invalid(&case.token, &scope, expiry + Duration::microseconds(1));
     assert_invalid(
         &case.token,
         &scope,
-        fixture.cutoff - TimeDelta::microseconds(1),
+        fixture.cutoff - Duration::microseconds(1),
     );
 
     for foreign in [
@@ -140,7 +140,7 @@ fn validates_actor_credential_tenant_and_time_window() {
     }
 
     let after_cutoff = ActivityCursor {
-        created_at: fixture.cutoff + TimeDelta::microseconds(1),
+        created_at: fixture.cutoff + Duration::microseconds(1),
         ..cursor
     };
     assert_invalid(

@@ -6,6 +6,7 @@ pub mod crs;
 pub mod domain;
 pub mod error;
 pub mod expr;
+pub mod timestamp;
 
 pub use crs::{
     all_crs_profiles, lookup_crs, lookup_readable_crs, CoordinateBounds, CrsAxis, CrsDisposition,
@@ -18,3 +19,4 @@ pub use domain::{
     Workspace, WorkspaceStatus,
 };
 pub use error::{AppError, ErrorEnvelope, HttpStatusCode};
+pub use timestamp::Timestamp;
