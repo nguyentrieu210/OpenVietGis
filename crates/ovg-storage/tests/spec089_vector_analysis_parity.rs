@@ -78,14 +78,17 @@ async fn limit_exceeded(
     let Some(sql) = analysis_limit_sql(tool) else {
         return false;
     };
-    sqlx::query_scalar(sql)
+    let query = sqlx::query_scalar(sql)
         .bind(scope.org)
         .bind(scope.project)
         .bind(scope.input)
-        .bind(p1)
-        .fetch_one(&mut **tx)
-        .await
-        .unwrap()
+        .bind(p1);
+    let query = if tool.requires_overlay() {
+        query.bind(scope.overlay)
+    } else {
+        query
+    };
+    query.fetch_one(&mut **tx).await.unwrap()
 }
 
 /// One fixture case inside its own savepoint; returns every mismatch as text.
@@ -257,5 +260,29 @@ async fn postgis_executor_matches_shared_fixture() {
     assert!(limit_exceeded(&mut tx, &scope, AlgorithmId::Densify, 1.0).await);
     assert!(limit_exceeded(&mut tx, &scope, AlgorithmId::PointsAlongLines, 1.0).await);
     assert!(!limit_exceeded(&mut tx, &scope, AlgorithmId::PointsAlongLines, 2500.0).await);
+
+    // Pairwise and sample tools refuse more than 5000 features before loading them, and the
+    // distance matrix more than 5000 x 5000 input x overlay pairs.
+    let pairs = Scope {
+        overlay: Uuid::new_v4(),
+        ..scope
+    };
+    for source in [scope.input, pairs.overlay] {
+        sqlx::query(
+            "INSERT INTO spatial.reference_features
+             SELECT $1, $2, $3, 'p' || i, '{}'::jsonb, ST_MakePoint(i, 0)
+             FROM generate_series(1, 5000) AS i",
+        )
+        .bind(scope.org)
+        .bind(scope.project)
+        .bind(source)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    for tool in [AlgorithmId::Kriging, AlgorithmId::Delaunay] {
+        assert!(limit_exceeded(&mut tx, &scope, tool, 1.0).await, "{tool:?}");
+    }
+    assert!(limit_exceeded(&mut tx, &pairs, AlgorithmId::DistanceMatrix, 1.0).await);
     tx.rollback().await.unwrap();
 }

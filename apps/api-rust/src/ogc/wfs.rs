@@ -104,7 +104,8 @@ async fn get_feature(svc: &mut Service<'_>) -> Result<Response, Fail> {
     let mut rows = svc.features(&layer, query.crs.code(), &window).await?;
     let more = rows.len() > query.count;
     rows.truncate(query.count);
-    let next = more.then(|| svc.link("/wfs", &query.echo(query.start + query.count as i64)));
+    let next = super::next_offset(more, query.start, query.count)
+        .map(|start| svc.link("/wfs", &query.echo(start)));
     if query.json {
         // GeoJSON is always x/y (RFC 7946), whatever the SRSNAME axis order.
         let features: Vec<Value> = rows.into_iter().map(|row| feature(row, false)).collect();

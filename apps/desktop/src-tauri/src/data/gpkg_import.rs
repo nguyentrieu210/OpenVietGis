@@ -1,5 +1,6 @@
-//! Read-only, bounded standard GeoPackage XY single-feature-table import; VN-2000, UTM 48N/49N
-//! and Web Mercator tables are stored as EPSG:4326 through the national EPSG:6960 route.
+//! Read-only, bounded standard GeoPackage XY single-feature-table import; VN-2000 tables are
+//! stored as EPSG:4326 through the national EPSG:6960 route, UTM 48N/49N and Web Mercator
+//! tables by projection only.
 use rusqlite::{Connection,OpenFlags,OptionalExtension,types::ValueRef};
 use ovg_local_storage::{LocalStore,Mutation};
 use ovg_mobile_engine::attributes::{Field, Kind};
@@ -29,7 +30,7 @@ fn wkb(b:&[u8],expected:i32)->Result<Vec<u8>>{
    let a=v.as_array_mut().ok_or("INVALID_GEOMETRY")?;
    if a.first().is_some_and(Value::is_number){
      if a.len()!=2{return Err("UNSUPPORTED_GEOMETRY")}
-     let p=transform_national(source,4326,Coord2D::new(a[0].as_f64().ok_or("INVALID_GEOMETRY")?,a[1].as_f64().ok_or("INVALID_GEOMETRY")?)).map_err(|_|"UNSUPPORTED_CRS")?;
+     let p=transform_national(source,4326,Coord2D::new(a[0].as_f64().ok_or("INVALID_GEOMETRY")?,a[1].as_f64().ok_or("INVALID_GEOMETRY")?)).map_err(|e|if e.code()=="TRANSFORMATION_OUT_OF_AREA"{"TRANSFORMATION_OUT_OF_AREA"}else{"UNSUPPORTED_CRS"})?;
      a[0]=json!(p.x);a[1]=json!(p.y);
    }else{for c in a{transform(c,source,depth+1)?}}
    Ok(())
@@ -208,6 +209,13 @@ mod tests{
  use super::*;
  #[test]fn header_rejects_extended_or_wrong_srid(){let mut b=vec![b'G',b'P',0,1,0,0,0,0,1];assert!(wkb(&b,4326).is_err());b[3]=0x21;assert!(wkb(&b,4326).is_err());}
  #[test]fn quote_identifier(){assert_eq!(ident("a\"b").unwrap(),"\"a\"\"b\"");}
+ #[test]fn route_errors_keep_out_of_area_apart_from_unsupported_crs(){
+  // GeoPackage header (little-endian SRID, no envelope) and a little-endian WKB point.
+  let gp=|srid:i32,x:f64,y:f64|{let mut b=vec![b'G',b'P',0,1];b.extend(srid.to_le_bytes());b.push(1);b.extend(1u32.to_le_bytes());b.extend(x.to_le_bytes());b.extend(y.to_le_bytes());b};
+  assert!(wkb(&gp(9212,491651.494,2258639.31),9212).is_ok());
+  assert_eq!(wkb(&gp(9212,500000.,9000000.),9212),Err("TRANSFORMATION_OUT_OF_AREA"));
+  assert_eq!(wkb(&gp(32650,500000.,1200000.),32650),Err("UNSUPPORTED_CRS"));
+ }
  #[test]fn checkpointed_copy_rejects_sqlite_sidecars(){
   let dir=tempfile::tempdir().unwrap();let source=dir.path().join("input.gpkg");
   let contents=b"bounded checkpointed main database";fs::write(&source,contents).unwrap();
