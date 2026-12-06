@@ -25,8 +25,9 @@ const explain=(e:unknown)=>{const c=e instanceof Error?e.message:String(e);retur
 const CLASS={rtk_fixed:"RTK fixed",rtk_float:"RTK float",gnss:"GNSS",ppk_fixed:"PPK fixed",ppk_float:"PPK float"} as const;
 const METADATA:Record<string,string>={EXIF_INVALID:"EXIF lỗi",EXIF_TIME_INVALID:"Giờ chụp EXIF lỗi",XMP_INVALID:"XMP lỗi"};
 
-function AccuracyRow({label,a}:{label:string;a:GeorefAccuracy}){
- return <tr><th scope="row">{label}</th><td>{a.count}</td><td>{metres(a.rmse_m[0])}</td><td>{metres(a.rmse_m[1])}</td><td>{metres(a.rmse_m[2])}</td><td>{metres(a.rmse_xy_m)}</td><td>{metres(a.rmse_3d_m)}</td><td>{metres(a.max_3d_m)}</td></tr>;
+// zCount: rows whose Z was compared (camera priors without a height are not).
+function AccuracyRow({label,a,zCount=a.count}:{label:string;a:GeorefAccuracy;zCount?:number}){
+ return <tr><th scope="row">{label}</th><td>{a.count}</td><td>{metres(a.rmse_m[0])}</td><td>{metres(a.rmse_m[1])}</td><td>{zCount?metres(a.rmse_m[2]):"—"}</td><td>{metres(a.rmse_xy_m)}</td><td>{zCount===a.count?metres(a.rmse_3d_m):"—"}</td><td>{metres(a.max_3d_m)}</td></tr>;
 }
 function GeorefReportView({receipt}:{receipt:GeorefReceipt}){
  const r=receipt.report;
@@ -37,7 +38,7 @@ function GeorefReportView({receipt}:{receipt:GeorefReceipt}){
   {r.warnings.map(w=><p key={w} role="note">{explainWarning(w)}</p>)}
   <table className="studio-georef-table"><caption>Độ chính xác (m)</caption>
    <thead><tr><th/><th>Số điểm</th><th>RMSE {axes[0]}</th><th>RMSE {axes[1]}</th><th>RMSE {axes[2]}</th><th>RMSE XY</th><th>RMSE 3D</th><th>Lớn nhất 3D</th></tr></thead>
-   <tbody><AccuracyRow label="Khống chế" a={r.control}/><AccuracyRow label="Kiểm tra độc lập" a={r.check}/>{r.camera_prior.count>0&&<AccuracyRow label="Vị trí camera" a={r.camera_prior}/>}</tbody>
+   <tbody><AccuracyRow label="Khống chế" a={r.control}/><AccuracyRow label="Kiểm tra độc lập" a={r.check}/>{r.camera_prior.count>0&&<AccuracyRow label="Vị trí camera" a={r.camera_prior} zCount={r.camera_prior_z??0}/>}</tbody>
   </table>
   <table className="studio-georef-table"><caption>Sai số từng mốc: ước tính − đo (m)</caption>
    <thead><tr><th>Mốc</th><th>Vai trò</th><th>Ảnh</th><th>{axes[0]}</th><th>{axes[1]}</th><th>{axes[2]}</th><th>3D</th><th>Chiếu lại (px)</th></tr></thead>

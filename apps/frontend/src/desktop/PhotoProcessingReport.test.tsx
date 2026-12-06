@@ -35,4 +35,12 @@ describe("SPEC 099 processing report preview",()=>{
   expect(t).toContain("Hệ dựng hình cục bộ");
   expect(t).toContain("1.234.567");
  });
+ it("SPEC 100: a camera-optimization run without checkpoints shows no check number",()=>{
+  const t=text({...sparseOnly,
+   control:{alignment_id:"r",marks:[{id:"G1",role:"control",target:[583145.072,2322355.667,17],sigma_m:0.03,images:3}],rejected_controls:[],
+    control_residuals:[{id:"G1",delta_m:[0.01,-0.01,0.02],distance_m:0.0245}],control_rmse_m:{x:0.01,y:0.01,z:0.02,xy:0.0141,total:0.0245},
+    check_count:0,check_xy_rmse_m:0,check_z_rmse_m:0,check_max_3d_m:0,check_residuals:[],check_rmse_m:{x:null,y:null,z:null,xy:null,total:null}}});
+  expect(t).toMatch(new RegExp("Sai số 3D lớn nhất\\s+"+NOT_RECORDED));
+  expect(t).not.toMatch(/0,000 m/);
+ });
 });
