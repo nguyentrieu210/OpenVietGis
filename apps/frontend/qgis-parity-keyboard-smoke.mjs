@@ -820,14 +820,14 @@ try{
   await status.focus();await status.press("Enter");
   const perf=page.getByRole("dialog",{name:"Hiệu năng GIS · phiên hiện tại"});await perf.waitFor();
   await page.waitForFunction(()=>document.activeElement?.closest('[aria-label="Hiệu năng GIS · phiên hiện tại"]')!==null);
+  // GIS performance is a modeless diagnostics window (surface contract, Wave 10): it takes focus when it
+  // opens but does not trap it, so the menu and map stay reachable; Escape from inside closes it.
+  assert.equal(await perf.getAttribute("aria-modal"),"false");
   await menuTrigger.evaluate(e=>e.focus());
-  assert.ok(await perf.evaluate(e=>e.contains(document.activeElement)));
+  assert.ok(await menuTrigger.evaluate(e=>document.activeElement===e),"a modeless window must not pull focus back");
   const tabbable=perf.locator('button:not([disabled]):visible,a[href]:visible,input:not([disabled]):not([type=hidden]):visible,select:not([disabled]):visible,textarea:not([disabled]):visible,[tabindex]:not([tabindex="-1"]):visible');
-  const firstControl=tabbable.first(),lastControl=tabbable.last();
-  assert.ok(await firstControl.count()>0);assert.ok(await lastControl.count()>0);
-  await firstControl.focus();await page.keyboard.press("Shift+Tab");assert.ok(await lastControl.evaluate(e=>document.activeElement===e));
-  await page.keyboard.press("Tab");assert.ok(await firstControl.evaluate(e=>document.activeElement===e));
-  await page.keyboard.press("Escape");await perf.waitFor({state:"detached"});
+  const firstControl=tabbable.first();assert.ok(await firstControl.count()>0);
+  await firstControl.focus();await page.keyboard.press("Escape");await perf.waitFor({state:"detached"});
   await page.waitForFunction(()=>document.activeElement?.getAttribute("aria-label")==="Xem hiệu năng GIS");
   const sizes=[];
   for(const width of [1280,1440,1920,768,390,1280]){
