@@ -5,8 +5,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::Utc;
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -434,7 +434,7 @@ async fn audit(
     .bind(resource.0)
     .bind(resource.1)
     .bind(metadata)
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -477,7 +477,7 @@ pub async fn apply(
         return Err(MigrationError::DigestMismatch);
     }
     let batch_id = Uuid::new_v4();
-    let now = Utc::now();
+    let now = Timestamp::now();
     let mut linked = Vec::with_capacity(plan.to_link.len());
     for p in &plan.to_link {
         // Snapshots stay empty until the user's first real sign-in fills them.

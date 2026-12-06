@@ -1,8 +1,6 @@
-# Spec 064 temporary maintenance triage.
-# RUSTSEC-2026-0543 marks chrono unmaintained; it is not a vulnerability advisory.
-# No safe chrono upgrade exists. The Rust candidate still uses chrono through SQLx
-# timestamptz codecs and wire-exact parity helpers. Owner approval is required before
-# merging this exception to main; target expiry: 2026-12-10.
+# Unmaintained advisories are warnings. RUSTSEC-2026-0543 (chrono) still shows here:
+# no workspace crate depends on chrono, but arrow-array and parquet pull it in.
+# cargo-deny checks unmaintained crates only for direct workspace dependencies.
 [advisories]
 informational_warnings = ["unmaintained"]
 severity_threshold = "low"

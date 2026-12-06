@@ -520,26 +520,6 @@ impl From<Timestamp> for OffsetDateTime {
     }
 }
 
-// Bridge for crates not yet moved off chrono; it goes with the chrono dependency.
-impl From<chrono::DateTime<chrono::Utc>> for Timestamp {
-    fn from(value: chrono::DateTime<chrono::Utc>) -> Self {
-        Self(
-            OffsetDateTime::UNIX_EPOCH
-                .saturating_add(Duration::seconds(value.timestamp()))
-                .saturating_add(Duration::nanoseconds(i64::from(
-                    value.timestamp_subsec_nanos(),
-                ))),
-        )
-    }
-}
-
-impl From<Timestamp> for chrono::DateTime<chrono::Utc> {
-    fn from(value: Timestamp) -> Self {
-        Self::from_timestamp(value.0.unix_timestamp(), value.0.nanosecond())
-            .expect("time's year range is inside chrono's")
-    }
-}
-
 #[cfg(feature = "sqlx")]
 mod pg {
     use sqlx::encode::IsNull;
@@ -601,73 +581,292 @@ mod pg {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, FixedOffset, Utc};
-
     use super::*;
 
-    fn chrono_at(secs: i64, nanos: u32) -> DateTime<Utc> {
-        DateTime::from_timestamp(secs, nanos).unwrap()
+    // Expected values below were produced by chrono 0.4 (`DateTime<Utc>`,
+    // `NaiveDate`, `NaiveDateTime`) before it left the workspace, so the wire
+    // formats stay what the chrono-based code wrote and read.
+
+    fn at(secs: i64, nanos: u32) -> Timestamp {
+        Timestamp::from_timestamp(secs, nanos).unwrap()
     }
 
-    const SECONDS: [i64; 6] = [
-        0,
-        1_765_031_394,   // 2025-12-06
-        951_782_400,     // 2000-02-29
-        -62_167_219_200, // 0000-01-01
-        253_402_300_799, // 9999-12-31T23:59:59
-        -62_198_755_200, // -0001-01-01
+    /// (nanos at 2025-12-06T14:29:54Z, Secs, Micros, AutoSi), all with `Z`.
+    const FRACTIONS: [(u32, &str, &str, &str); 8] = [
+        (
+            0,
+            "2025-12-06T14:29:54Z",
+            "2025-12-06T14:29:54.000000Z",
+            "2025-12-06T14:29:54Z",
+        ),
+        (
+            1,
+            "2025-12-06T14:29:54Z",
+            "2025-12-06T14:29:54.000000Z",
+            "2025-12-06T14:29:54.000000001Z",
+        ),
+        (
+            120000000,
+            "2025-12-06T14:29:54Z",
+            "2025-12-06T14:29:54.120000Z",
+            "2025-12-06T14:29:54.120Z",
+        ),
+        (
+            123000000,
+            "2025-12-06T14:29:54Z",
+            "2025-12-06T14:29:54.123000Z",
+            "2025-12-06T14:29:54.123Z",
+        ),
+        (
+            123400000,
+            "2025-12-06T14:29:54Z",
+            "2025-12-06T14:29:54.123400Z",
+            "2025-12-06T14:29:54.123400Z",
+        ),
+        (
+            123456000,
+            "2025-12-06T14:29:54Z",
+            "2025-12-06T14:29:54.123456Z",
+            "2025-12-06T14:29:54.123456Z",
+        ),
+        (
+            123456789,
+            "2025-12-06T14:29:54Z",
+            "2025-12-06T14:29:54.123456Z",
+            "2025-12-06T14:29:54.123456789Z",
+        ),
+        (
+            999999999,
+            "2025-12-06T14:29:54Z",
+            "2025-12-06T14:29:54.999999Z",
+            "2025-12-06T14:29:54.999999999Z",
+        ),
     ];
-    const NANOS: [u32; 8] = [
-        0,
-        1,
-        120_000_000,
-        123_000_000,
-        123_400_000,
-        123_456_000,
-        123_456_789,
-        999_999_999,
+    const YEARS: [(i64, &str, &str); 9] = [
+        (0, "1970-01-01T00:00:00.123Z", "1970-01-01T00:00:00+00:00"),
+        (
+            1765031394,
+            "2025-12-06T14:29:54.123Z",
+            "2025-12-06T14:29:54+00:00",
+        ),
+        (
+            951782400,
+            "2000-02-29T00:00:00.123Z",
+            "2000-02-29T00:00:00+00:00",
+        ),
+        (
+            -62167219200,
+            "0000-01-01T00:00:00.123Z",
+            "0000-01-01T00:00:00+00:00",
+        ),
+        (
+            253402300799,
+            "9999-12-31T23:59:59.123Z",
+            "9999-12-31T23:59:59+00:00",
+        ),
+        (
+            -62198755200,
+            "-0001-01-01T00:00:00.123Z",
+            "-0001-01-01T00:00:00+00:00",
+        ),
+        (
+            316521403506,
+            "+12000-03-01T04:05:06.123Z",
+            "+12000-03-01T04:05:06+00:00",
+        ),
+        (
+            -219946823694,
+            "-5000-03-01T04:05:06.123Z",
+            "-5000-03-01T04:05:06+00:00",
+        ),
+        (
+            8205759403506,
+            "+262000-03-01T04:05:06.123Z",
+            "+262000-03-01T04:05:06+00:00",
+        ),
+    ];
+    const TRUNC: [(i64, u32, u16, u32); 8] = [
+        (1765031394, 123456789, 0, 0),
+        (1765031394, 123456789, 3, 123000000),
+        (1765031394, 123456789, 6, 123456000),
+        (1765031394, 123456789, 9, 123456789),
+        (-1, 999999999, 0, 0),
+        (-1, 999999999, 3, 999000000),
+        (-1, 999999999, 6, 999999000),
+        (-1, 999999999, 9, 999999999),
+    ];
+    /// (input, strict, relaxed): chrono's answers as (unix seconds, nanoseconds).
+    const PARSED: &[(&str, Instant, Instant)] = &[
+        (
+            "2026-12-06T15:49:54Z",
+            Some((1796572194, 0)),
+            Some((1796572194, 0)),
+        ),
+        (
+            "2026-12-06t15:49:54z",
+            Some((1796572194, 0)),
+            Some((1796572194, 0)),
+        ),
+        (
+            "2026-12-06 15:49:54Z",
+            Some((1796572194, 0)),
+            Some((1796572194, 0)),
+        ),
+        (
+            "2026-12-06T15:49:54.1Z",
+            Some((1796572194, 100000000)),
+            Some((1796572194, 100000000)),
+        ),
+        (
+            "2026-12-06T15:49:54.123456789123Z",
+            Some((1796572194, 123456789)),
+            Some((1796572194, 123456789)),
+        ),
+        ("2026-12-06T15:49:54.Z", None, None),
+        (
+            "2026-12-06T15:49:54+07:00",
+            Some((1796546994, 0)),
+            Some((1796546994, 0)),
+        ),
+        (
+            "2026-12-06T15:49:54-09:30",
+            Some((1796606394, 0)),
+            Some((1796606394, 0)),
+        ),
+        (
+            "2026-12-06T15:49:54\u{2212}02:00",
+            Some((1796579394, 0)),
+            Some((1796579394, 0)),
+        ),
+        ("2026-12-06T15:49:54+0700", None, Some((1796546994, 0))),
+        ("2026-12-06T15:49:54+07 00", None, Some((1796546994, 0))),
+        ("2026-12-06T15:49:54+07", None, None),
+        ("2026-12-06T15:49:54+07:60", None, None),
+        (
+            "2026-12-06T15:49:54+23:59",
+            Some((1796485854, 0)),
+            Some((1796485854, 0)),
+        ),
+        ("2026-12-06T15:49:54+24:00", None, None),
+        ("2026-12-06T15:49:54 +07:00", None, Some((1796546994, 0))),
+        ("2026-12-06T15:49:54 UTC", None, Some((1796572194, 0))),
+        ("2026-12-06T15:49:54utc", None, Some((1796572194, 0))),
+        (" 2026-12-06T15:49:54Z ", None, Some((1796572194, 0))),
+        ("2026-12-06T15:49:54", None, None),
+        ("2026-12-06T15:49:54Zx", None, None),
+        ("2026-02-29T00:00:00Z", None, None),
+        (
+            "2024-02-29T00:00:00Z",
+            Some((1709164800, 0)),
+            Some((1709164800, 0)),
+        ),
+        ("2026-13-01T00:00:00Z", None, None),
+        ("2026-12-06T24:00:00Z", None, None),
+        ("2026-12-06T23:60:00Z", None, None),
+        (
+            "0000-01-01T00:00:00Z",
+            Some((-62167219200, 0)),
+            Some((-62167219200, 0)),
+        ),
+        ("2026-12-06", None, None),
+        ("", None, None),
+        ("2026-12-06T15:49:54Z\u{e9}", None, None),
+        ("2026-12-06T15:49:54+0\u{e9}:00", None, None),
+    ];
+    const DATES: &[(&str, &str, Option<&str>)] = &[
+        ("2026-12-06", "%Y-%m-%d", Some("2026-12-06")),
+        ("2026-1-6", "%Y-%m-%d", Some("2026-01-06")),
+        (" 2026-12-06", "%Y-%m-%d", Some("2026-12-06")),
+        ("2026-12-06 ", "%Y-%m-%d", None),
+        ("2026-02-29", "%Y-%m-%d", None),
+        ("2024-02-29", "%Y-%m-%d", Some("2024-02-29")),
+        ("20261206", "%Y%m%d", Some("2026-12-06")),
+        ("2026126", "%Y%m%d", Some("2026-12-06")),
+        ("2026 1 6", "%Y%m%d", Some("2026-01-06")),
+        ("06/12/2026", "%d/%m/%Y", Some("2026-12-06")),
+        ("6/12/2026", "%d/%m/%Y", Some("2026-12-06")),
+        ("06-12-2026", "%d-%m-%Y", Some("2026-12-06")),
+        ("06-12-2026", "%d/%m/%Y", None),
+        ("0000-01-01", "%Y-%m-%d", Some("0000-01-01")),
+        ("2026-12-06x", "%Y-%m-%d", None),
+        ("", "%Y-%m-%d", None),
+        ("2026", "%\u{e9}", None),
+        ("2026", "%", None),
+    ];
+    const DATE_SERDE: &[(&str, Option<&str>)] = &[
+        ("2026-12-06", Some("2026-12-06")),
+        (" 2026 - 12 - 06 ", Some("2026-12-06")),
+        ("2026-1-6", Some("2026-01-06")),
+        ("2026/12/06", None),
+        ("x", None),
+        ("0099-01-02", Some("0099-01-02")),
+    ];
+    const NAIVE: &[(&str, &str, Option<i64>)] = &[
+        (
+            "2026-12-06T15:49:54",
+            "%Y-%m-%dT%H:%M:%S%.f",
+            Some(1796572194),
+        ),
+        (
+            "2026-12-06T15:49:54.123456",
+            "%Y-%m-%dT%H:%M:%S%.f",
+            Some(1796572194),
+        ),
+        (
+            "2026-12-06 15:49:54.1",
+            "%Y-%m-%d %H:%M:%S%.f",
+            Some(1796572194),
+        ),
+        ("2026-12-06T15:49:54.", "%Y-%m-%dT%H:%M:%S%.f", None),
+        ("2026-12-06T24:00:00", "%Y-%m-%dT%H:%M:%S", None),
+        ("2026-12-06T15:49:54Z", "%Y-%m-%dT%H:%M:%S%.f", None),
+        ("2026-12-06T15:49", "%Y-%m-%dT%H:%M", Some(1796572140)),
+    ];
+    const MILLIS: [(i64, u32, i64); 4] = [
+        (1796572194, 123456789, 1796572194123),
+        (-1, 999999999, -1),
+        (-1, 1, -1000),
+        (0, 0, 0),
     ];
 
     #[test]
     fn formats_like_chrono() {
-        let far = |year| {
-            chrono::NaiveDate::from_ymd_opt(year, 3, 1)
-                .and_then(|d| d.and_hms_opt(4, 5, 6))
-                .unwrap()
-                .and_utc()
-                .timestamp()
-        };
-        for secs in SECONDS
-            .into_iter()
-            .chain([far(12_000), far(-5_000), far(262_000)])
-        {
-            for nanos in NANOS {
-                let c = chrono_at(secs, nanos);
-                let t = Timestamp::from(c);
-                for (ours, theirs) in [
-                    (SecondsFormat::Secs, chrono::SecondsFormat::Secs),
-                    (SecondsFormat::Micros, chrono::SecondsFormat::Micros),
-                    (SecondsFormat::AutoSi, chrono::SecondsFormat::AutoSi),
+        // chrono's text is the year's date-time, then a fraction that depends only on
+        // the nanoseconds and the format, then the offset; check every combination.
+        const BASE: &str = "2025-12-06T14:29:54";
+        let fraction = |s: &'static str| &s[BASE.len()..s.len() - 1];
+        for (secs, auto, plain) in YEARS {
+            let date_time = auto.strip_suffix(".123Z").unwrap();
+            assert_eq!(plain, format!("{date_time}+00:00"));
+            for (nanos, f_secs, f_micros, f_auto) in FRACTIONS {
+                let t = at(secs, nanos);
+                for (format, expected) in [
+                    (SecondsFormat::Secs, f_secs),
+                    (SecondsFormat::Micros, f_micros),
+                    (SecondsFormat::AutoSi, f_auto),
                 ] {
-                    for z in [true, false] {
-                        assert_eq!(t.to_rfc3339_opts(ours, z), c.to_rfc3339_opts(theirs, z));
-                    }
-                }
-                assert_eq!(
-                    serde_json::to_string(&t).unwrap(),
-                    serde_json::to_string(&c).unwrap()
-                );
-                assert_eq!(format!("{t:?}"), format!("{c:?}"));
-                assert_eq!(t.to_rfc3339(), c.to_rfc3339());
-                assert_eq!(chrono::DateTime::<Utc>::from(t), c);
-                for digits in [0, 3, 6, 9] {
-                    use chrono::SubsecRound;
+                    let expected = format!("{date_time}{}", fraction(expected));
+                    assert_eq!(t.to_rfc3339_opts(format, true), format!("{expected}Z"));
                     assert_eq!(
-                        t.trunc_subsecs(digits),
-                        Timestamp::from(c.trunc_subsecs(digits))
+                        t.to_rfc3339_opts(format, false),
+                        format!("{expected}+00:00")
+                    );
+                }
+                let auto = format!("{date_time}{}Z", fraction(f_auto));
+                assert_eq!(serde_json::to_string(&t).unwrap(), format!("\"{auto}\""));
+                assert_eq!(format!("{t:?}"), auto);
+                assert_eq!(t.to_rfc3339(), auto.replace('Z', "+00:00"));
+                // shortcut on from_str: signed years do not parse back.
+                if !auto.starts_with(['+', '-']) {
+                    assert_eq!(
+                        serde_json::from_str::<Timestamp>(&format!("\"{auto}\"")).unwrap(),
+                        t
                     );
                 }
             }
+        }
+        for (secs, nanos, digits, kept) in TRUNC {
+            assert_eq!(at(secs, nanos).trunc_subsecs(digits), at(secs, kept));
         }
     }
 
@@ -689,40 +888,7 @@ mod tests {
         );
     }
 
-    const INPUTS: &[&str] = &[
-        "2026-12-06T15:49:54Z",
-        "2026-12-06t15:49:54z",
-        "2026-12-06 15:49:54Z",
-        "2026-12-06T15:49:54.1Z",
-        "2026-12-06T15:49:54.123456789123Z",
-        "2026-12-06T15:49:54.Z",
-        "2026-12-06T15:49:54+07:00",
-        "2026-12-06T15:49:54-09:30",
-        "2026-12-06T15:49:54\u{2212}02:00",
-        "2026-12-06T15:49:54+0700",
-        "2026-12-06T15:49:54+07 00",
-        "2026-12-06T15:49:54+07",
-        "2026-12-06T15:49:54+07:60",
-        "2026-12-06T15:49:54+23:59",
-        "2026-12-06T15:49:54+24:00",
-        "2026-12-06T15:49:54 +07:00",
-        "2026-12-06T15:49:54 UTC",
-        "2026-12-06T15:49:54utc",
-        " 2026-12-06T15:49:54Z ",
-        "2026-12-06T15:49:54",
-        "2026-12-06T15:49:54Zx",
-        "2026-02-29T00:00:00Z",
-        "2024-02-29T00:00:00Z",
-        "2026-13-01T00:00:00Z",
-        "2026-12-06T24:00:00Z",
-        "2026-12-06T23:60:00Z",
-        "0000-01-01T00:00:00Z",
-        "2026-12-06",
-        "",
-        "2026-12-06T15:49:54Z\u{e9}",
-        "2026-12-06T15:49:54+0\u{e9}:00",
-    ];
-    /// chrono accepts these; we do not (see the shortcut on `from_str`).
+    /// chrono 0.4 accepted these; we do not (see the shortcut on `from_str`).
     const ONLY_CHRONO_RELAXED: &[&str] = &[
         "2026-12-6T15:49:54Z",
         "2026-12-06T5:49:54Z",
@@ -732,134 +898,70 @@ mod tests {
         "2026-12-06T23:59:60Z",
     ];
 
-    fn nanos(c: Result<DateTime<FixedOffset>, chrono::ParseError>) -> Option<(i64, u32)> {
-        c.ok().map(|d| (d.timestamp(), d.timestamp_subsec_nanos()))
-    }
+    /// (unix seconds, nanoseconds), or `None` when parsing fails.
+    type Instant = Option<(i64, u32)>;
 
-    fn ours(t: Result<Timestamp, ParseError>) -> Option<(i64, u32)> {
-        t.ok().map(|t| {
-            let t = OffsetDateTime::from(t);
-            (t.unix_timestamp(), t.nanosecond())
-        })
+    fn ours(t: Result<Timestamp, ParseError>) -> Instant {
+        t.ok().map(|t| (t.timestamp(), t.nanosecond()))
     }
 
     #[test]
     fn parses_like_chrono() {
-        for s in INPUTS {
-            assert_eq!(
-                ours(Timestamp::parse_rfc3339(s)),
-                nanos(DateTime::parse_from_rfc3339(s)),
-                "strict {s:?}"
-            );
-            assert_eq!(
-                ours(s.parse()),
-                nanos(s.parse::<DateTime<FixedOffset>>()),
-                "relaxed {s:?}"
-            );
+        for &(s, strict, relaxed) in PARSED {
+            assert_eq!(ours(Timestamp::parse_rfc3339(s)), strict, "strict {s:?}");
+            assert_eq!(ours(s.parse()), relaxed, "relaxed {s:?}");
             let json = serde_json::to_string(s).unwrap();
             assert_eq!(
-                serde_json::from_str::<Timestamp>(&json)
-                    .ok()
-                    .map(Into::into),
-                serde_json::from_str::<DateTime<Utc>>(&json).ok(),
+                ours(serde_json::from_str::<Timestamp>(&json).map_err(|_| ParseError)),
+                relaxed,
                 "serde {s:?}"
             );
         }
         for s in ONLY_CHRONO_RELAXED {
-            assert!(s.parse::<DateTime<FixedOffset>>().is_ok(), "{s:?}");
             assert!(s.parse::<Timestamp>().is_err(), "{s:?}");
         }
     }
 
     #[test]
     fn dates_and_naive_times_parse_like_chrono() {
-        use chrono::{NaiveDate, NaiveDateTime};
-        let date_inputs = [
-            ("2026-12-06", "%Y-%m-%d"),
-            ("2026-1-6", "%Y-%m-%d"),
-            (" 2026-12-06", "%Y-%m-%d"),
-            ("2026-12-06 ", "%Y-%m-%d"),
-            ("2026-02-29", "%Y-%m-%d"),
-            ("2024-02-29", "%Y-%m-%d"),
-            ("20261206", "%Y%m%d"),
-            ("2026126", "%Y%m%d"),
-            ("2026 1 6", "%Y%m%d"),
-            ("06/12/2026", "%d/%m/%Y"),
-            ("6/12/2026", "%d/%m/%Y"),
-            ("06-12-2026", "%d-%m-%Y"),
-            ("06-12-2026", "%d/%m/%Y"),
-            ("0000-01-01", "%Y-%m-%d"),
-            ("2026-12-06x", "%Y-%m-%d"),
-            ("", "%Y-%m-%d"),
-            ("2026", "%é"),
-            ("2026", "%"),
-        ];
-        for (s, fmt) in date_inputs {
+        for &(s, fmt, expected) in DATES {
             assert_eq!(
                 CalendarDate::parse_from_str(s, fmt)
                     .ok()
-                    .map(|d| d.to_string()),
-                NaiveDate::parse_from_str(s, fmt)
-                    .ok()
-                    .map(|d| d.to_string()),
+                    .map(|d| d.to_string())
+                    .as_deref(),
+                expected,
                 "{s:?} {fmt:?}"
             );
         }
-        for s in [
-            "2026-12-06",
-            " 2026 - 12 - 06 ",
-            "2026-1-6",
-            "2026/12/06",
-            "x",
-            "0099-01-02",
-        ] {
+        for &(s, expected) in DATE_SERDE {
             let json = serde_json::to_string(s).unwrap();
             let ours = serde_json::from_str::<CalendarDate>(&json).ok();
-            let theirs = serde_json::from_str::<NaiveDate>(&json).ok();
-            assert_eq!(
-                ours.map(|d| d.to_string()),
-                theirs.map(|d| d.to_string()),
-                "{s:?}"
-            );
+            assert_eq!(ours.map(|d| d.to_string()).as_deref(), expected, "{s:?}");
             assert_eq!(
                 ours.map(|d| serde_json::to_string(&d).unwrap()),
-                theirs.map(|d| serde_json::to_string(&d).unwrap())
+                expected.map(|d| format!("\"{d}\""))
             );
         }
-        for (s, fmt) in [
-            ("2026-12-06T15:49:54", "%Y-%m-%dT%H:%M:%S%.f"),
-            ("2026-12-06T15:49:54.123456", "%Y-%m-%dT%H:%M:%S%.f"),
-            ("2026-12-06 15:49:54.1", "%Y-%m-%d %H:%M:%S%.f"),
-            ("2026-12-06T15:49:54.", "%Y-%m-%dT%H:%M:%S%.f"),
-            ("2026-12-06T24:00:00", "%Y-%m-%dT%H:%M:%S"),
-            ("2026-12-06T15:49:54Z", "%Y-%m-%dT%H:%M:%S%.f"),
-            ("2026-12-06T15:49", "%Y-%m-%dT%H:%M"),
-        ] {
+        for &(s, fmt, expected) in NAIVE {
             assert_eq!(
                 Timestamp::parse_naive_utc(s, fmt)
                     .ok()
                     .map(Timestamp::timestamp),
-                NaiveDateTime::parse_from_str(s, fmt)
-                    .ok()
-                    .map(|d| d.and_utc().timestamp()),
+                expected,
                 "{s:?} {fmt:?}"
             );
         }
+        assert_eq!(
+            Timestamp::parse_naive_utc("2026-12-06T15:49:54.123456", "%Y-%m-%dT%H:%M:%S%.f")
+                .map(Timestamp::nanosecond),
+            Ok(123_456_000)
+        );
         let t = Timestamp::from_ymd_hms_nano(2026, 12, 6, 15, 49, 54, 123_456_789).unwrap();
         assert_eq!(t.timestamp(), 1_796_572_194);
         assert_eq!(t.timestamp_subsec_micros(), 123_456);
-        for (secs, nanos) in [
-            (1_796_572_194, 123_456_789),
-            (-1, 999_999_999),
-            (-1, 1),
-            (0, 0),
-        ] {
-            assert_eq!(
-                Timestamp::from_timestamp(secs, nanos)
-                    .unwrap()
-                    .timestamp_millis(),
-                chrono_at(secs, nanos).timestamp_millis()
-            );
+        for (secs, nanos, millis) in MILLIS {
+            assert_eq!(at(secs, nanos).timestamp_millis(), millis);
         }
         assert_eq!(
             Timestamp::from_timestamp(t.timestamp(), 123_456_789),
