@@ -285,6 +285,9 @@ test('phone-width header stays one row and opens the same tools under a disclosu
  await page.setViewportSize({width:390,height:800});await page.goto('/?frame');
  const header=page.locator('header.ovg-project-header'),toggle=page.getByRole('button',{name:'Công cụ',exact:true}),tool=page.getByRole('button',{name:'Công việc 3',exact:true});
  await expect(toggle).toHaveAttribute('aria-expanded','false');await expect(tool).toBeHidden();
+ // Tool search stays one tap away in the closed header row (E17 spatial-mode smoke relies on it).
+ const search=page.getByRole('button',{name:'Tìm công cụ',exact:true});
+ await search.click();await expect(page.getByTestId('frame-event')).toHaveText('search');await expect(toggle).toHaveAttribute('aria-expanded','false');
  const closed=(await header.boundingBox())!.height;expect(closed).toBeLessThan(60);
  await toggle.click();await expect(toggle).toHaveAttribute('aria-expanded','true');
  await tool.click();await expect(page.getByTestId('frame-event')).toHaveText('tool 3');
