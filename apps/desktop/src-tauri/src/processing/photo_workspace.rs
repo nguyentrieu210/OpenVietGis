@@ -717,7 +717,7 @@ pub async fn desktop_photo_dense(window:WebviewWindow,host:State<'_,Host>,handle
  job.completed.store(n,Ordering::Release);job.total_files.store(total,Ordering::Release);};
  let failed=|e:flight::Error|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else{eprintln!("photo dense failed: {e:?}");flight_code(&e,"PHOTO_DENSE_FAILED")};
  let base=|cloud_sha256:String,cloud_path:&std::path::Path,points:u64,dsm_sha256:String|->Result<DenseReceipt,&'static str>{Ok(DenseReceipt{job_id:id,alignment_id,optimized_id,
- georef_sha256:None,cloud_offset:None,model_sha256:model_sha256.clone(),epsg,vertical_datum:vertical_datum.clone(),grid:grid.clone(),cloud_sha256,
+ georef_sha256:None,cloud_offset:None,cameras_sha256:None,model_sha256:model_sha256.clone(),epsg,vertical_datum:vertical_datum.clone(),grid:grid.clone(),cloud_sha256,
  cloud_bytes:fs::metadata(cloud_path).map_err(|_|"INVALID_CLOUD")?.len(),points,dsm_sha256})};
  let(product,mosaic)=match(&aligned,&run){
  (Some(aligned),_)=>{
@@ -729,7 +729,9 @@ pub async fn desktop_photo_dense(window:WebviewWindow,host:State<'_,Host>,handle
  // The cloud is stored in the product CRS relative to a whole-metre origin, beside the worker.
  let cloud_path=work.join("cloud.ply");
  let q=while_open(&h,handle,&job.cancel,||flight::reconstruct_dense_optimized(&f,&o.text,&o.ground,&work.join("worker"),&cloud_path,&work.join("dem.raw"),&output,g,&gpu,8,cache_gib,surface,&job.cancel,progress)).map_err(failed)?;
- let product=DenseReceipt{georef_sha256:Some(o.georef_sha256.clone()),cloud_offset:Some(q.alignment.offset),..base(q.sha256.clone(),&cloud_path,q.converted.count,q.dsm.sha256.clone())?};
+ // Nothing reads the ENU worker cloud or its depth maps again; failing to remove them only costs disk.
+ let _=fs::remove_dir_all(work.join("worker"));
+ let product=DenseReceipt{georef_sha256:Some(o.georef_sha256.clone()),cloud_offset:Some(q.alignment.offset),cameras_sha256:Some(q.cameras_sha256.clone()),..base(q.sha256.clone(),&cloud_path,q.converted.count,q.dsm.sha256.clone())?};
  (product,q.mosaic)}
  _=>return Err("INVALID_PHOTO_RECEIPT"),
  };
@@ -746,9 +748,11 @@ pub async fn desktop_photo_dense(window:WebviewWindow,host:State<'_,Host>,handle
 }
 #[derive(Clone,Serialize,serde::Deserialize)]#[serde(deny_unknown_fields)]
 pub struct DenseReceipt{pub job_id:Uuid,pub alignment_id:Option<Uuid>,
- /// SPEC 100: the "Tối ưu camera" run, the SHA-256 of its georef.json and the
- /// whole-metre origin that `cloud.ply` (product CRS) is stored relative to.
+ /// SPEC 100: the "Tối ưu camera" run, the SHA-256 of its georef.json, the
+ /// whole-metre origin that `cloud.ply` (product CRS) is stored relative to and
+ /// the digest of the run's cameras (`flight::text_views`) the cloud was made with.
  #[serde(default)]pub optimized_id:Option<Uuid>,#[serde(default)]pub georef_sha256:Option<String>,#[serde(default)]pub cloud_offset:Option<[f64;3]>,
+ #[serde(default)]pub cameras_sha256:Option<String>,
  pub model_sha256:String,pub epsg:u16,pub vertical_datum:String,pub grid:DenseGrid,pub cloud_sha256:String,pub cloud_bytes:u64,pub points:u64,pub dsm_sha256:String}
 /// The dense cloud of a receipt: the worker's local-frame cloud, or the product-CRS cloud of an optimized run.
 pub(crate) fn cloud_path(root:&std::path::Path,p:&DenseReceipt)->PathBuf{if p.optimized_id.is_some(){root.join("cloud.ply")}else{root.join("worker/dense/fused.ply")}}
@@ -762,7 +766,7 @@ fn product(project:&std::path::Path,id:Uuid)->Result<(PathBuf,DenseReceipt),&'st
  let optimized=p.optimized_id.is_some();
  if p.job_id!=id||p.cloud_bytes==0||p.cloud_bytes>8<<30||p.points==0||p.points>100_000_000||
  u64::from(p.grid.width)*u64::from(p.grid.height)>16_000_000||p.grid.width==0||p.grid.height==0||
- optimized==p.alignment_id.is_some()||optimized!=p.georef_sha256.is_some()||optimized!=p.cloud_offset.is_some()||
+ optimized==p.alignment_id.is_some()||optimized!=p.georef_sha256.is_some()||optimized!=p.cloud_offset.is_some()||optimized!=p.cameras_sha256.is_some()||
  p.cloud_offset.is_some_and(|o|!o.iter().all(|v|v.is_finite())){return Err("INVALID_PHOTO_RECEIPT");}
  // A dense receipt is usable only after its map preview was published.
  let preview=project.join("photogrammetry-preview").join(id.to_string()).join("preview.json");

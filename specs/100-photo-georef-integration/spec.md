@@ -32,13 +32,14 @@ SPEC 096 writes an optimized model per run under `photogrammetry-optimized/<run>
 - **FR-010** A dense job can take an optimized run instead of a GCP alignment.
   - It takes exactly one of the two; otherwise it fails with `PHOTO_DENSE_SOURCE_CONFLICT`.
   - It densifies the flight's undistorted images with the run's cameras and converts the cloud point by point into the output CRS (FR-011).
-  - It records three things in `DenseReceipt`: the run id, the `georef.json` SHA-256 and the whole-metre origin of the converted cloud. `georef.json` must be the manifest of the run's receipt.
+  - It records four things in `DenseReceipt`: the run id, the `georef.json` SHA-256, the whole-metre origin of the converted cloud and the SHA-256 of the run's `cameras.txt`/`images.txt` it read. `georef.json` must be the manifest of the run's receipt.
   - Limits of this slice:
     - The run must keep PINHOLE cameras. A run with freed distortion would need the images undistorted again (`PHOTO_OPTIMIZED_DISTORTION_UNSUPPORTED`).
     - The output CRS must be a WGS 84 / UTM zone, as for every dense preview (`PHOTO_DENSE_REQUIRES_UTM`).
 - **FR-011** Products from such a dense receipt use a cloud that was converted point by point with `Frame::from_local(output_crs, xyz, geoid)`. This replaces the similarity transform.
   - The DSM, DTM, LAS/LAZ and contours read that cloud through a translation.
   - The ortho, both preview and product, maps each grid point back into the run's cameras with `Frame::to_local`.
+  - Products refuse a run whose cameras no longer match the digest in `DenseReceipt` (`PHOTO_MODEL_MISMATCH`).
   - The geoid grid is loaded by its recorded SHA-256. A missing or altered grid is refused with `GEOREF_GEOID_MISSING`.
   - Textured 3D models still require a GCP alignment (`PHOTO_MODEL_REQUIRES_GCP_ALIGNMENT`).
 - **FR-012** `products.json` records the following:

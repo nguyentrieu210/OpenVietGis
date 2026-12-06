@@ -589,8 +589,12 @@ pub fn qualify_alignment(
     )
 }
 /// Undistorted views of a COLMAP text model folder (`cameras.txt`, `images.txt`),
-/// size-capped; a camera with distortion is refused.
-pub fn text_views(dir: &Path, max_images: usize) -> Result<Vec<colmap_model::View>, Error> {
+/// size-capped, with the SHA-256 of exactly the text parsed; a camera with
+/// distortion is refused.
+pub fn text_views(
+    dir: &Path,
+    max_images: usize,
+) -> Result<(Vec<colmap_model::View>, String), Error> {
     let read = |name: &str, cap: u64| -> Result<String, Error> {
         let path = dir.join(name);
         let m = fs::symlink_metadata(&path)?;
@@ -606,7 +610,14 @@ pub fn text_views(dir: &Path, max_images: usize) -> Result<Vec<colmap_model::Vie
     };
     let cameras = read("cameras.txt", 16 << 20)?;
     let images = read("images.txt", 128 << 20)?;
-    colmap_model::parse(&cameras, &images, max_images).map_err(|_| Error::Invalid)
+    let mut h = Sha256::new();
+    h.update(b"ovg-model-text-v1\0");
+    for s in [&cameras, &images] {
+        h.update((s.len() as u64).to_le_bytes());
+        h.update(s.as_bytes());
+    }
+    let views = colmap_model::parse(&cameras, &images, max_images).map_err(|_| Error::Invalid)?;
+    Ok((views, format!("{:x}", h.finalize())))
 }
 /// Reopen a verified persisted camera model without rerunning sparse reconstruction.
 /// Input identity is supplied by the existing trusted sparse receipt.
@@ -624,7 +635,7 @@ pub fn reopen_model(
             return Err(Error::Invalid);
         }
     }
-    let views = text_views(&root.join("model-text"), registered)?;
+    let (views, _) = text_views(&root.join("model-text"), registered)?;
     if views.len() != registered || model_digest(root, &views, cancel)? != expected_model {
         return Err(Error::Invalid);
     }
@@ -1163,6 +1174,8 @@ pub fn reconstruct_dense_optimized(
         || !output.is_absolute()
         || output.exists()
         || dem == output
+        || cloud_out == dem
+        || cloud_out == output
         || worker.starts_with(&flight.root)
         || [cloud_out, dem, output]
             .iter()
@@ -1189,7 +1202,7 @@ pub fn reconstruct_dense_optimized(
     }
     let model = super::colmap_bin::text_to_binary(model_text, &worker.join("dense/sparse"))
         .map_err(Error::Model)?;
-    let views = text_views(model_text, model.images.len())?;
+    let (views, cameras_sha256) = text_views(model_text, model.images.len())?;
     // Only images of the flight's registered, undistorted set may be densified.
     let known: std::collections::BTreeSet<&str> =
         flight.model.views.iter().map(|v| v.name.as_str()).collect();
@@ -1290,6 +1303,7 @@ pub fn reconstruct_dense_optimized(
         alignment,
         sha256,
         images: model.images.len(),
+        cameras_sha256,
         dsm,
         mosaic,
     })
@@ -1303,6 +1317,8 @@ pub struct OptimizedDense {
     pub alignment: colmap_model::Alignment,
     pub sha256: String,
     pub images: usize,
+    /// `text_views` digest of the run's cameras the cloud and preview were made with.
+    pub cameras_sha256: String,
     /// DSM on the requested grid, in the product CRS.
     pub dsm: super::cloud_dsm::Receipt,
     pub mosaic: pipeline::ResultSummary,
@@ -1649,6 +1665,20 @@ mod tests {
             }
         }
         assert!(matches!(model_index(&p), Err(Error::AmbiguousModel)));
+        let _ = fs::remove_dir_all(p);
+    }
+    #[test]
+    fn text_views_digest_binds_the_parsed_cameras() {
+        let p = std::env::temp_dir().join(format!("ovg-text-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&p).unwrap();
+        fs::write(p.join("cameras.txt"), "1 PINHOLE 100 80 50 51 49 39\n").unwrap();
+        fs::write(p.join("images.txt"), "1 1 0 0 0 1 2 3 1 a.jpg\n\n").unwrap();
+        let (v, a) = text_views(&p, 10).unwrap();
+        assert_eq!(v.len(), 1);
+        assert_eq!(text_views(&p, 10).unwrap().1, a);
+        // A moved camera changes the digest the products check against.
+        fs::write(p.join("images.txt"), "1 1 0 0 0 1 2 4 1 a.jpg\n\n").unwrap();
+        assert_ne!(text_views(&p, 10).unwrap().1, a);
         let _ = fs::remove_dir_all(p);
     }
 }

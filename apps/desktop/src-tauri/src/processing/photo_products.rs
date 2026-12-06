@@ -353,8 +353,15 @@ pub async fn desktop_photo_build_products(
             None => None,
         };
         let views = match &run {
-            Some(o) => flight::text_views(&o.text, sparse.registered)
-                .map_err(|_| "PHOTO_MODEL_REOPEN_FAILED")?,
+            Some(o) => {
+                let (views, sha) = flight::text_views(&o.text, sparse.registered)
+                    .map_err(|_| "PHOTO_MODEL_REOPEN_FAILED")?;
+                // The ortho must use the cameras the dense cloud and DSM were made with.
+                if p.cameras_sha256.as_ref() != Some(&sha) {
+                    return Err("PHOTO_MODEL_MISMATCH");
+                }
+                views
+            }
             None => Vec::new(),
         };
         let run_id = p.optimized_id.map(|v| v.to_string()).unwrap_or_default();
