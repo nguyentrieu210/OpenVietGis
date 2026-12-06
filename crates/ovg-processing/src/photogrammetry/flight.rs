@@ -35,6 +35,10 @@ pub enum Error {
     Partition(super::dense_partition::Error),
     WorkerPanic,
     Tsdf(super::tsdf_blocks::Error),
+    /// SPEC 100: the "Tối ưu camera" model cannot be densified as written.
+    Model(super::colmap_bin::Error),
+    /// SPEC 100: the cloud cannot be converted into the product CRS.
+    Cloud(super::frame_cloud::Error),
 }
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
@@ -1086,6 +1090,133 @@ pub fn reconstruct_dense(
     )?;
     let mosaic = render(flight, &dsm.surface, output, cancel, &mut progress)?;
     Ok(DenseProduct { dsm, cloud, mosaic })
+}
+
+/// SPEC 100 slice 2b: dense cloud of a "Tối ưu camera" run. Its PINHOLE model
+/// (local east/north/up) replaces the flight's `dense/sparse` over the same
+/// undistorted images; the fused cloud is converted point by point into `crs`
+/// and written to `cloud_out` relative to the returned alignment offset.
+/// No DSM or ortho preview: they need the inverse mapping of slice 2c.
+/// The caller owns cleanup of `worker` and `cloud_out` on failure.
+pub fn reconstruct_dense_optimized(
+    flight: &PreparedFlight,
+    model_text: &Path,
+    frame: &super::geodesy::Frame,
+    crs: super::geodesy::Crs,
+    geoid: super::geodesy::Geoid<'_>,
+    worker: &Path,
+    cloud_out: &Path,
+    gpu: &super::cuda_candidate::Policy,
+    source_views: u16,
+    cache_gib: u16,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(Stage, u64, u64),
+) -> Result<OptimizedDense, Error> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(Error::Cancelled);
+    }
+    if !cfg!(target_os = "linux") {
+        return Err(Error::Unsupported);
+    }
+    let budget = flight.plan.admission.budget;
+    if !worker.is_absolute()
+        || worker.exists()
+        || !cloud_out.is_absolute()
+        || cloud_out.exists()
+        || worker.starts_with(&flight.root)
+        || cloud_out.starts_with(worker)
+        || cloud_out.starts_with(&flight.root)
+        || gpu.host_bytes > budget.host_bytes
+        || gpu.threads > budget.threads
+        || gpu.max_input_bytes > budget.scratch_bytes
+        || gpu.cloud.max_bytes > budget.scratch_bytes
+    {
+        return Err(Error::Invalid);
+    }
+    fs::create_dir(worker)?;
+    for n in ["images", "sparse", "dense", "dense/images", "dense/sparse"] {
+        fs::create_dir(worker.join(n))?;
+    }
+    let model = super::colmap_bin::text_to_binary(model_text, &worker.join("dense/sparse"))
+        .map_err(Error::Model)?;
+    // Only images of the flight's registered, undistorted set may be densified.
+    let known: std::collections::BTreeSet<&str> =
+        flight.model.views.iter().map(|v| v.name.as_str()).collect();
+    if model.images.len() < 2 || model.images.iter().any(|n| !known.contains(n.as_str())) {
+        return Err(Error::Invalid);
+    }
+    let mut bytes = 0u64;
+    for n in &model.images {
+        let rel = PathBuf::from("dense/images").join(n);
+        bytes += copy_model(
+            &flight.root.join(&rel),
+            &worker.join(&rel),
+            gpu.max_input_bytes - bytes,
+            cancel,
+        )?;
+    }
+    let cfg = colmap::Config {
+        image_count: model.images.len() as u32,
+        max_image_side: flight.plan.sparse.max_image_side,
+        threads: gpu.threads,
+        device: super::Device::Cuda,
+        gpu_index: Some(0),
+        pairing: flight.plan.sparse.pairing,
+    };
+    progress(Stage::Dense, 0, 2);
+    let cloud = super::cuda_candidate::run_prepared(
+        worker,
+        &cfg,
+        source_views,
+        cache_gib,
+        gpu,
+        &model.images,
+        || cancel.load(Ordering::Acquire),
+        |n, t| progress(Stage::Dense, n, t),
+    )
+    .map_err(dense_error)?;
+    // Recheck the worker input snapshot before trusting its output frame.
+    for n in &model.images {
+        let rel = PathBuf::from("dense/images").join(n);
+        if digest(&worker.join(&rel), gpu.max_input_bytes, cancel)?
+            != digest(&flight.root.join(&rel), gpu.max_input_bytes, cancel)?
+        {
+            return Err(Error::Invalid);
+        }
+    }
+    progress(Stage::Surface, 0, 1);
+    let (alignment, converted) = super::frame_cloud::to_product_crs(
+        File::open(worker.join("dense/fused.ply"))?,
+        cloud_out,
+        frame,
+        crs,
+        geoid,
+        gpu.cloud,
+        || cancel.load(Ordering::Acquire),
+    )
+    .map_err(|e| match e {
+        super::frame_cloud::Error::Cloud(super::fused_ply::Error::Cancelled) => Error::Cancelled,
+        e => Error::Cloud(e),
+    })?;
+    let sha256 = digest(cloud_out, gpu.cloud.max_bytes, cancel)?;
+    progress(Stage::Complete, 1, 1);
+    Ok(OptimizedDense {
+        cloud,
+        converted,
+        alignment,
+        sha256,
+        images: model.images.len(),
+    })
+}
+pub struct OptimizedDense {
+    /// Fused cloud in the run's local frame, as the dense worker reported it.
+    pub cloud: super::fused_ply::Summary,
+    /// The same points in the product CRS, minus `alignment.offset`.
+    pub converted: super::fused_ply::Summary,
+    /// Translation only: products read the converted cloud through it.
+    pub alignment: colmap_model::Alignment,
+    pub sha256: String,
+    pub images: usize,
 }
 
 /// Local multi-GPU clustered dense route with common camera registration.
