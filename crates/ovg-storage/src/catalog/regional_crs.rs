@@ -13,10 +13,20 @@ use serde_json::{json, Value};
 use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
+/// No regional evidence for this source, or outside its regional area. Only
+/// this error lets a read fall back to the national route.
 fn outside() -> AppError {
     AppError::validation(
         "TRANSFORMATION_OUT_OF_AREA",
         "The source is outside the approved operation area or evidence.",
+    )
+}
+/// Regional evidence that is claimed but fails verification (tampered chain,
+/// failing independent controls). Refused, never read on the national route.
+fn unverified() -> AppError {
+    AppError::validation(
+        "TRANSFORMATION_UNAVAILABLE",
+        "The source's regional evidence failed verification.",
     )
 }
 fn satisfies(p: Provenance, r: FixtureRequirement) -> bool {
@@ -88,7 +98,7 @@ async fn check_independent_controls(
         .await
         .map_err(db_error)?;
     if valid != Some(true) {
-        return Err(outside());
+        return Err(unverified());
     }
     Ok(())
 }
@@ -163,34 +173,14 @@ async fn check_domain(
     source: Uuid,
     profile: &TransformationProfile,
 ) -> Result<(), AppError> {
-    check_steps_domain(
-        tx,
-        org,
-        project,
-        source,
-        profile.source_code,
-        profile.steps,
-        profile.geographic_bounds,
-    )
-    .await
-}
-async fn check_steps_domain(
-    tx: &mut Transaction<'_, Postgres>,
-    org: Uuid,
-    project: Uuid,
-    source: Uuid,
-    source_code: u32,
-    steps: &[PipelineStep],
-    area: CoordinateBounds,
-) -> Result<(), AppError> {
-    let predicate = steps_domain(source_code, steps, area, "f.geometry");
+    let predicate = domain_expression(profile, "f.geometry");
     let sql = format!(
         "SELECT NOT EXISTS(SELECT 1 FROM spatial.reference_features f
       WHERE f.organization_id=$1 AND f.project_id=$2 AND f.source_id=$3 AND
       (f.geometry_state='present' AND f.geometry IS NOT NULL AND ST_SRID(f.geometry)={}
        AND ST_IsValid(f.geometry) AND NOT ST_IsEmpty(f.geometry) AND ST_Zmflag(f.geometry)=0
        AND ({predicate})) IS NOT TRUE)",
-        source_code
+        profile.source_code
     );
     let valid: bool = sqlx::query_scalar(&sql)
         .bind(org)
@@ -229,15 +219,14 @@ async fn verify_reference(
     .fetch_optional(&mut **tx)
     .await
     .map_err(db_error)?
-    .ok_or_else(outside)?;
+    .ok_or_else(unverified)?;
     let key: String = row.try_get("reference_key").map_err(db_error)?;
-    let mat = materialize_fixture(&key, None).map_err(|_| outside())?;
+    let mat = materialize_fixture(&key, None).map_err(|_| unverified())?;
     let crs: i32 = row.try_get("stored_crs").map_err(db_error)?;
     let count: i32 = row.try_get("feature_count").map_err(db_error)?;
     let content: String = row.try_get("content_revision").map_err(db_error)?;
     let schema: String = row.try_get("schema_revision").map_err(db_error)?;
     if mat.validation_state != "ready"
-        || !trusted(mat.spec.provenance)
         || row
             .try_get::<String, _>("fixture_version")
             .map_err(db_error)?
@@ -261,7 +250,7 @@ async fn verify_reference(
         || count <= 0
         || usize::try_from(count).ok() != Some(mat.records.len())
     {
-        return Err(outside());
+        return Err(unverified());
     }
     let fields=json!(mat.fields.iter().map(|f|json!({"field_id":f.field_id,"name":f.name,"ordinal":f.ordinal,"type":f.field_type,"nullable":f.nullable,"schema_revision":f.schema_revision})).collect::<Vec<_>>());
     let actual:Value=sqlx::query_scalar("SELECT COALESCE(jsonb_agg(jsonb_build_object(
@@ -269,7 +258,7 @@ async fn verify_reference(
       ORDER BY ordinal,field_id),'[]'::jsonb) FROM spatial.source_fields WHERE organization_id=$1 AND project_id=$2 AND source_id=$3")
       .bind(org).bind(project).bind(source).fetch_one(&mut **tx).await.map_err(db_error)?;
     if actual != fields {
-        return Err(outside());
+        return Err(unverified());
     }
     let records=json!(mat.records.iter().map(|r|json!({"feature_id":r.feature_id,"attributes":r.attributes,"geometry_state":r.geometry_state,"wkt":r.geometry.as_ref().map(|g|g.wkt.as_str()),"srid":r.geometry.as_ref().and_then(|g|g.srid)})).collect::<Vec<_>>());
     let valid:bool=sqlx::query_scalar("WITH expected AS (
@@ -284,6 +273,10 @@ async fn verify_reference(
       .bind(org).bind(project).bind(source).bind(records).bind(&content).bind(&schema)
       .fetch_one(&mut **tx).await.map_err(db_error)?;
     if !valid {
+        return Err(unverified());
+    }
+    // An intact fixture without regional provenance has no evidence to claim.
+    if !trusted(mat.spec.provenance) {
         return Err(outside());
     }
     Ok(Evidence {
@@ -341,7 +334,7 @@ async fn check_replay(
         .await
         .map_err(db_error)?;
     if !valid {
-        return Err(outside());
+        return Err(unverified());
     }
 
     Ok(())
@@ -421,7 +414,7 @@ async fn verify_chain(
     let mut hops = Vec::new();
     let root = loop {
         if !seen.insert(current) {
-            return Err(outside());
+            return Err(unverified());
         }
         let row=sqlx::query("SELECT kind,stored_crs,content_revision,schema_revision,manifest_digest,feature_count FROM spatial.data_sources
             WHERE organization_id=$1 AND project_id=$2 AND id=$3 AND lifecycle='active' AND validation_state='ready' FOR SHARE")
@@ -443,8 +436,11 @@ async fn verify_chain(
         }
         let jobs=sqlx::query("SELECT id,input_refs,parameters,output_content_revision,feature_count FROM processing.jobs WHERE organization_id=$1 AND project_id=$2 AND output_source_id=$3 AND status='succeeded' AND algorithm_id='reproject' AND output_crs=$4 LIMIT 2 FOR SHARE")
             .bind(org).bind(project).bind(current).bind(crs).fetch_all(&mut **tx).await.map_err(db_error)?;
-        if jobs.len() != 1 {
-            return Err(outside());
+        // No Reproject job: an ordinary derived layer, not a fixture chain.
+        match jobs.len() {
+            0 => return Err(outside()),
+            1 => {}
+            _ => return Err(unverified()),
         }
         let job = &jobs[0];
         let id: Uuid = job.try_get("id").map_err(db_error)?;
@@ -463,12 +459,12 @@ async fn verify_chain(
             || manifest
                 != sha256_py_json(&json!({"job_id":id.to_string(),"refs":refs,"params":params}))
         {
-            return Err(outside());
+            return Err(unverified());
         }
         let parent = refs["input_source_id"]
             .as_str()
             .and_then(|s| Uuid::parse_str(s).ok())
-            .ok_or_else(outside)?;
+            .ok_or_else(unverified)?;
         hops.push(ReprojectHop {
             source: current,
             parent,
@@ -488,15 +484,15 @@ async fn verify_chain(
             || hop.count != verified.count
             || hop.schema != verified.schema
         {
-            return Err(outside());
+            return Err(unverified());
         }
         let expr = replay_expression(
             tx,
             org,
             project,
             hop.parent,
-            u32::try_from(verified.crs).map_err(|_| outside())?,
-            u32::try_from(hop.crs).map_err(|_| outside())?,
+            u32::try_from(verified.crs).map_err(|_| unverified())?,
+            u32::try_from(hop.crs).map_err(|_| unverified())?,
             verified.provenance,
         )
         .await?;
@@ -554,26 +550,12 @@ async fn regional_datum_read(
         bounds: profile.geographic_bounds,
     })
 }
-async fn regional_source(
-    tx: &mut Transaction<'_, Postgres>,
-    org: Uuid,
-    project: Uuid,
-    source: Uuid,
-    profile: &'static TransformationProfile,
-) -> Result<&'static TransformationProfile, AppError> {
-    let verified = verify_chain(tx, org, project, source).await?;
-    if u32::try_from(verified.crs).ok() != Some(profile.source_code) {
-        return Err(outside());
-    }
-    let profile = effective_profile(verified.provenance, profile)?;
-    check_independent_controls(tx, verified.provenance, profile).await?;
-    check_domain(tx, org, project, source, profile).await?;
-    Ok(profile)
-}
+/// Only missing regional evidence or a source outside the regional area may
+/// fall back to the national route; `unverified()` failures stay refused.
 fn out_of_area(error: &AppError) -> bool {
     error.code() == "TRANSFORMATION_OUT_OF_AREA"
 }
-/// Regional fixture evidence when the source chain proves it, else national EPSG:6960.
+/// Reads: regional fixture evidence when the source chain proves it, else national EPSG:6960.
 pub(crate) async fn verify_extended_datum_read(
     tx: &mut Transaction<'_, Postgres>,
     org: Uuid,
@@ -583,12 +565,12 @@ pub(crate) async fn verify_extended_datum_read(
     geometry: &str,
 ) -> Result<VerifiedDatumRead, AppError> {
     match regional_datum_read(tx, org, project, source, native, geometry).await {
-        Err(error) if out_of_area(&error) => {
-            national_datum_read(tx, org, project, source, native, geometry).await
-        }
+        Err(error) if out_of_area(&error) => national_datum_read(native, geometry),
         result => result,
     }
 }
+/// Server Reproject: regional evidence only. SPEC 086 leaves it unchanged, so it
+/// never falls back to the national route.
 pub(crate) async fn verify_extended_datum_source(
     tx: &mut Transaction<'_, Postgres>,
     org: Uuid,
@@ -597,32 +579,43 @@ pub(crate) async fn verify_extended_datum_source(
     native: u32,
     geometry: &str,
 ) -> Result<String, AppError> {
-    verify_extended_datum_read(tx, org, project, source, native, geometry)
+    regional_datum_read(tx, org, project, source, native, geometry)
         .await
         .map(|read| read.expression)
 }
-/// SPEC 086: a VN-2000 layer without regional fixture evidence uses the national
-/// EPSG:6960 route (accuracy 1 m) when every feature lies inside its Vietnam area.
-async fn national_datum_read(
-    tx: &mut Transaction<'_, Postgres>,
-    org: Uuid,
-    project: Uuid,
-    source: Uuid,
-    native: u32,
-    geometry: &str,
-) -> Result<VerifiedDatumRead, AppError> {
+/// SPEC 086: a VN-2000 layer without regional fixture evidence reads through the
+/// national EPSG:6960 route (accuracy 1 m). No whole-layer scan: each feature
+/// read is checked at every geographic node and reads as NULL, refused, outside.
+fn national_datum_read(native: u32, geometry: &str) -> Result<VerifiedDatumRead, AppError> {
     let route = crs_route(native, 4326)
         .filter(|_| is_native_vn2000(native))
         .ok_or_else(outside)?;
     let bounds = route.profile.geographic_bounds;
-    check_steps_domain(tx, org, project, source, native, &route.steps, bounds).await?;
     Ok(VerifiedDatumRead {
-        expression: steps_expression(&route.steps, geometry),
+        expression: area_guarded(
+            steps_domain(native, &route.steps, bounds, geometry),
+            steps_expression(&route.steps, geometry),
+        ),
         wire: route.to_wire(),
         bounds,
     })
 }
-/// Regional fixture evidence when the source chain proves it, else national EPSG:6960.
+fn area_guarded(domain: String, expression: String) -> String {
+    format!("CASE WHEN {domain} THEN {expression} END")
+}
+/// Read expression of an edge. A national edge has no whole-layer check, so it
+/// is guarded per feature like `national_datum_read`; other edges are unchanged.
+pub(crate) fn guard_national_edge(
+    profile: &TransformationProfile,
+    geometry: &str,
+    expression: String,
+) -> String {
+    if national_transformation(profile.source_code, profile.target_code) != Some(profile) {
+        return expression;
+    }
+    area_guarded(domain_expression(profile, geometry), expression)
+}
+/// Server Reproject: the immutable fixture chain must prove regional evidence.
 pub(crate) async fn verify_regional_source(
     tx: &mut Transaction<'_, Postgres>,
     org: Uuid,
@@ -633,25 +626,30 @@ pub(crate) async fn verify_regional_source(
     if profile.fixture_requirement == FixtureRequirement::None {
         return Ok(profile);
     }
-    match regional_source(tx, org, project, source, profile).await {
-        Err(error) if out_of_area(&error) => {
-            verify_national_source(tx, org, project, source, profile).await
-        }
-        result => result,
+    let verified = verify_chain(tx, org, project, source).await?;
+    if u32::try_from(verified.crs).ok() != Some(profile.source_code) {
+        return Err(outside());
     }
+    let profile = effective_profile(verified.provenance, profile)?;
+    check_independent_controls(tx, verified.provenance, profile).await?;
+    check_domain(tx, org, project, source, profile).await?;
+    Ok(profile)
 }
-/// National EPSG:6960 edge for the same pair; the whole layer must lie in its area.
-async fn verify_national_source(
+/// Reads: the regional edge when the chain proves it, else the national edge for
+/// the same pair, which the read expression guards per feature (`guard_national_edge`).
+pub(crate) async fn verify_regional_read(
     tx: &mut Transaction<'_, Postgres>,
     org: Uuid,
     project: Uuid,
     source: Uuid,
-    profile: &TransformationProfile,
+    profile: &'static TransformationProfile,
 ) -> Result<&'static TransformationProfile, AppError> {
-    let national =
-        national_transformation(profile.source_code, profile.target_code).ok_or_else(outside)?;
-    check_domain(tx, org, project, source, national).await?;
-    Ok(national)
+    match verify_regional_source(tx, org, project, source, profile).await {
+        Err(error) if out_of_area(&error) => {
+            national_transformation(profile.source_code, profile.target_code).ok_or(error)
+        }
+        result => result,
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -683,23 +681,29 @@ mod tests {
     #[test]
     fn national_fallback_routes_every_vn2000_zone_through_epsg_6960_with_area_checks() {
         for code in [4756, 5899, 3405, 3406, 5897, 9205, 9212, 9218] {
-            let route = crs_route(code, 4326).unwrap();
-            let sql = steps_expression(&route.steps, "f.geometry");
-            assert!(sql.contains("f.geometry"), "{code}");
-            assert!(sql.ends_with("EPSG::6960', 4326)"), "{code}: {sql}");
+            // The area check rides on each feature read, not on a whole-layer scan.
+            let read = national_datum_read(code, "f.geometry").unwrap();
+            let sql = read.expression;
+            assert!(sql.starts_with("CASE WHEN ST_CoveredBy("), "{code}: {sql}");
+            assert!(sql.ends_with("EPSG::6960', 4326) END"), "{code}: {sql}");
+            assert!(!sql.contains("spatial.reference_features"), "{code}");
             assert_eq!(sql.contains("ST_InverseTransformPipeline"), code != 4756);
-            let domain = steps_domain(code, &route.steps, route.profile.geographic_bounds, "g");
             assert!(
-                domain.contains("102.14,8.33,109.53,23.4,4756)"),
-                "{code}: {domain}"
+                sql.contains("102.14,8.33,109.53,23.4,4756)"),
+                "{code}: {sql}"
             );
             assert!(
-                domain.contains("102.14,8.33,109.53,23.4,4326)"),
-                "{code}: {domain}"
+                sql.contains("102.14,8.33,109.53,23.4,4326)"),
+                "{code}: {sql}"
             );
-            assert_eq!(route.to_wire()["operation_id"], "epsg-6960-national");
-            assert_eq!(route.to_wire()["source_code"], code);
+            assert_eq!(read.bounds, ovg_core::crs::VIETNAM_EXTENT);
+            assert_eq!(read.wire["operation_id"], "epsg-6960-national");
+            assert_eq!(read.wire["source_code"], code);
         }
+        assert_eq!(
+            national_datum_read(32648, "g").err().unwrap().code(),
+            "TRANSFORMATION_OUT_OF_AREA"
+        );
         for (a, b) in [
             (4756, 4326),
             (4326, 4756),
@@ -713,9 +717,25 @@ mod tests {
             assert_eq!(national.fixture_requirement, FixtureRequirement::None);
             assert_eq!(national.steps, regional.steps);
             assert!(domain_expression(national, "g").contains("102.14,8.33,109.53,23.4"));
+            // Reads guard the national edge per feature; the regional edge was
+            // verified over its whole (bounded) fixture chain and stays unguarded.
+            let guarded = guard_national_edge(national, "g", profile_expression(national, "g"));
+            assert!(guarded.starts_with("CASE WHEN ST_CoveredBy("), "{guarded}");
+            assert!(guarded.ends_with(" END"), "{guarded}");
+            assert_eq!(guard_national_edge(regional, "g", "x".into()), "x");
         }
-        assert!(crs_route(32648, 4326)
-            .filter(|_| is_native_vn2000(32648))
-            .is_none());
+        let web = reference_transformation(3857, 4326).unwrap();
+        assert_eq!(guard_national_edge(web, "g", "x".into()), "x");
+    }
+    #[test]
+    fn only_missing_or_out_of_area_evidence_falls_back_to_the_national_route() {
+        // A source with no regional evidence, or outside the regional area.
+        assert!(out_of_area(&outside()));
+        // A tampered fixture chain or failing independent controls: still a 422,
+        // under a distinct code that neither reads nor server Reproject fall back on.
+        let refused = unverified();
+        assert!(!out_of_area(&refused));
+        assert_eq!(refused.code(), "TRANSFORMATION_UNAVAILABLE");
+        assert_eq!(refused.status_code(), outside().status_code());
     }
 }

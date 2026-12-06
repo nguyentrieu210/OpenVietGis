@@ -24,7 +24,7 @@ SPEC 003 (archived) allowed the EPSG:6960 datum shift only inside rectangles tha
 - **FR-005** Unsupported codes are rejected with a message that lists the supported codes.
 - **FR-006** `.prj` detection recognises EPSG authorities and ESRI/MapInfo VN-2000 and WGS 84 UTM definitions by datum, central meridian and scale factor.
 - **FR-007** Export writes `.prj`/`gpkg_spatial_ref_sys` definitions for every exchange CRS and discloses the operation and its accuracy.
-- **FR-008** Map and feature reads of a VN-2000 layer use the regional evidence profile when the source is a verified fixture chain, otherwise the national profile.
+- **FR-008** Map and feature reads of a VN-2000 layer use the regional evidence profile when the source is a verified fixture chain, otherwise the national profile, which checks each feature read rather than scanning the whole layer. A claimed fixture chain that fails verification (tampered data, failing independent controls) is refused with `TRANSFORMATION_UNAVAILABLE` and never falls back to the national profile.
 - **FR-009** The portable kernel in `ovg-spatial` offers the same national routes; Desktop CSV, GeoPackage import and coordinate conversion use it.
 - **FR-010** Web map editing accepts layers stored in VN-2000; sketches are converted to the layer CRS through the native VN-2000 edit path.
 - **FR-011** Import and export pickers list VN-2000 zones with their provinces.

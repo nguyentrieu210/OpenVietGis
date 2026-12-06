@@ -187,7 +187,7 @@ impl ProjectRead<'_> {
             }
             let org = self.tx.organization_id();
             edge = Some(
-                super::regional_crs::verify_regional_source(
+                super::regional_crs::verify_regional_read(
                     self.tx.tx_mut(),
                     org,
                     self.project_id,
@@ -254,6 +254,9 @@ impl ProjectRead<'_> {
                 index + 6,
                 step.target_code
             );
+        }
+        if let Some(edge) = snapshot.edge {
+            response = super::regional_crs::guard_national_edge(edge, "f.geometry", response);
         }
         if let Some(projection) = &snapshot.native_projection {
             response = projection.expression("f.geometry");
@@ -358,6 +361,10 @@ impl ProjectRead<'_> {
                     let response_valid: bool = row.try_get("response_valid").map_err(db_error)?;
                     let response: Option<Vec<u8>> =
                         row.try_get("response_wkb").map_err(db_error)?;
+                    // A valid feature reads as NULL only when the national guard refused it.
+                    if response.is_none() {
+                        return Err(out_of_area());
+                    }
                     if !response_valid || response_srid != i32::try_from(*code).ok() {
                         return Err(transformation_unavailable());
                     }
@@ -372,6 +379,9 @@ impl ProjectRead<'_> {
                         row.try_get("response_srid").map_err(db_error)?;
                     let valid: bool = row.try_get("response_valid").map_err(db_error)?;
                     let wkb: Option<Vec<u8>> = row.try_get("response_wkb").map_err(db_error)?;
+                    if wkb.is_none() && snapshot.datum_read.is_some() {
+                        return Err(out_of_area());
+                    }
                     if !valid || response_srid != i32::try_from(*code).ok() {
                         return Err(transformation_unavailable());
                     }

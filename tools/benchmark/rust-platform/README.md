@@ -37,7 +37,7 @@ Concurrent requests reuse the Alpha fixture session, except the canonical HVS re
    - `GET .../layers/{layer_10k}/viewport` (10k EPSG:4326 Points)
    - `POST .../layers/{layer_30k}/query` (30k EPSG:4326 spatial `intersects` bbox query)
    - `GET .../layers/{layer_30k}/viewport` (probe documenting current Python `LIMIT 10001` ceiling behavior)
-   - `GET .../layers/{layer_hvs_5899}/features?response_crs=4326&limit=100` after the authenticated catalog API materializes the four immutable `reference_points_5899` HVS controls. The preflight separately verifies the 1,000 synthetic EPSG:5899 points fail closed with `422 TRANSFORMATION_OUT_OF_AREA`. Use the same four controls for any cross-engine timing comparison.
+   - `GET .../layers/{layer_hvs_5899}/features?response_crs=4326&limit=100` after the authenticated catalog API materializes the four immutable `reference_points_5899` HVS controls. The preflight separately verifies the 1,000 synthetic EPSG:5899 points fail evidence verification closed with `422 TRANSFORMATION_UNAVAILABLE` (never the national route). Use the same four controls for any cross-engine timing comparison.
 5. **Feature Editing + Revision Conflict**:
    - `POST .../sources/{source_id}/changesets` (`create` + `update` with `base_content_revision` precondition)
    - Explicit stale-revision probe verifying `409 Conflict` (`STALE_CONTENT_REVISION`)
