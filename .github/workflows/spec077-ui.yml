@@ -1,17 +1,31 @@
 name: SPEC 077 UI qualification
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths: ["packages/ui-react/**", "packages/ui-flutter/**", "packages/design-tokens/**", "apps/frontend/**", "specs/084-product-architecture/**", "pnpm-lock.yaml", ".github/workflows/spec077-ui.yml"]
   workflow_dispatch:
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    inputs:
+      web:
+        description: Run React and browser UI qualification
+        type: boolean
+        default: true
+      flutter:
+        description: Run Flutter UI qualification
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      web:
+        description: Run React and browser UI qualification
+        type: boolean
+        default: true
+      flutter:
+        description: Run Flutter UI qualification
+        type: boolean
+        default: true
+
 permissions:
   contents: read
 jobs:
   web:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ inputs.web }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -61,6 +75,7 @@ jobs:
             packages/ui-react/test-results
           if-no-files-found: ignore
   flutter:
+    if: ${{ inputs.flutter }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
