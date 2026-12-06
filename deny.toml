@@ -9,7 +9,7 @@ unmaintained = "workspace"
 unsound = "workspace"
 unused-ignored-advisory = "deny"
 ignore = [
-  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no safe upgrade; temporary compatibility triage while SQLx timestamp migration to time is qualified. Merge to main requires owner approval or removal of this exception. Owner approved a 30-day extension on 2026-12-06.", expiry = "2027-01-10" },
+  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no safe upgrade; temporary compatibility triage while SQLx timestamp migration to time is qualified. Merge to main requires owner approval or removal of this exception. Owner approved an extension to 2027-01-31 on 2026-12-06.", expiry = "2027-01-31" },
 ]
 
 [licenses]
