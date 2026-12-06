@@ -6,8 +6,8 @@ use crate::{AlgorithmId, Error};
 use geo::algorithm::line_intersection::{line_intersection, LineIntersection};
 use geo::{
     Area, BooleanOps, Centroid, ChaikinSmoothing, ConvexHull, Coord, CoordsIter, Dbscan, Densify,
-    Distance, Euclidean, Geometry, InterpolateLine, Intersects, KMeans, Length,
-    LineLocatePoint, LineString, MultiPoint, Point, Simplify, Validation,
+    Distance, Euclidean, Geometry, InterpolateLine, Intersects, KMeans, Length, LineLocatePoint,
+    LineString, MultiPoint, Point, Simplify, Validation,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -83,10 +83,7 @@ fn decimal(x: f64) -> f64 {
 
 /// Keep the original when a reshaped feature would be invalid (Web uses `ST_IsValid` alike).
 fn valid_or_original(original: &Geometry<f64>, reshaped: Geometry<f64>) -> Geometry<f64> {
-    if family(&reshaped) == family(original)
-        && reshaped.coords_count() > 0
-        && reshaped.is_valid()
-    {
+    if family(&reshaped) == family(original) && reshaped.coords_count() > 0 && reshaped.is_valid() {
         reshaped
     } else {
         original.clone()
@@ -151,10 +148,15 @@ fn nearest(g: &Geometry<f64>, b: &[Geometry<f64>], overlay: &[Input]) -> Option<
     b.iter()
         .enumerate()
         .map(|(j, h)| (j, Euclidean.distance(g, h)))
-        .min_by(|x, y| x.1.total_cmp(&y.1).then(overlay[x.0].id.cmp(&overlay[y.0].id)))
+        .min_by(|x, y| {
+            x.1.total_cmp(&y.1)
+                .then(overlay[x.0].id.cmp(&overlay[y.0].id))
+        })
 }
 
-#[allow(clippy::too_many_lines)]
+/// Each row goes to `emit` as soon as it exists, so the caller's row and byte limits stop a dense
+/// run before it builds the whole output in memory.
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 pub(crate) fn run(
     algorithm: AlgorithmId,
     params: &Value,
@@ -163,7 +165,8 @@ pub(crate) fn run(
     overlay: &[Input],
     b: &[Geometry<f64>],
     cancel: &dyn Fn() -> bool,
-) -> Result<Vec<Row>, Error> {
+    emit: &mut dyn FnMut(Row) -> Result<(), Error>,
+) -> Result<(), Error> {
     use AlgorithmId as A;
     let (fa, fb) = (layer_family(a)?, layer_family(b)?);
     if !fa.is_some_and(|fa| algorithm.accepts_families(fa, fb)) {
@@ -171,7 +174,6 @@ pub(crate) fn run(
     }
     let number = |key: &str| params[key].as_f64().ok_or(Error::InvalidBatch);
     let id = |r: &Input| vec![r.id.clone()];
-    let mut rows: Vec<Row> = Vec::new();
     for (i, g) in a.iter().enumerate() {
         if cancel() {
             return Err(Error::Cancelled);
@@ -179,11 +181,15 @@ pub(crate) fn run(
         let r = &input[i];
         let keep = |g: Geometry<f64>| (g, r.attributes.clone(), id(r), vec![]);
         match algorithm {
-            A::Centroids => rows.extend(g.centroid().map(|p| keep(Geometry::Point(p)))),
+            A::Centroids => {
+                if let Some(p) = g.centroid() {
+                    emit(keep(Geometry::Point(p)))?;
+                }
+            }
             A::ConvexHull => {
                 let hull = g.convex_hull();
                 if hull.unsigned_area() > 0.0 {
-                    rows.push(keep(Geometry::Polygon(hull)));
+                    emit(keep(Geometry::Polygon(hull)))?;
                 }
             }
             A::Simplify => {
@@ -193,7 +199,7 @@ pub(crate) fn run(
                     Geometry::Polygon(p) => Geometry::Polygon(p.simplify(tolerance)),
                     _ => return Err(unsupported()),
                 };
-                rows.push(keep(valid_or_original(g, simplified)));
+                emit(keep(valid_or_original(g, simplified)))?;
             }
             A::Smooth => {
                 let n = params["iterations"].as_u64().ok_or(Error::InvalidBatch)? as usize;
@@ -202,7 +208,7 @@ pub(crate) fn run(
                     Geometry::Polygon(p) => Geometry::Polygon(p.chaikin_smoothing(n)),
                     _ => return Err(unsupported()),
                 };
-                rows.push(keep(valid_or_original(g, smooth)));
+                emit(keep(valid_or_original(g, smooth)))?;
             }
             A::Densify => {
                 let d = number("max_segment_length")?;
@@ -210,11 +216,11 @@ pub(crate) fn run(
                 if g.coords_count() as f64 + perimeter_or_length(g) / d > MAX_PART_POINTS {
                     return Err(Error::Limit);
                 }
-                rows.push(keep(match g {
+                emit(keep(match g {
                     Geometry::LineString(l) => Geometry::LineString(Euclidean.densify(l, d)),
                     Geometry::Polygon(p) => Geometry::Polygon(Euclidean.densify(p, d)),
                     _ => return Err(unsupported()),
-                }));
+                }))?;
             }
             A::PointsAlongLines => {
                 let (d, l) = (number("distance")?, line(g)?);
@@ -224,16 +230,19 @@ pub(crate) fn run(
                 }
                 for k in 0..=(length / d).floor() as usize {
                     let along = k as f64 * d;
-                    if let Some(p) = Euclidean.point_at_ratio_from_start(l, (along / length).min(1.0)) {
-                        let attributes = json!({"input": r.attributes, "distance_along": decimal(along)});
-                        rows.push((Geometry::Point(p), attributes, id(r), vec![]));
+                    if let Some(p) =
+                        Euclidean.point_at_ratio_from_start(l, (along / length).min(1.0))
+                    {
+                        let attributes =
+                            json!({"input": r.attributes, "distance_along": decimal(along)});
+                        emit((Geometry::Point(p), attributes, id(r), vec![]))?;
                     }
                 }
             }
             A::CountPointsInPolygon => {
                 let count = b.iter().filter(|h| g.intersects(*h)).count();
                 let attributes = json!({"input": r.attributes, "point_count": count});
-                rows.push((g.clone(), attributes, id(r), vec![]));
+                emit((g.clone(), attributes, id(r), vec![]))?;
             }
             A::NearestNeighbour | A::LocatePointsOnLines => {
                 let (j, distance) = nearest(g, b, overlay).ok_or(Error::InvalidBatch)?;
@@ -245,7 +254,7 @@ pub(crate) fn run(
                     let fraction = l.line_locate_point(&point(g)?).ok_or(Error::InvalidBatch)?;
                     attributes["measure"] = json!(decimal(fraction * Euclidean.length(l)));
                 }
-                rows.push((g.clone(), attributes, id(r), id(&overlay[j])));
+                emit((g.clone(), attributes, id(r), id(&overlay[j])))?;
             }
             A::LineIntersections => {
                 for (j, h) in b.iter().enumerate() {
@@ -261,22 +270,25 @@ pub(crate) fn run(
                             {
                                 if !points.contains(&intersection) {
                                     points.push(intersection);
+                                    let attributes = json!({"input": r.attributes, "overlay": overlay[j].attributes});
+                                    emit((
+                                        Geometry::Point(intersection.into()),
+                                        attributes,
+                                        id(r),
+                                        id(&overlay[j]),
+                                    ))?;
                                 }
                             }
                         }
                     }
-                    for c in points {
-                        let attributes = json!({"input": r.attributes, "overlay": overlay[j].attributes});
-                        rows.push((Geometry::Point(c.into()), attributes, id(r), id(&overlay[j])));
-                    }
                 }
             }
-            A::MergeLayers => rows.push((
+            A::MergeLayers => emit((
                 g.clone(),
                 json!({"input": r.attributes, "overlay": null}),
                 id(r),
                 vec![],
-            )),
+            ))?,
             A::SymmetricDifference | A::Dbscan | A::Kmeans => break,
             _ => return Err(unsupported()),
         }
@@ -285,7 +297,7 @@ pub(crate) fn run(
         A::MergeLayers => {
             for (j, h) in b.iter().enumerate() {
                 let attributes = json!({"input": null, "overlay": overlay[j].attributes});
-                rows.push((h.clone(), attributes, vec![], id(&overlay[j])));
+                emit((h.clone(), attributes, vec![], id(&overlay[j])))?;
             }
         }
         A::SymmetricDifference => {
@@ -297,11 +309,17 @@ pub(crate) fn run(
                     }
                     for part in poly(g)?.difference(other) {
                         let (attributes, ids) = if side == 0 {
-                            (json!({"input": rows_in[k].attributes, "overlay": null}), (id(&rows_in[k]), vec![]))
+                            (
+                                json!({"input": rows_in[k].attributes, "overlay": null}),
+                                (id(&rows_in[k]), vec![]),
+                            )
                         } else {
-                            (json!({"input": null, "overlay": rows_in[k].attributes}), (vec![], id(&rows_in[k])))
+                            (
+                                json!({"input": null, "overlay": rows_in[k].attributes}),
+                                (vec![], id(&rows_in[k])),
+                            )
                         };
-                        rows.push((Geometry::Polygon(part), attributes, ids.0, ids.1));
+                        emit((Geometry::Polygon(part), attributes, ids.0, ids.1))?;
                     }
                 }
             }
@@ -324,12 +342,12 @@ pub(crate) fn run(
             };
             for ((r, g), cluster) in input.iter().zip(a).zip(renumber(input, &labels)) {
                 let attributes = json!({"input": r.attributes, "cluster_id": cluster});
-                rows.push((g.clone(), attributes, id(r), vec![]));
+                emit((g.clone(), attributes, id(r), vec![]))?;
             }
         }
         _ => {}
     }
-    Ok(rows)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -366,6 +384,36 @@ mod tests {
             (30., 100.),
         ]);
         assert_eq!(chaikin_line(l, 1), want);
+    }
+
+    #[test]
+    fn stops_at_the_first_refused_row() {
+        let input: Vec<Input> = ["a", "b"]
+            .iter()
+            .map(|id| Input {
+                id: (*id).into(),
+                wkb: vec![],
+                attributes: json!({}),
+            })
+            .collect();
+        // 2 x 3001 points if it ran to the end; the caller's limit refuses the first one.
+        let a = vec![Geometry::LineString(LineString::from(vec![(0., 0.), (3000., 0.)])); 2];
+        let mut calls = 0;
+        let result = run(
+            AlgorithmId::PointsAlongLines,
+            &json!({"distance": 1.0}),
+            &input,
+            &a,
+            &[],
+            &[],
+            &|| false,
+            &mut |_| {
+                calls += 1;
+                Err(Error::Limit)
+            },
+        );
+        assert!(matches!(result, Err(Error::Limit)));
+        assert_eq!(calls, 1);
     }
 
     #[test]
