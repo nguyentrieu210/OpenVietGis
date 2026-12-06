@@ -60,6 +60,8 @@ try{
  await page.setViewportSize({width:390,height:844});
  await find.click();
  await search.waitFor();
+ // Arco's 400ms zoom-in eases past scale 1 (cubic-bezier(.3,1.3,.3,1)) around the click point: measure the settled palette.
+ await palette.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
  // The palette is measured once layout has settled after the resize; the bound itself is unchanged.
  for(let i=0;i<50;i++){const b=await palette.boundingBox();if(b&&b.x>=0&&b.x+b.width<=391&&await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))break;await page.waitForTimeout(100)}
  const menuBox=await palette.boundingBox();
