@@ -1,0 +1,50 @@
+name: SPEC 092 data rules
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "crates/ovg-core/src/expr.rs"
+      - "contracts/expressions/**"
+      - "crates/ovg-storage/src/editing/**"
+      - "crates/ovg-storage/tests/spec092_*.rs"
+      - "apps/api/migrations/sql/**"
+      - ".github/workflows/spec092-data-rules.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  postgis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # Job-local, synthetic credentials; no production database or identity provider.
+      COMPOSE_PROJECT_NAME: openvietgis-spec092
+      OPENVIETGIS_ENVIRONMENT: test
+      OPENVIETGIS_TEST_DATABASE_URL: postgresql+psycopg://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.89.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Expression contract and rule unit tests
+        run: |
+          cargo test --locked -p ovg-core expr
+          cargo test --locked -p ovg-storage --lib editing::rules
+      - run: cargo build --locked -p ovg-storage --bin ovg-migrate
+      - run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
+      - name: Migrate to head and run the data-rules suite on real PostGIS
+        env:
+          OVG085_TEST_ISOLATED: "1"
+          OVG085_TEST_RUNTIME_URL: postgres://openvietgis_runtime:openvietgis-runtime-dev@127.0.0.1:54330/openvietgis_test
+        run: >-
+          cargo run --locked -q -p ovg-ops -- run-with-test-database
+          cargo test --locked -p ovg-storage --test spec092_data_rules -- --ignored
