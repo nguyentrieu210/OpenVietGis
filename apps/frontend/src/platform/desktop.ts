@@ -114,7 +114,7 @@ export const desktop={
   photoCameras:(handle:string,sparseId:string)=>host().core.invoke<PhotoCamera[]>("desktop_photo_cameras",{handle,sparseId}),
   photoCameraImage:async(handle:string,sparseId:string,viewId:number)=>{const b=await host().core.invoke<ArrayBuffer|number[]>("desktop_photo_camera_image",{handle,sparseId,viewId});return b instanceof ArrayBuffer?new Uint8Array(b):Uint8Array.from(b);},
   photoProducts:(handle:string)=>host().core.invoke<PhotoProduct[]>("desktop_photo_products",{handle}),
-  photoReport:(handle:string,id:string,sparseId:string,alignmentId:string|null,productId:string|null,pdf:boolean)=>host().core.invoke<PhotoReportModel|null>("desktop_photo_report",{handle,id,sparseId,alignmentId,productId,pdf}),
+  photoReport:(handle:string,id:string,sparseId:string,alignmentId:string|null,productId:string|null,optimizedId:string|null,pdf:boolean)=>host().core.invoke<PhotoReportModel|null>("desktop_photo_report",{handle,id,sparseId,alignmentId,productId,optimizedId,pdf}),
   photoExportProducts:(handle:string,id:string,productId:string,dtm:boolean,tiles=false)=>host().core.invoke<string|null>("desktop_photo_export_products",{handle,id,productId,dtm,tiles}),
   photoTerrainScene:async(handle:string,productId:string)=>{const b=await host().core.invoke<ArrayBuffer|number[]>("desktop_photo_terrain_scene",{handle,productId});return b instanceof ArrayBuffer?b:Uint8Array.from(b).buffer;},
   photoCloudPreview:(handle:string,productId:string)=>host().core.invoke<PhotoCloudPreview>("desktop_photo_cloud_preview",{handle,productId}),

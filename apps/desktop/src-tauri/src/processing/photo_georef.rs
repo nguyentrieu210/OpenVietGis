@@ -374,6 +374,31 @@ pub async fn desktop_photo_georef_list(window: WebviewWindow, host: State<'_, Ho
     })
     .await
 }
+/// SPEC 100: one completed run with the request it ran with.
+pub(crate) fn completed(project: &Path, id: Uuid) -> Result<(Receipt, GeorefRequest), &'static str> {
+    let runs = project.join(RUNS);
+    let root = runs.join(id.to_string());
+    for p in [&runs, &root] {
+        if !fs::symlink_metadata(p).map_err(|_| "INVALID_PHOTO_RECEIPT")?.file_type().is_dir() {
+            return Err("INVALID_PHOTO_RECEIPT");
+        }
+    }
+    let q: Receipt = read_json(&root.join("receipt.json"), RECEIPT_CAP)?;
+    let r: GeorefRequest = read_json(&root.join("request.json"), RECEIPT_CAP)?;
+    if q.job_id != id || r.settings.output_crs != q.report.output_crs || r.settings.gcp_crs != q.report.gcp_crs {
+        return Err("INVALID_PHOTO_RECEIPT");
+    }
+    Ok((q, r))
+}
+impl PriorSource {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::None => "Không dùng",
+            Self::Metadata => "Vị trí trong ảnh (EXIF/XMP)",
+            Self::Ppk => "PPK",
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

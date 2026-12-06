@@ -936,8 +936,12 @@ pub fn render(
             );
             d.para(
                 &format!(
-                    "Sai số 3D lớn nhất tại điểm kiểm tra: {} m.",
-                    dec(c.check_max_3d_m, 3)
+                    "Sai số 3D lớn nhất tại điểm kiểm tra: {}.",
+                    if c.check_count == 0 {
+                        NOT_RECORDED.into()
+                    } else {
+                        format!("{} m", dec(c.check_max_3d_m, 3))
+                    }
                 ),
                 BODY,
                 false,

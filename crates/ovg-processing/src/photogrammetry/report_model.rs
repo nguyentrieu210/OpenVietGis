@@ -1,6 +1,12 @@
 //! SPEC 099 processing report model, filled only from recorded pipeline results.
 //! `None` means the stage did not run or the value is not recorded. Never a placeholder.
-use super::{colmap_model::Alignment, colmap_model::View, control_network, exif, flight, preview};
+use super::{
+    colmap_model::Alignment,
+    colmap_model::View,
+    control_network, exif, flight,
+    geodesy::{Crs as Crs3, Height},
+    georef, preview,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -338,6 +344,185 @@ pub fn dense_parameters(g: super::ortho::Grid, min_coverage: f64) -> Vec<Paramet
             ("Độ phủ tối thiểu", dec(min_coverage, 2)),
         ],
     )
+}
+
+fn height_name(h: Height) -> &'static str {
+    match h {
+        Height::Ellipsoidal => "cao ellipsoid",
+        Height::Orthometric => "cao thủy chuẩn (lưới geoid)",
+    }
+}
+
+impl ReportModel {
+    /// SPEC 100: control, CRS, calibration and camera-prior sections of one
+    /// "Tối ưu camera" run. `gcps`, `s` and `prior_source` are its request.json.
+    /// Replaces the COLMAP seed calibration; the caller allows no GCP alignment.
+    pub fn apply_georef(
+        &mut self,
+        run_id: &str,
+        r: &georef::Report,
+        gcps: &[georef::Gcp],
+        s: &georef::Settings,
+        prior_source: &str,
+    ) -> Result<(), Error> {
+        use super::report_pdf::{dec, int};
+        use georef::Role;
+        let epsg = u16::try_from(r.output_crs.epsg).map_err(|_| Error::Invalid)?;
+        let rmse = |a: &georef::Accuracy| {
+            (a.count > 0).then_some(Rmse {
+                x: Some(a.rmse_m[0]),
+                y: Some(a.rmse_m[1]),
+                z: Some(a.rmse_m[2]),
+                xy: Some(a.rmse_xy_m),
+                total: Some(a.rmse_3d_m),
+            })
+        };
+        let residuals = |role: Role| -> Vec<Residual> {
+            r.gcps
+                .iter()
+                .filter(|g| g.role == role)
+                .filter_map(|g| {
+                    g.delta_m.map(|d| Residual {
+                        id: g.id.clone(),
+                        delta_m: d,
+                        distance_m: d[0].hypot(d[1]).hypot(d[2]),
+                    })
+                })
+                .collect()
+        };
+        // Targets are drawn and listed in the output CRS. The height kind is held, so no
+        // geoid is needed and E/N do not depend on it; Z stays as surveyed.
+        let held = |c: Crs3| Crs3 {
+            height: r.frame.height,
+            ..c
+        };
+        let target = |t: [f64; 3]| -> Result<[f64; 3], Error> {
+            if s.gcp_crs.epsg == r.output_crs.epsg {
+                return Ok(t);
+            }
+            let (v, _) = r
+                .frame
+                .to_local(held(s.gcp_crs), t, None)
+                .map_err(|_| Error::Invalid)?;
+            let [e, n, _] = r
+                .frame
+                .from_local(held(r.output_crs), v, None)
+                .map_err(|_| Error::Invalid)?;
+            Ok([e, n, t[2]])
+        };
+        let marks = gcps
+            .iter()
+            .map(|g| {
+                Ok(Mark {
+                    id: g.id.clone(),
+                    role: match g.role {
+                        Role::Control => "control",
+                        Role::Checkpoint => "checkpoint",
+                    }
+                    .into(),
+                    target: target(g.target)?,
+                    sigma_m: g.sigma_xy_m.max(g.sigma_z_m),
+                    images: g.marks.len() as u32,
+                })
+            })
+            .collect::<Result<_, Error>>()?;
+        self.control = Some(Control {
+            alignment_id: run_id.into(),
+            marks,
+            // A control the optimizer could not estimate did not constrain the solution.
+            rejected_controls: r
+                .gcps
+                .iter()
+                .filter(|g| g.role == Role::Control && g.delta_m.is_none())
+                .map(|g| g.id.clone())
+                .collect(),
+            control_residuals: Some(residuals(Role::Control)),
+            control_rmse_m: rmse(&r.control),
+            check_count: r.check.count as u32,
+            check_xy_rmse_m: r.check.rmse_xy_m,
+            check_z_rmse_m: r.check.rmse_m[2],
+            check_max_3d_m: r.check.max_3d_m,
+            check_residuals: Some(residuals(Role::Checkpoint)),
+            // All axes `None` without checks, so no 0 m is shown for them.
+            check_rmse_m: Some(rmse(&r.check).unwrap_or_default()),
+        });
+        self.crs = Some(Crs {
+            epsg,
+            name: crs_name(epsg),
+            vertical_datum: height_name(r.output_crs.height).into(),
+            geoid: r.geoid_sha256.clone(),
+        });
+        self.tie_points.bundle_rmse_px = Some(r.reprojection_rmse_px);
+        self.cameras = r
+            .intrinsics
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let k = c.intrinsics;
+                let params = [
+                    ("fx", k.f),
+                    ("fy", k.f * k.aspect),
+                    ("cx", k.cx),
+                    ("cy", k.cy),
+                    ("k1", k.k[0]),
+                    ("k2", k.k[1]),
+                    ("k3", k.k[2]),
+                    ("p1", k.p[0]),
+                    ("p2", k.p[1]),
+                ];
+                Calibration {
+                    id: i as u32 + 1,
+                    model: "Brown–Conrady (tối ưu camera)".into(),
+                    width: c.width.into(),
+                    height: c.height.into(),
+                    images: Some(c.images as u32),
+                    params: params
+                        .into_iter()
+                        .map(|(name, value)| Param {
+                            name: name.into(),
+                            value,
+                            sigma: None,
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        // The run records only the RMSE of adjusted minus prior centres, no per-camera list.
+        self.camera_locations = (r.camera_prior.count > 0).then(|| CameraLocations {
+            source: prior_source.into(),
+            compared: r.camera_prior.count as u32,
+            rmse_m: rmse(&r.camera_prior).unwrap_or_default(),
+            errors: Vec::new(),
+        });
+        let crs = |c: Crs3| format!("EPSG:{} · {}", c.epsg, height_name(c.height));
+        const FREE: [&str; 8] = ["f", "cx", "cy", "k1", "k2", "k3", "p1", "p2"];
+        let free: Vec<&str> = FREE
+            .iter()
+            .zip(s.free)
+            .filter_map(|(n, f)| f.then_some(*n))
+            .collect();
+        self.parameters = rows(
+            "Tối ưu camera",
+            vec![
+                ("Hệ tọa độ điểm GCP", crs(s.gcp_crs)),
+                ("Hệ tọa độ đầu ra", crs(r.output_crs)),
+                ("Nguồn vị trí camera", prior_source.into()),
+                (
+                    "Tham số nội ước lượng",
+                    if free.is_empty() {
+                        "Không".into()
+                    } else {
+                        free.join(", ")
+                    },
+                ),
+                ("σ điểm liên kết", format!("{} px", dec(s.tie_sigma_px, 2))),
+                ("Số vòng lặp", int(r.iterations.into())),
+                ("Số điểm liên kết dùng", int(r.tie_points as u64)),
+                ("Số ảnh bị loại", int(r.cameras_dropped.len() as u64)),
+            ],
+        );
+        Ok(())
+    }
 }
 
 /// `WGS 84 / UTM zone 48N` style name for the CRS codes the alignment accepts.
@@ -1025,5 +1210,228 @@ mod tests {
         let d = dense_parameters(g, 0.5);
         assert_eq!(d[1].value, "12.000 × 800 px");
         assert_eq!(d[2].value, "583900,500; 2329380,000");
+    }
+
+    fn georef_run(
+        gcp_epsg: u32,
+        output_epsg: u32,
+    ) -> (georef::Report, Vec<georef::Gcp>, georef::Settings) {
+        use crate::photogrammetry::{
+            camera_opt::Intrinsics,
+            geodesy::{Datum, Frame},
+            georef::{Accuracy, GcpResidual, Role},
+        };
+        let crs = |epsg| Crs3 {
+            epsg,
+            height: Height::Ellipsoidal,
+        };
+        let acc = |count, e: f64| Accuracy {
+            count,
+            rmse_m: [e, e, 2. * e],
+            rmse_xy_m: 1.5 * e,
+            rmse_3d_m: 2.5 * e,
+            max_3d_m: 3. * e,
+        };
+        let res = |id: &str, role, delta_m: Option<[f64; 3]>| GcpResidual {
+            id: id.into(),
+            role,
+            images: 4,
+            delta_m,
+            distance_m: delta_m.map(|d| d[0].hypot(d[1]).hypot(d[2])),
+            reprojection_rmse_px: Some(0.5),
+            estimated: None,
+        };
+        let report = georef::Report {
+            schema: "test".into(),
+            gcp_crs: crs(gcp_epsg),
+            output_crs: crs(output_epsg),
+            frame: Frame {
+                datum: Datum::Wgs84,
+                height: Height::Ellipsoidal,
+                origin: [105.8, 21.0, 20.],
+            },
+            geoid_sha256: None,
+            cameras: 48,
+            cameras_dropped: vec!["image_000049.jpg".into()],
+            tie_points: 900,
+            tie_observations: 4000,
+            iterations: 12,
+            initial_cost: 10.,
+            final_cost: 1.,
+            reprojection_rmse_px: 0.42,
+            control: acc(1, 0.01),
+            check: acc(1, 0.02),
+            camera_prior: acc(47, 0.03),
+            gcps: vec![
+                res("C1", Role::Control, Some([0.01, -0.01, 0.02])),
+                res("C2", Role::Control, None),
+                res("K1", Role::Checkpoint, Some([0.02, 0., -0.03])),
+            ],
+            intrinsics: vec![georef::Calibration {
+                width: 4000,
+                height: 3000,
+                images: 48,
+                intrinsics: Intrinsics {
+                    f: 3000.,
+                    aspect: 1.001,
+                    cx: 2000.,
+                    cy: 1500.,
+                    k: [0.1, -0.2, 0.03],
+                    p: [0.001, -0.002],
+                },
+            }],
+            warnings: vec![],
+        };
+        let gcp = |id: &str, role, target| georef::Gcp {
+            id: id.into(),
+            role,
+            target,
+            sigma_xy_m: 0.02,
+            sigma_z_m: 0.03,
+            marks: vec![
+                georef::Mark {
+                    view_id: 1,
+                    pixel: [1., 2.],
+                    sigma_px: 1.
+                };
+                3
+            ],
+        };
+        let gcps = vec![
+            gcp("C1", Role::Control, [105.81, 21.01, 15.]),
+            gcp("C2", Role::Control, [105.79, 20.99, 16.]),
+            gcp("K1", Role::Checkpoint, [105.8, 21.0, 17.]),
+        ];
+        let settings = georef::Settings {
+            gcp_crs: crs(gcp_epsg),
+            output_crs: crs(output_epsg),
+            free: [true, false, false, true, true, false, false, false],
+            camera_priors: true,
+            tie_sigma_px: 1.,
+            max_iterations: 50,
+            max_points: 100_000,
+        };
+        (report, gcps, settings)
+    }
+
+    #[test]
+    fn georef_run_fills_control_crs_calibration_and_priors() {
+        let (r, gcps, s) = georef_run(4326, 32648);
+        let mut m = ReportModel::default();
+        m.apply_georef("run-1", &r, &gcps, &s, "PPK").unwrap();
+        let c = m.control.as_ref().unwrap();
+        assert_eq!(c.alignment_id, "run-1");
+        assert_eq!(c.rejected_controls, ["C2"]);
+        let ctl = c.control_residuals.as_ref().unwrap();
+        assert_eq!((ctl.len(), ctl[0].id.as_str()), (1, "C1"));
+        let k = &c.check_residuals.as_ref().unwrap()[0];
+        assert_eq!((k.id.as_str(), k.delta_m), ("K1", [0.02, 0., -0.03]));
+        assert!((k.distance_m - 0.02f64.hypot(0.03)).abs() < 1e-12);
+        let cr = c.control_rmse_m.unwrap();
+        assert_eq!(
+            (cr.x, cr.z, cr.xy, cr.total),
+            (
+                Some(0.01),
+                Some(0.02),
+                Some(r.control.rmse_xy_m),
+                Some(r.control.rmse_3d_m)
+            )
+        );
+        assert_eq!(
+            (
+                c.check_count,
+                c.check_xy_rmse_m,
+                c.check_z_rmse_m,
+                c.check_max_3d_m
+            ),
+            (1, r.check.rmse_xy_m, r.check.rmse_m[2], r.check.max_3d_m)
+        );
+        assert_eq!(c.check_rmse_m.unwrap().z, Some(r.check.rmse_m[2]));
+        assert_eq!(
+            (
+                c.marks[0].role.as_str(),
+                c.marks[0].sigma_m,
+                c.marks[0].images
+            ),
+            ("control", 0.03, 3)
+        );
+        assert_eq!(c.marks[2].role, "checkpoint");
+        // Geographic targets are listed in the output UTM zone (Krüger series); Z as surveyed.
+        let [e, n, z] = c.marks[2].target;
+        assert!(
+            (e - 583_145.072).abs() < 0.01 && (n - 2_322_355.667).abs() < 0.01,
+            "{e} {n}"
+        );
+        assert_eq!(z, 17.);
+        assert_eq!(
+            m.crs,
+            Some(Crs {
+                epsg: 32648,
+                name: "WGS 84 / UTM zone 48N".into(),
+                vertical_datum: "cao ellipsoid".into(),
+                geoid: None,
+            })
+        );
+        assert_eq!(m.tie_points.bundle_rmse_px, Some(0.42));
+        let cam = &m.cameras[0];
+        assert_eq!(
+            (m.cameras.len(), cam.width, cam.height, cam.images),
+            (1, 4000, 3000, Some(48))
+        );
+        let p: Vec<(&str, f64)> = cam
+            .params
+            .iter()
+            .map(|p| (p.name.as_str(), p.value))
+            .collect();
+        assert_eq!(
+            p,
+            [
+                ("fx", 3000.),
+                ("fy", 3000. * 1.001),
+                ("cx", 2000.),
+                ("cy", 1500.),
+                ("k1", 0.1),
+                ("k2", -0.2),
+                ("k3", 0.03),
+                ("p1", 0.001),
+                ("p2", -0.002)
+            ]
+        );
+        assert!(cam.params.iter().all(|p| p.sigma.is_none()));
+        let cl = m.camera_locations.as_ref().unwrap();
+        assert_eq!(
+            (cl.source.as_str(), cl.compared, cl.rmse_m.z),
+            ("PPK", 47, Some(0.06))
+        );
+        assert!(cl.errors.is_empty());
+        let free = m
+            .parameters
+            .iter()
+            .find(|p| p.name == "Tham số nội ước lượng")
+            .unwrap();
+        assert_eq!(free.value, "f, k1, k2");
+        assert!(m.parameters.iter().all(|p| p.stage == "Tối ưu camera"));
+    }
+
+    #[test]
+    fn georef_run_without_checks_records_no_check_rmse() {
+        let (mut r, gcps, s) = georef_run(32648, 32648);
+        r.check = Default::default();
+        r.camera_prior = Default::default();
+        r.gcps.retain(|g| g.role == georef::Role::Control);
+        let mut m = ReportModel::default();
+        m.apply_georef("run-2", &r, &gcps, &s, "Không dùng")
+            .unwrap();
+        let c = m.control.unwrap();
+        assert_eq!(c.check_rmse_m, Some(Rmse::default()));
+        assert_eq!(c.check_residuals, Some(vec![]));
+        // Same CRS: targets pass through unchanged.
+        assert_eq!(c.marks[0].target, [105.81, 21.01, 15.]);
+        assert!(m.camera_locations.is_none());
+        r.output_crs.epsg = 70_000;
+        assert_eq!(
+            ReportModel::default().apply_georef("run-3", &r, &gcps, &s, "x"),
+            Err(Error::Invalid)
+        );
     }
 }

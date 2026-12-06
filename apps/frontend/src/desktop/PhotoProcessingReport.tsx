@@ -1,6 +1,6 @@
-import {useId,useRef,useState,type ReactNode} from "react";
+import {useEffect,useId,useRef,useState,type ReactNode} from "react";
 import {Button} from "@openvietgis/ui-react/compat";
-import {desktop,type PhotoAlignmentReceipt,type PhotoProduct,type PhotoReportModel,type PhotoRmse,type PhotoSparseReceipt} from "../platform/desktop";
+import {desktop,photoGeoref,type GeorefReceipt,type PhotoAlignmentReceipt,type PhotoProduct,type PhotoReportModel,type PhotoRmse,type PhotoSparseReceipt} from "../platform/desktop";
 
 // SPEC 099: same wording as the PDF; a missing value is never shown as a number.
 export const NOT_RUN="Chưa chạy",NOT_RECORDED="Chưa ghi nhận";
@@ -36,7 +36,7 @@ function Overlap({o}:{o:PhotoReportModel["overlap"]}){
 }
 
 export function ReportBody({m}:{m:PhotoReportModel}){
- const s=m.summary,c=m.control,cl=m.camera_locations,t=m.tie_points,miss=c?NOT_RECORDED:NOT_RUN;
+ const s=m.summary,c=m.control,checked=(v:number)=>c?.check_count?v:null,cl=m.camera_locations,t=m.tie_points,miss=c?NOT_RECORDED:NOT_RUN;
  const notRun=(why:string)=><p>{NOT_RUN}: {why}</p>;
  return <>
   <p>Mô hình {m.sparse_id.slice(0,8)} · lập lúc {m.created_utc} · {m.schema}</p>
@@ -55,8 +55,8 @@ export function ReportBody({m}:{m:PhotoReportModel}){
    :notRun("cần kết quả căn chỉnh điểm khống chế theo WGS 84 / UTM và ảnh có GPS trong EXIF")}
   <h2>4. Điểm khống chế và điểm kiểm tra</h2>
   {c?<>{rmseRows([["Điểm khống chế",c.marks.filter(k=>k.role==="control").length,c.control_rmse_m,NOT_RECORDED],["Điểm kiểm tra",c.check_count,c.check_rmse_m,NOT_RECORDED]])}
-   {kv("Kết quả căn chỉnh",[["RMSE XY điểm kiểm tra (kết quả căn chỉnh)",num(c.check_xy_rmse_m,3,"m")],["RMSE Z điểm kiểm tra (kết quả căn chỉnh)",num(c.check_z_rmse_m,3,"m")],
-    ["Sai số 3D lớn nhất",num(c.check_max_3d_m,3,"m")],["Điểm khống chế bị loại",c.rejected_controls.join(", ")||"Không có"]])}
+   {kv("Kết quả căn chỉnh",[["RMSE XY điểm kiểm tra (kết quả căn chỉnh)",num(checked(c.check_xy_rmse_m),3,"m")],["RMSE Z điểm kiểm tra (kết quả căn chỉnh)",num(checked(c.check_z_rmse_m),3,"m")],
+    ["Sai số 3D lớn nhất",num(checked(c.check_max_3d_m),3,"m")],["Điểm khống chế bị loại",c.rejected_controls.join(", ")||"Không có"]])}
    <Table label="Danh sách điểm" head={["Mã","Vai trò","X","Y","Z","σ (m)","Số ảnh"]} rows={c.marks.map(k=>[k.id,k.role==="control"?"Khống chế":"Kiểm tra",...k.target.map(v=>num(v,3)),num(k.sigma_m,3),int(k.images)])}/>
    {([["Sai số điểm khống chế",c.control_residuals,"quy trình căn chỉnh hiện chưa lưu sai số từng điểm khống chế."],["Sai số điểm kiểm tra",c.check_residuals,"kết quả căn chỉnh chỉ lưu số liệu tổng hợp."]] as const).map(([title,list,why])=>
     list?<Table key={title} label={title} head={[title,"ΔE (m)","ΔN (m)","ΔZ (m)","3D (m)"]} rows={[...list].sort((a,b)=>b.distance_m-a.distance_m).map(r=>[r.id,...r.delta_m.map(v=>num(v,3)),num(r.distance_m,3)])}/>
@@ -98,14 +98,28 @@ type Props={handle:string;sparse:PhotoSparseReceipt;alignment?:PhotoAlignmentRec
 
 export default function PhotoProcessingReport({handle,sparse,alignment,product,busy,run}:Props){
  const [model,setModel]=useState<PhotoReportModel|null>(null),[notice,setNotice]=useState("");
+ // SPEC 100: "Tối ưu camera" runs of this sparse model; one report states one georeference.
+ const [runs,setRuns]=useState<GeorefReceipt[]>([]),[optimized,setOptimized]=useState("");
+ useEffect(()=>{
+  if(busy)return;
+  let live=true;
+  photoGeoref.list(handle).then(r=>{if(live)setRuns(r.filter(v=>v.sparse_id===sparse.job_id&&v.model_sha256===sparse.model_sha256))},()=>{if(live)setRuns([])});
+  return()=>{live=false};
+ },[handle,sparse.job_id,sparse.model_sha256,busy]);
+ const chosen=runs.some(r=>r.job_id===optimized)?optimized:"";
  const dialog=useRef<HTMLDialogElement>(null),title=useId();
  const build=(pdf:boolean)=>{setNotice("");return run(pdf?"Xuất báo cáo xử lý (PDF)":"Lập báo cáo xử lý",async id=>{
-  const m=await desktop.photoReport(handle,id,sparse.job_id,alignment?.job_id??null,product?.job_id??null,pdf);
+  const m=chosen?await desktop.photoReport(handle,id,sparse.job_id,null,null,chosen,pdf)
+   :await desktop.photoReport(handle,id,sparse.job_id,alignment?.job_id??null,product?.job_id??null,null,pdf);
   if(!m)return;
   setModel(m);
   if(pdf)setNotice("Đã lưu báo cáo xử lý PDF.");else dialog.current?.showModal();
  })};
- return <><Button disabled={busy} onClick={()=>void build(false)}>Báo cáo xử lý</Button>
+ return <>{runs.length>0&&<label>Nguồn sai số <select value={chosen} disabled={busy} onChange={e=>setOptimized(e.target.value)}>
+  <option value="">{alignment?"Căn chỉnh GCP đang chọn":"Không dùng kết quả tối ưu camera"}</option>
+  {runs.map((r,i)=><option key={r.job_id} value={r.job_id}>Tối ưu camera lần {i+1} · EPSG:{r.report.output_crs.epsg}</option>)}
+ </select></label>}
+ <Button disabled={busy} onClick={()=>void build(false)}>Báo cáo xử lý</Button>
  <Button disabled={busy} onClick={()=>void build(true)}>Xuất báo cáo xử lý (PDF)</Button>
  {notice&&<p role="status">{notice}</p>}
  <dialog ref={dialog} className="studio-flight-report" aria-labelledby={title}>
