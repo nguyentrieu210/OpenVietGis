@@ -99,16 +99,16 @@ mod tests {
     #[test]
     fn credential_query_values_never_reach_logs() {
         assert_eq!(
-            redact("/ogc/wms?SERVICE=WMS&access_token=ovgsvc0123_secret&LAYERS=a"),
+            redact("/ogc/wms?SERVICE=WMS&access_token=secret&LAYERS=a"),
             "/ogc/wms?SERVICE=WMS&access_token=REDACTED&LAYERS=a"
         );
         for hostile in [
-            "/x?access_token=ovgsvc0123_secret",
-            "/x?ACCESS_TOKEN=ovgsvc0123_secret",
-            "/x?access%5Ftoken=ovgsvc0123_secret",
-            "/x?a=1&access_token=ovgsvc0123_secret&access_token=ovgsvc0123_secret",
-            "/x?access_token=ovgsvc0123_secret%26more=1",
-            "https://host/x?access_token=ovgsvc0123_secret",
+            "/x?access_token=secret",
+            "/x?ACCESS_TOKEN=secret",
+            "/x?access%5Ftoken=secret",
+            "/x?a=1&access_token=secret&access_token=secret",
+            "/x?access_token=secret%26more=1",
+            "https://host/x?access_token=secret",
         ] {
             let logged = redact(hostile);
             assert!(!logged.contains("secret"), "{hostile} -> {logged}");
