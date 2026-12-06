@@ -33,7 +33,10 @@ processing toolbox, the processing workbench and the modeler.
   type or loses a ring, the original geometry is kept. Densify and points-along-lines refuse work that would exceed
   4096 vertices/points per feature before computing it.
 - FR-008 Cluster ids are deterministic on both hosts: clusters are numbered 1..k by their smallest
-  source feature id (byte order); DBSCAN noise has a null cluster id.
+  source feature id (byte order); DBSCAN noise has a null cluster id. K-means runs the same
+  algorithm on both hosts: PostGIS `ST_ClusterKMeans` (farthest-point start, then Lloyd
+  iterations; k above the point count is lowered to it), with points fed in feature-id order;
+  the mobile executor ports it step for step, so partitions match.
 - FR-009 The toolbox, processing workbench and modeler list every registry tool the server
   advertises; parameter fields, bounds and defaults for new tools follow `parameters_schema`
   (one client table mirrors it for labels and offline checks; the server re-validates).

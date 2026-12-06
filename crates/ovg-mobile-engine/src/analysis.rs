@@ -6,7 +6,7 @@ use crate::{AlgorithmId, Error};
 use geo::algorithm::line_intersection::{line_intersection, LineIntersection};
 use geo::{
     Area, BooleanOps, Centroid, ChaikinSmoothing, ConvexHull, Coord, CoordsIter, Dbscan, Densify,
-    Distance, Euclidean, Geometry, InterpolateLine, Intersects, KMeans, Length, LineLocatePoint,
+    Distance, Euclidean, Geometry, InterpolateLine, Intersects, Length, LineLocatePoint,
     LineString, MultiPoint, Point, Simplify, Validation,
 };
 use serde_json::{json, Value};
@@ -141,6 +141,97 @@ fn renumber(input: &[Input], labels: &[Option<usize>]) -> Vec<Option<usize>> {
         .map(|(rank, (label, _))| (*label, rank + 1))
         .collect();
     labels.iter().map(|l| l.map(|l| rank[&l])).collect()
+}
+
+/// `ST_ClusterKMeans` of PostGIS 3.3–3.7 (`liblwgeom/lwkmeans.c`) for unweighted 2D points
+/// without a max radius, step for step. Its start depends on input order, so points go in by
+/// feature id (byte order) here and on Web, and both hosts reach the same partition.
+fn kmeans(input: &[Input], points: &[Point<f64>], k: usize) -> Result<Vec<Option<usize>>, Error> {
+    let mut order: Vec<usize> = (0..points.len()).collect();
+    order.sort_by(|&x, &y| input[x].id.cmp(&input[y].id));
+    let objs: Vec<Coord<f64>> = order.iter().map(|&i| points[i].0).collect();
+    let dist = |p: Coord<f64>, q: Coord<f64>| {
+        let (h, v) = (q.x - p.x, q.y - p.y);
+        h * h + v * v
+    };
+    // Start: two distant points found greedily, then each next point farthest from those taken.
+    let mut centers = vec![objs[0]; k];
+    if k >= 2 {
+        let (mut p1, mut p2, mut max) = (0, 0, -1.0);
+        for (i, o) in objs.iter().enumerate().skip(1) {
+            let (d1, d2) = (dist(*o, objs[p1]), dist(*o, objs[p2]));
+            if d1 > max || d2 > max {
+                if d1 > d2 {
+                    (max, p2) = (d1, i);
+                } else {
+                    (max, p1) = (d2, i);
+                }
+            }
+        }
+        (centers[0], centers[1]) = (objs[p1], objs[p2]);
+        let mut distances: Vec<f64> = objs.iter().map(|o| dist(*o, centers[0])).collect();
+        (distances[p1], distances[p2]) = (-1.0, -1.0);
+        for c in 2..k {
+            let (mut candidate, mut max) = (0, f64::MIN);
+            for (j, o) in objs.iter().enumerate() {
+                if distances[j] < 0.0 {
+                    continue;
+                }
+                distances[j] = distances[j].min(dist(*o, centers[c - 1]));
+                if distances[j] > max {
+                    (candidate, max) = (j, distances[j]);
+                }
+            }
+            distances[candidate] = -1.0;
+            centers[c] = objs[candidate];
+        }
+    }
+    // Nearest centre, the first one on a tie; true when nothing moved.
+    let assign = |centers: &[Coord<f64>], clusters: &mut [usize]| {
+        let mut converged = true;
+        for (o, cluster) in objs.iter().zip(clusters.iter_mut()) {
+            let (mut best, mut best_distance) = (0, dist(*o, centers[0]));
+            for (c, center) in centers.iter().enumerate().skip(1) {
+                let d = dist(*o, *center);
+                if d < best_distance {
+                    (best, best_distance) = (c, d);
+                }
+            }
+            converged &= *cluster == best;
+            *cluster = best;
+        }
+        converged
+    };
+    // Cluster means; an empty cluster's centre becomes the origin, as in PostGIS.
+    let means = |clusters: &[usize]| {
+        let mut sums = vec![(0.0, 0.0, 0.0); k];
+        for (o, &c) in objs.iter().zip(clusters) {
+            sums[c] = (sums[c].0 + o.x, sums[c].1 + o.y, sums[c].2 + 1.0);
+        }
+        sums.into_iter()
+            .map(|(x, y, m)| {
+                if m > 0.0 {
+                    Coord { x: x / m, y: y / m }
+                } else {
+                    Coord { x, y }
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut clusters = vec![0; objs.len()];
+    assign(&centers, &mut clusters);
+    centers = means(&clusters);
+    for _ in 0..1000 {
+        if assign(&centers, &mut clusters) {
+            let mut labels = vec![None; points.len()];
+            for (&i, c) in order.iter().zip(clusters) {
+                labels[i] = Some(c);
+            }
+            return Ok(labels);
+        }
+        centers = means(&clusters);
+    }
+    Err(Error::Spatial("kmeans did not converge".into()))
 }
 
 /// Nearest overlay index by (distance, feature id).
@@ -349,15 +440,10 @@ pub(crate) fn run(
                 let min_points = params["min_points"].as_u64().ok_or(Error::InvalidBatch)?;
                 points.dbscan(number("eps")?, min_points as usize)
             } else {
-                // PostGIS lowers k to the number of points; do the same. Fixed seed: reproducible.
+                // PostGIS refuses k above the point count, so Web lowers it; do the same.
                 let k = (params["clusters"].as_u64().ok_or(Error::InvalidBatch)? as usize)
                     .min(points.0.len());
-                points
-                    .kmeans_with_seed(k, 42)
-                    .map_err(|e| Error::Spatial(e.to_string()))?
-                    .into_iter()
-                    .map(Some)
-                    .collect()
+                kmeans(input, &points.0, k)?
             };
             for ((r, g), cluster) in input.iter().zip(a).zip(renumber(input, &labels)) {
                 let attributes = json!({"input": r.attributes, "cluster_id": cluster});
