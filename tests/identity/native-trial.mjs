@@ -165,6 +165,9 @@ export async function nativeTrial({ binary, env, cookie, userId, organization, f
     check("retired.mobile.access", (await session("mobile", mobile.access_token)).status, 401);
     check("retired.mobile.refresh", (await refresh("mobile", mobile.refresh_token)).status, 401);
     check("retired.grant", (await grant("mobile", pkce().challenge)).status, 401);
+    // Managed (lease-bound) and project routes refuse it as well, before any tenant or enrollment check.
+    check("retired.desktop.managed", (await call(`/desktop/organizations/${own.org}/projects/${own.project}/managed/delta?session_id=${randomUUID()}`, { token: desktop.access_token })).status, 401);
+    check("retired.mobile.layers", (await layers(own)).status, 401);
     await restart(env.OPENVIETGIS_OIDC_PROVIDERS);
     check("retired.restored_configuration", (await session("desktop", desktop.access_token)).status, 200);
 
