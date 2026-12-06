@@ -21,7 +21,8 @@ use super::symbols::{
 };
 use super::{pythonish_str, Orientation, PaperSize, PrintFormat};
 
-/// SPEC 093: server atlas page cap; pages are vector and bounded by the PDF output limit.
+/// SPEC 093: server atlas page cap; pages are also bounded by the PDF output limit and the
+/// atlas work budget in `mod.rs`.
 pub(crate) const ATLAS_MAX_PAGES: usize = 500;
 
 #[derive(Debug, Clone)]
@@ -349,9 +350,9 @@ pub(crate) fn render_print_map(
         }
         PrintFormat::Pdf => {
             let (width, height) = paper_dimensions_px(paper_size, orientation, dpi)?;
-            let mut book = PdfBook::new(width, height, dpi);
-            let (page, _) = render_print_page(
-                |_| book.page(),
+            let mut book = PdfBook::new(width, height, dpi, 1, "PRINT_OUTPUT_LIMIT");
+            add_print_page(
+                &mut book,
                 title,
                 paper_size,
                 orientation,
@@ -365,11 +366,65 @@ pub(crate) fn render_print_map(
                 fixed_scale,
                 layers_payload,
             )?;
-            book.add(page, "PRINT_OUTPUT_LIMIT")?;
-            book.finish(title)
+            book.finish(title)?
         }
     };
     Ok(RenderedMap { bytes })
+}
+
+/// Adds one print page as vector PDF. A page too dense for its share of the output limit is
+/// drawn raster instead, as every print PDF was before SPEC 093, so dense exports keep working.
+#[allow(clippy::too_many_arguments)]
+fn add_print_page(
+    book: &mut PdfBook,
+    title: &str,
+    paper_size: PaperSize,
+    orientation: Orientation,
+    dpi: u16,
+    crs_code: i32,
+    attribution: &str,
+    show_north_arrow: bool,
+    show_scale_bar: bool,
+    show_legend: bool,
+    extent: &BTreeMap<String, f64>,
+    fixed_scale: Option<u32>,
+    layers_payload: &[PrintLayerSnapshot],
+) -> Result<(), AppError> {
+    let (page, _) = render_print_page(
+        |_| book.page(),
+        title,
+        paper_size,
+        orientation,
+        dpi,
+        crs_code,
+        attribution,
+        show_north_arrow,
+        show_scale_bar,
+        show_legend,
+        extent,
+        fixed_scale,
+        layers_payload,
+    )?;
+    if !page.overflowed() {
+        return book.add(page);
+    }
+    drop(page);
+    let (canvas, _) = render_print_page(
+        |frame| Canvas::new(frame.width, frame.height, [255, 255, 255]),
+        title,
+        paper_size,
+        orientation,
+        dpi,
+        crs_code,
+        attribution,
+        show_north_arrow,
+        show_scale_bar,
+        show_legend,
+        extent,
+        fixed_scale,
+        layers_payload,
+    )?;
+    book.add_raster(&canvas.rgb)
 }
 
 /// Draws one print page on the surface built by `new_surface` (raster canvas or vector PDF page).
@@ -678,8 +733,8 @@ pub(crate) fn render_atlas_pdf(
             "Atlas page budget exceeded",
         ));
     }
-    // Vector pages are written as they are drawn; the book enforces the output size limit.
-    let mut book = PdfBook::new(width, height, dpi);
+    // Pages are written as they are drawn; the book enforces the output size limit.
+    let mut book = PdfBook::new(width, height, dpi, pages.len(), "ATLAS_LIMIT");
     for (index, (fid, extent)) in pages.iter().enumerate() {
         let page_title = format!(
             "{} | {}/{} | {}",
@@ -688,8 +743,8 @@ pub(crate) fn render_atlas_pdf(
             pages.len(),
             fid.chars().take(60).collect::<String>()
         );
-        let (page, _) = render_print_page(
-            |_| book.page(),
+        add_print_page(
+            &mut book,
             &page_title,
             paper_size,
             orientation,
@@ -703,10 +758,9 @@ pub(crate) fn render_atlas_pdf(
             fixed_scale,
             layers,
         )?;
-        book.add(page, "ATLAS_LIMIT")?;
     }
     Ok(RenderedMap {
-        bytes: book.finish(title),
+        bytes: book.finish(title)?,
     })
 }
 
@@ -1337,6 +1391,8 @@ impl Canvas {
     ) {
         let font = noto_sans();
         let metrics = font.linear_glyph_metrics();
+        // Text ignores the layer blend so labels stay legible (screen/lighten would wash them out).
+        let blend = std::mem::replace(&mut self.blend, Blend::Normal);
         layout_text(
             font,
             text,
@@ -1381,6 +1437,7 @@ impl Canvas {
                 });
             },
         );
+        self.blend = blend;
     }
 }
 
@@ -1885,6 +1942,80 @@ mod tests {
     }
 
     #[test]
+    fn labels_ignore_the_layer_blend_mode() {
+        // PNG: dark text on white survives screen blending, and the blend still applies after it.
+        let mut canvas = Canvas::new(80, 20, [255, 255, 255]);
+        canvas.set_blend(Blend::Screen);
+        canvas.draw_text(2, 2, "Thửa 1", [15, 23, 42]);
+        assert!(canvas.rgb.iter().any(|&v| v < 128), "label washed out");
+        canvas.fill_rect(70, 0, 79, 19, [0, 0, 0], 255);
+        assert_eq!(canvas.rgb[(5 * 80 + 75) * 3..][..3], [255, 255, 255]);
+
+        // PDF: the point is drawn through /BM /Screen, its label through no graphics state.
+        let layers = vec![styled(
+            json!({"mode": "single", "label_field": "name", "style_spec": {"blend_mode": "screen"}}),
+            vec![feature(
+                "m",
+                json!({"type": "Point", "coordinates": [50, 50]}),
+            )],
+        )];
+        let (pdf, _) = render_test(vec![], None, false, Some(layers), PrintFormat::Pdf).unwrap();
+        assert!(String::from_utf8_lossy(&pdf.bytes).contains("/BM /Screen"));
+        let ops = pdf_streams(&pdf.bytes);
+        let texts: Vec<&str> = ops.split("\nQ").filter(|op| op.contains(" Tj")).collect();
+        assert!(texts.len() >= 2, "title and label");
+        assert!(
+            texts.iter().all(|op| !op.contains(" gs")),
+            "text drawn blended"
+        );
+    }
+
+    #[test]
+    fn dense_pdf_pages_fall_back_to_raster() {
+        let extent = square_extent(100.0);
+        // A 2,001-vertex ring: about 100 KB of vector fill plus outline.
+        let ring: Vec<[f64; 2]> = (0_i32..=2000)
+            .map(|i| {
+                let a = f64::from(i) / 2000.0 * std::f64::consts::TAU;
+                [50.0 + 40.0 * a.cos(), 50.0 + 40.0 * a.sin()]
+            })
+            .collect();
+        let layers = vec![styled(
+            json!({"mode": "single"}),
+            vec![feature(
+                "ring",
+                json!({"type": "Polygon", "coordinates": [ring]}),
+            )],
+        )];
+        let pdf = |pages: usize| {
+            let (w, h) = paper_dimensions_px(PaperSize::A4, Orientation::Landscape, 150).unwrap();
+            let mut book = PdfBook::new(w, h, 150, pages, "PRINT_OUTPUT_LIMIT");
+            add_print_page(
+                &mut book,
+                "Dense",
+                PaperSize::A4,
+                Orientation::Landscape,
+                150,
+                5899,
+                "Synthetic",
+                false,
+                false,
+                false,
+                &extent,
+                None,
+                &layers,
+            )
+            .unwrap();
+            String::from_utf8_lossy(&book.finish("Dense").unwrap()).into_owned()
+        };
+        // The whole file budget keeps the page vector; a 1/2000 share (about 33 KB) does not.
+        let vector = pdf(1);
+        assert!(!vector.contains("/Subtype /Image"));
+        let raster = pdf(2000);
+        assert!(raster.contains("/Subtype /Image") && raster.contains("/Width 1754"));
+    }
+
+    #[test]
     fn png_draws_markers_hatches_dashes_and_blends() {
         let ink = |c: &Canvas, x: usize, y: usize| c.rgb[(y * c.width + x) * 3..][..3].to_vec();
         let mut canvas = Canvas::new(60, 20, [255, 255, 255]);
@@ -2078,11 +2209,11 @@ mod tests {
             ("Bản", "/Title <FEFF00421EA3006E>"),
             ("Map (1)", "/Title (Map (1))"),
         ] {
-            let mut book = PdfBook::new(10, 10, 150);
+            let mut book = PdfBook::new(10, 10, 150, 1, "PRINT_OUTPUT_LIMIT");
             let page = book.page();
-            book.add(page, "PRINT_OUTPUT_LIMIT").unwrap();
+            book.add(page).unwrap();
             assert!(
-                String::from_utf8_lossy(&book.finish(title)).contains(encoded),
+                String::from_utf8_lossy(&book.finish(title).unwrap()).contains(encoded),
                 "{title}"
             );
         }

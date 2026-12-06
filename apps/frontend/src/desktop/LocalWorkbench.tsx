@@ -202,7 +202,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const [splitIndex,setSplitIndex]=useState("1"),[mergePin,setMergePin]=useState<{id:string;revision:string}>();
   const splitSelected=()=>run(async()=>{if(!selected||!allowDiscard())return;await desktop.splitFeature(handle,selected.id,selected.revision,Number(splitIndex));await afterMutation();setNotice("Đã tách đường; có thể hoàn tác.")});
   const mergeSelected=()=>run(async()=>{if(!selected||!mergePin||!allowDiscard()||!window.confirm("Gộp hai đường tại đầu mút chung? Đường đã ghim giữ ID, đường đang chọn bị xóa; có thể hoàn tác."))return;await desktop.mergeFeatures(handle,mergePin.id,mergePin.revision,selected.id,selected.revision);setMergePin(undefined);await afterMutation();setNotice("Đã gộp đường; có thể hoàn tác.")});
-  const writeAttributes=async(updates:AttributeUpdate[])=>{let ok=false;await run(async()=>{const n=await desktop.updateAttributesBatch(handle,updates);await afterMutation();setNotice(`Đã ghi thuộc tính ${n} đối tượng; mỗi nhóm 32 đối tượng là một bước Hoàn tác.`);ok=true});return ok};
+  const writeAttributes=async(updates:AttributeUpdate[])=>{let ok=false;await run(async()=>{const n=await desktop.updateAttributesBatch(handle,updates);await afterMutation();setNotice(`Đã ghi thuộc tính ${n} đối tượng; mỗi nhóm tối đa 32 đối tượng là một bước Hoàn tác.`);ok=true});return ok};
   const afterMutation=async()=>{setAttrEditor(undefined);snapFeatures.current=[];setSnapAvailable(false);clearDraft();setVertexMode(false);setSelected(undefined);setAttrs("{}");resetGeometryText("");tablePage.refresh();if(tileMode.current)await setVectorTiles(true);else invalidate()};
   useEffect(()=>{
     alive.current=true;styleReady.current=false;

@@ -542,6 +542,18 @@ async fn field_calculation_runs_on_the_server_in_chunked_changesets() {
         .unwrap_err();
     assert_eq!(code(&error), "DATA_RULE_VIOLATION");
     assert_eq!(f.stored("t00005").await.unwrap().0["so_to"], 6);
+
+    // A field a calculation rule owns is refused, preview included: the commit would store the
+    // rule's values, not the previewed ones.
+    for dry_run in [true, false] {
+        let error = f
+            .calculate(json!({"field": "dien_tich", "expression": "1", "dry_run": dry_run}))
+            .await
+            .unwrap_err();
+        assert_eq!(code(&error), "FIELD_CALCULATED_BY_RULE");
+    }
+    let (attrs, area) = f.stored("t00000").await.unwrap();
+    assert!((decimal(&attrs["dien_tich"]) - area).abs() < 0.006);
 }
 
 impl Fixture {
@@ -564,6 +576,35 @@ impl Fixture {
         let report = scope.topology_errors(self.source).await.unwrap();
         scope.commit().await.unwrap();
         report
+    }
+
+    /// Deletes a layer the way the catalog does: retires its layer, then its source.
+    async fn retire(&self, source: Uuid) {
+        let mut scope = self.scope(Guard::Read).await;
+        let (layer, layer_revision, source_revision): (Uuid, i64, i64) = sqlx::query_as(
+            "SELECT l.id, l.layer_revision, s.catalog_revision FROM spatial.layers l
+             JOIN spatial.data_sources s
+               ON (s.organization_id,s.project_id,s.id)=(l.organization_id,l.project_id,l.source_id)
+             WHERE l.organization_id=$1 AND l.project_id=$2 AND l.source_id=$3",
+        )
+        .bind(self.org)
+        .bind(self.project)
+        .bind(source)
+        .fetch_one(&mut **scope.tx_mut())
+        .await
+        .unwrap();
+        scope.commit().await.unwrap();
+        let mut read =
+            ProjectRead::begin_edit(&self.pool, self.org, self.project, self.actor, self.session)
+                .await
+                .unwrap();
+        read.retire_layer(layer, layer_revision, "SPEC092")
+            .await
+            .unwrap();
+        read.retire_source(source, source_revision, "SPEC092")
+            .await
+            .unwrap();
+        read.commit().await.unwrap();
     }
 }
 
@@ -648,4 +689,78 @@ async fn topology_rules_check_on_demand_and_at_commit_with_safe_fixes() {
     f.commit(vec![update(&gap["fix"])]).await.unwrap();
     let report = f.topology().await;
     assert_eq!(report["items"], json!([]), "{report}");
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated migrated PostgreSQL database"]
+async fn a_deleted_layer_never_locks_the_rules_document() {
+    let f = fixture().await;
+    let other = f.boundary_layer().await;
+    let mut document = parcel_rules(f.source, 500);
+    document["sources"][other.to_string()] =
+        json!({"topology_rules": [{"id": "khong_chong", "kind": "must_not_overlap"}]});
+    f.put_rules(0, document.clone()).await.unwrap();
+    f.retire(other).await;
+
+    // The panel sends the whole document back, the deleted layer's section included: the save
+    // goes through and that section is dropped.
+    let saved = f.put_rules(1, document.clone()).await.unwrap();
+    assert_eq!(saved["revision"], 2);
+    let sources = saved["document"]["sources"].as_object().unwrap();
+    assert!(!sources.contains_key(&other.to_string()), "{saved}");
+    assert!(sources.contains_key(&f.source.to_string()), "{saved}");
+
+    // An unknown layer is still refused.
+    document["sources"][Uuid::new_v4().to_string()] = json!({});
+    assert_eq!(
+        code(&f.put_rules(2, document).await.unwrap_err()),
+        "INVALID_DATA_RULES"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated migrated PostgreSQL database"]
+async fn a_deleted_reference_layer_is_reported_by_rule_and_can_be_removed() {
+    let f = fixture().await;
+    let boundary = f.boundary_layer().await;
+    f.commit_to(
+        boundary,
+        vec![parcel("xa", rect(105.8, 21.0, 105.801, 21.001))],
+    )
+    .await
+    .unwrap();
+    let covered = json!({"sources": {f.source.to_string(): {"topology_rules": [
+        {"id": "trong_ranh", "kind": "must_be_covered_by", "reference_source_id": boundary,
+         "at_commit": true}
+    ]}}});
+    f.put_rules(0, covered.clone()).await.unwrap();
+    f.commit(vec![parcel("p1", rect(105.8, 21.0, 105.8005, 21.0005))])
+        .await
+        .unwrap();
+    f.retire(boundary).await;
+
+    // A geometry edit names the stale rule instead of being checked against a deleted layer;
+    // attribute edits are not blocked.
+    let moved = json!({"op_type": "update", "feature_id": "p1",
+                       "geometry": rect(105.8, 21.0, 105.8004, 21.0004)});
+    let error = f.commit(vec![moved.clone()]).await.unwrap_err();
+    assert_eq!(code(&error), "DATA_RULES_STALE");
+    f.commit(vec![json!({"op_type": "update", "feature_id": "p1",
+                         "properties": {"ghi_chu": "ranh giới đã xóa"}})])
+        .await
+        .unwrap();
+    let mut scope = f.scope(Guard::Read).await;
+    let error = scope.topology_errors(f.source).await.unwrap_err();
+    scope.rollback().await.unwrap();
+    assert_eq!(code(&error), "DATA_RULES_STALE");
+
+    // The rule cannot be saved again as is; removing it from the panel works and unblocks edits.
+    assert_eq!(
+        code(&f.put_rules(1, covered).await.unwrap_err()),
+        "INVALID_DATA_RULES"
+    );
+    f.put_rules(1, json!({"sources": {f.source.to_string(): {}}}))
+        .await
+        .unwrap();
+    f.commit(vec![moved]).await.unwrap();
 }

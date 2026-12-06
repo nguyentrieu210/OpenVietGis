@@ -137,15 +137,22 @@ impl Store{
    if c.cursor<previous||c.cursor<=start||c.cursor>d.next_cursor||!rev(&c.content_revision)||!seen.insert((c.cursor,c.layer_id)){return Err(Error::Invalid);}previous=c.cursor;
    let layer=c.layer_id.to_string();let source=c.source_id.to_string();
    let pinned:Option<(String,String)>=tx.query_row("SELECT source,content FROM layers WHERE layer=?1",[&layer],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-   // The server streams every project source. A layer outside this signed snapshot is not ours to track;
-   // a pinned layer that moved to another source still requires a reset.
-   let Some((pinned_source,old))=pinned else{continue};
-   if pinned_source!=source{return Err(Error::Reset);}
+   // The server streams every project source. A layer outside this signed snapshot is not ours to track, unless
+   // its source feeds a pinned layer (queued intents there would keep a stale base): that, or a pinned layer that
+   // moved to another source, still requires a reset.
+   let reset=match &pinned{
+    Some((pinned_source,_))=>*pinned_source!=source,
+    None=>tx.query_row("SELECT EXISTS(SELECT 1 FROM layers WHERE source=?1)",[&source],|r|r.get::<_,bool>(0))?,
+   };
+   if reset{return Err(Error::Reset);}
+   // Bounded and validated even when skipped: a page is accepted whole or not at all.
    count+=c.upserts.len()+c.removals.len();if count>5000{return Err(Error::Limit);}
    let mut ids=std::collections::HashSet::new();
-   for f in c.upserts{if !f.valid()||!ids.insert(f.feature_id.clone()){return Err(Error::Invalid);}
-    tx.execute("INSERT INTO features VALUES(?1,?2,?3) ON CONFLICT(layer,id) DO UPDATE SET body=excluded.body",params![layer,f.feature_id,serde_json::to_vec(&f).map_err(|_|Error::Invalid)?])?;}
-   for id in c.removals{if !feature_id(&id)||!ids.insert(id.clone()){return Err(Error::Invalid);}tx.execute("DELETE FROM features WHERE layer=?1 AND id=?2",params![layer,id])?;}
+   for f in &c.upserts{if !f.valid()||!ids.insert(f.feature_id.clone()){return Err(Error::Invalid);}}
+   for id in &c.removals{if !feature_id(id)||!ids.insert(id.clone()){return Err(Error::Invalid);}}
+   let Some((_,old))=pinned else{continue};
+   for f in c.upserts{tx.execute("INSERT INTO features VALUES(?1,?2,?3) ON CONFLICT(layer,id) DO UPDATE SET body=excluded.body",params![layer,f.feature_id,serde_json::to_vec(&f).map_err(|_|Error::Invalid)?])?;}
+   for id in c.removals{tx.execute("DELETE FROM features WHERE layer=?1 AND id=?2",params![layer,id])?;}
    // Ours only if this group is exactly one changeset that we hold an accepted receipt for, written on the
    // revision we had pinned. Anything else (coalesced, missing ID, unreceipted) is treated as foreign.
    let own=c.coalesced_changesets==Some(1)&&match c.changeset_id{
@@ -479,6 +486,11 @@ impl Store{
   let commit:Commit=serde_json::from_slice(&data).map_err(|_|Error::Invalid)?;
   commit.validate()?;
   if commit.session_id!=self.scope.session{return Err(Error::Scope);}
+  // Same gates as begin_send, minus the base check: never while history on this source is uncertain or the cache
+  // waits for a fresh snapshot. Neither refusal changes the intent's state.
+  if historical_uncertainty(&tx,&commit.source_id.to_string())?{return Err(Error::Unknown);}
+  let ready:bool=tx.query_row("SELECT ready FROM meta WHERE id=1",[],|r|r.get(0))?;
+  if !ready{return Err(Error::Reset);}
   tx.execute("UPDATE outbox SET state='sending' WHERE id=?1",[id])?;tx.commit()?;Ok(data)
  }
  /// Bounded queue status for a conflict-resolution UI. No raw edit body,

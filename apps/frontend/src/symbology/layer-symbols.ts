@@ -1,6 +1,7 @@
 // SPEC 093: per-layer symbol, heatmap and cluster options stored in LayerView (Web workspace and Desktop style document).
 import {isFillPattern,isLineDash,isMarker,markerImageId,patternImageId,dashArray,type FillPattern,type LineDash,type MarkerId} from "./symbols.ts";
 import {numeric} from "./graduated.ts";
+import type {Feature} from "geojson";
 export type HeatmapOptions={radius:number;intensity:number;weightField:string};
 export type ClusterOptions={radius:number;maxZoom:number;minPoints:number};
 export type LayerSymbols={marker?:MarkerId;fillPattern?:FillPattern;lineDash?:LineDash;heatmap?:HeatmapOptions;cluster?:ClusterOptions};
@@ -35,6 +36,21 @@ export function symbolProperties(view:View|undefined,family:string|undefined,col
   ...(heat||cluster?{pointHidden:true}:{}),
   ...(heat?{heat:true,heatWeight:view.heatmap?.weightField?w!==null&&heatMax>0?Math.max(0,Math.min(1,w/heatMax)):0:1}:{}),
  };
+}
+/**
+ * Features for each clustered layer's cluster source. symbolProperties hides Point and MultiPoint alike, and
+ * clustering only reads Point geometry, so a MultiPoint becomes one point per member with the same id and properties.
+ */
+export function clusterPoints(features:readonly Feature[],layers:ReadonlySet<string>){
+ const out=new Map<string,Feature[]>();if(!layers.size)return out;
+ for(const f of features){
+  const id=String(f.properties?.layerId??""),g=f.geometry;if(!layers.has(id))continue;
+  const points:Feature[]=g.type==="Point"?[f]:g.type==="MultiPoint"?g.coordinates.map(coordinates=>({...f,geometry:{type:"Point" as const,coordinates}})):[];
+  if(!points.length)continue;
+  const list=out.get(id);if(!list){out.set(id,points);continue}
+  for(const p of points)list.push(p);
+ }
+ return out;
 }
 /** Largest positive weight among loaded rows; weights are normalised to 0–1 per layer. */
 export function heatMaximum(view:View|undefined,rows:readonly {feature:{attributes:Record<string,unknown>}}[]){

@@ -1,9 +1,10 @@
 import type {Geometry,Position} from "geojson";
 import {DISPLAY_CRS} from "../crs-display";
 
-/** Target CRS choices: every EPSG display CRS (VN-2000 UTM and TM-3 included) plus VN-2000 geographic. */
+/** Target CRS choices: every EPSG display CRS (VN-2000 UTM and TM-3 included) plus VN-2000 geographic.
+ *  Only transverse Mercator grids are metric: a Web Mercator metre is about 7% off the ground in Vietnam. */
 export const TARGET_CRS:{epsg:number;name:string;metric:boolean}[]=[
- ...DISPLAY_CRS.filter(c=>c.epsg).map(c=>({epsg:c.epsg!,name:"EPSG:"+c.epsg+" · "+c.name,metric:c.kind!=="geographic"})),
+ ...DISPLAY_CRS.filter(c=>c.epsg).map(c=>({epsg:c.epsg!,name:"EPSG:"+c.epsg+" · "+c.name,metric:c.kind==="tm"})),
  {epsg:4756,name:"EPSG:4756 · VN-2000 (kinh độ, vĩ độ)",metric:false},
 ];
 export const RESAMPLING:[string,string][]=[["bilinear","Bilinear · cao độ, ảnh liên tục"],["near","Nearest · dữ liệu phân loại"],["cubic","Cubic"],["cubicspline","Cubic spline"],["lanczos","Lanczos"],["average","Average · khi giảm độ phân giải"],["mode","Mode · phân loại khi giảm độ phân giải"]];
@@ -47,7 +48,7 @@ export function storeParams(s:ParamInput):Record<string,unknown>|null{
   case "reproject":if(!TARGET_CRS.some(c=>c.epsg===s.epsg)||!RESAMPLING.some(([k])=>k===s.resampling))throw Error("Chọn hệ tọa độ đích và thuật toán lấy mẫu.");return {epsg:s.epsg,resampling:s.resampling};
   case "viewshed":{const o=parseLonLat(s.observer);if(!o)throw Error("Nhập vị trí quan sát: kinh độ, vĩ độ.");if(!finite(...s.heights,s.maxDistance)||s.heights.some(h=>h<0)||s.maxDistance<0)throw Error("Chiều cao và bán kính phải ≥ 0.");return {observer:o,observer_height:s.heights[0],target_height:s.heights[1],max_distance:s.maxDistance}}
   case "watershed":{if(!s.pour.trim())return null;const p=parseLonLat(s.pour);if(!p)throw Error("Điểm cửa xả: kinh độ, vĩ độ.");return {pour_point:p,snap_cells:s.snap}}
-  case "cut_fill":if(!finite(s.level,s.deadband)||s.deadband<0)throw Error("Cao độ thiết kế và ngưỡng bỏ qua không hợp lệ.");return s.cut==="dem"?(s.deadband>0?{deadband_m:s.deadband}:null):{level:s.level,deadband_m:s.deadband};
+  case "cut_fill":if(!finite(s.deadband)||s.deadband<0||(s.cut==="level"&&!finite(s.level)))throw Error("Cao độ thiết kế và ngưỡng bỏ qua không hợp lệ.");return s.cut==="dem"?(s.deadband>0?{deadband_m:s.deadband}:null):{level:s.level,deadband_m:s.deadband};
   case "reclassify":{const c=parseClasses(s.classes);if(!c)throw Error("Bảng phân loại: mỗi dòng “từ đến giá_trị”, từ < đến, 1–64 dòng.");return {classes:c}}
   case "rasterize":if(!s.features.length)throw Error("Lớp vector chưa có đối tượng đã tải.");if(!(s.pixel>0))throw Error("Kích thước pixel phải dương.");return {epsg:s.epsg,pixel_size:s.pixel,features:s.features,all_touched:s.allTouched,...(s.field?{field:s.field}:{})};
   case "interpolate":if(s.points.length<3)throw Error("Cần ít nhất 3 điểm có cao độ.");if(!(s.pixel>0))throw Error("Kích thước pixel phải dương.");return {epsg:s.epsg,pixel_size:s.pixel,algorithm:s.algorithm,points:s.points,...(s.algorithm==="idw"?{power:s.power}:{})};
