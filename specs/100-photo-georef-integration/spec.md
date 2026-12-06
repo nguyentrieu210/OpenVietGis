@@ -1,6 +1,6 @@
 # SPEC 100 — Photogrammetry: use the "Tối ưu camera" result downstream (Desktop)
 **Parent roadmap:** R008 Processing & Jobs, R009 Cartography & Output. Links SPEC 096 (georeferencing) to SPEC 097 (products) and SPEC 099 (report).
-**Status:** Slice 1 (report) merged in #209. Slice 2 (products) 2a–2c merged (#211, #212, #214, #217); 2d (Desktop UI) is in progress. See [plan.md](plan.md) for its steps and PRs.
+**Status:** Slice 1 (report) merged in #209. Slice 2 (products) merged: 2a–2c in #211, #212, #214 and #217, 2d (Desktop UI) in #218. Not yet run on real flight data with the CUDA provider. See [plan.md](plan.md) for its steps and PRs.
 
 ## Problem
 SPEC 096 writes an optimized model per run under `photogrammetry-optimized/<run>/`: COLMAP text in a local east/north/up (ENU) frame, `report.json` (`georef::Report`), `georef.json` (frame, output CRS, height kind, geoid SHA-256) and `request.json`. Nothing downstream reads it yet:
