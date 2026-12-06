@@ -57,5 +57,5 @@ export function heatMaximum(view:View|undefined,rows:readonly {feature:{attribut
  const f=view?.renderer==="heatmap"?view.heatmap?.weightField:"";if(!f)return 0;
  let max=0;for(const r of rows){const n=numeric(r.feature.attributes[f]);if(n!==null&&n>max)max=n}return max;
 }
-/** MapLibre dash array for a layer, or undefined to reset the paint property to solid. */
+/** Renderer dash array for a layer, or undefined to reset the paint property to solid. */
 export const layerDash=(view:View|undefined)=>view?.lineDash?dashArray(view.lineDash):undefined;

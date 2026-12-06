@@ -221,8 +221,8 @@ export function OgcPublishing({ client, org, projectId }: Props) {
         <CopyField label="WFS 2.0" value={serviceUrl("/wfs")} />
         <CopyField label="WMS 1.3.0" value={serviceUrl("/wms")} />
         <p className="live-note">
-          Gửi mã qua tiêu đề <code>Authorization: Bearer &lt;mã&gt;</code> (khuyến nghị) hoặc thêm
-          <code>?access_token=&lt;mã&gt;</code> vào URL khi phần mềm không đặt được tiêu đề.
+          Gửi mã qua tiêu đề <code>Authorization: Bearer &lt;mã&gt;</code> (QGIS: Xác thực → API Header).
+          Máy chủ từ chối mã đặt trong URL vì URL bị ghi vào nhật ký.
         </p>
       </div>
 
