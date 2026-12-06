@@ -226,7 +226,7 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  const renderLayer=(l:typeof treeLayers[number])=><ProjectLayerRow key={l.id} id={l.id} selected={active===l.id} className={active===l.id?"active":""}>
          <LayerVisibility label={"Hiển thị "+l.name} checked={visible.includes(l.id)} disabled={busy||active===l.id}
            title={active===l.id?"Chọn lớp khác để ẩn lớp đang làm việc":undefined} onChange={()=>void run(()=>toggle(l.id))}/>
-         <SymbolPreview family="polygon" style={symbolFor(styleFor(l.id))}/>
+         <SymbolPreview family="polygon" style={symbolFor(styleFor(l.id))} locale="vi"/>
          <LayerName id={l.id} name={l.name} order={treeOrder} title={l.name} aria-pressed={active===l.id} aria-disabled={busy}
            onClick={()=>void run(()=>select(l.id))}
            onNavigate={next=>{
@@ -258,7 +258,7 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
      {catalog&&<><ImportLayerSelect options={localImportOptions(catalog.layers)} value={table} onChange={setTable} disabled={busy}/>
       <label><input type="checkbox" checked={preserveSchema} onChange={e=>setPreserveSchema(e.target.checked)}/> Giữ kiểu trường nguồn</label>
       <Button disabled={busy||mapActivity.busy||mapActivity.dirty||!table} onClick={()=>void run(importSelected)}>Tạo lớp từ bảng</Button></>}
-     <details><summary>Ký hiệu đơn</summary><SymbolEditor key={active} family="polygon" value={symbolFor(styleFor(active))} disabled={busy||!presentation} onApply={symbol=>changeStyle(active,storedSymbol(symbol))}/></details>
+     <details><summary>Ký hiệu đơn</summary><SymbolEditor key={active} locale="vi" family="polygon" value={symbolFor(styleFor(active))} disabled={busy||!presentation} onApply={symbol=>changeStyle(active,storedSymbol(symbol))}/></details>
      <Button disabled={busy||!presentation||!handles[active]} onClick={()=>void run(openProperties)}><GisIcon name="settings" size={15}/> Thuộc tính và ký hiệu lớp…</Button>
      <Button disabled={busy} onClick={()=>void run(restore)}>Khôi phục lớp vừa xóa</Button>
      <details><summary>Dấu trang ({presentation?.bookmarks?.length??0})</summary>
