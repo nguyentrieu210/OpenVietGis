@@ -352,14 +352,16 @@ async fn inspect_payload(
         normalized,
     )
     .await
-    .map_err(|error| {
-        if error.status.is_server_error() {
-            TransferError::detail(error.status.as_u16(), "Transfer format engine unavailable.")
-        } else {
-            TransferError::coded(error.status.as_u16(), error.code, error.message)
-        }
-    })?;
+    .map_err(engine_error)?;
     codec::build_binary_inspection(decoded, &asset.detected_format, opts)
+}
+
+fn engine_error(error: crate::field_worker::WorkerError) -> TransferError {
+    if error.status.is_server_error() {
+        TransferError::detail(error.status.as_u16(), "Transfer format engine unavailable.")
+    } else {
+        TransferError::coded(error.status.as_u16(), error.code, error.message)
+    }
 }
 
 fn too_large() -> TransferError {
@@ -422,8 +424,26 @@ async fn upload_import_asset(
     if payload.is_empty() {
         return Err(TransferError::validation("EMPTY_UPLOAD", "Uploaded file is empty.").into());
     }
-    let format = detect_format(payload)?;
     let raw_name = filename.filter(|n| !n.is_empty()).unwrap_or("upload.bin");
+    // Other vector formats enter the GeoJSON path; the stored asset is the converted file.
+    let converted;
+    let (payload, mut scope) = match ovg_formats::Format::sniff(payload, raw_name) {
+        Some(source) => {
+            // End the transaction so its org/project row locks are not held while the
+            // conversion waits for a worker slot; re-authorize before writing the asset.
+            let ids = (scope.organization_id(), scope.project_id());
+            scope.commit().await?;
+            converted = crate::field_worker::convert_transfer_payload(source.extension(), payload)
+                .await
+                .map_err(engine_error)?;
+            (
+                converted.as_slice(),
+                reopen(&state, &auth, ids, true).await?,
+            )
+        }
+        None => (payload, scope),
+    };
+    let format = detect_format(payload)?;
     let asset_id = Uuid::new_v4();
     let storage_key = format!(
         "assets/{}/{}/{asset_id}.bin",
@@ -907,6 +927,7 @@ async fn run_import(
         "source_crs": source_crs,
         "stored_crs": target,
         "transformation_operation_id": transform.as_ref().map(|t| t.operation_id),
+        "transformation": transform.as_ref().map(|t| t.provenance.clone()),
         "encoding": inspection.resolved_encoding,
     });
     let field_rows = Value::Array(
@@ -1332,6 +1353,7 @@ async fn run_export(
             "source_crs": stored,
             "output_crs": output_crs,
             "transformation_operation_id": preview.operation_id,
+            "transformation": transform.as_ref().map(|t| t.provenance.clone()),
             "expected_feature_count": count,
             "exported_feature_count": count,
             "geometry_family": source.geometry_family,

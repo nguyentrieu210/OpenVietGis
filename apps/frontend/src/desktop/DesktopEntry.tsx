@@ -145,8 +145,8 @@ export default function DesktopEntry(){
   const restore=()=>void execute(async()=>{const p=await desktop.restoreProject();if(p){remember(p.id);await refresh();await open(p.id)}});
   const switchAdvanced=(next:AdvancedMode)=>{
     if(unifiedMode){setAdvancedMode(next);return}
-    if(next==="layout"&&!home&&mode==="gis"&&opened){
-      dispatchStudio("workspace.layout");return;
+    if((next==="layout"||next==="analysis")&&!home&&mode==="gis"&&opened){
+      dispatchStudio(next==="layout"?"workspace.layout":"workspace.processing");return;
     }
     const proceed=()=>{if(!documents.length||window.confirm("Mở không gian SQLite cho CAD, 3D, phân tích và plugin? Các dự án GeoPackage vẫn mở trong phiên. Dữ liệu không tự động chuyển đổi.")){setAdvancedMode(next);setUnifiedMode(true)}};
     requestTransition(active.current?.id,"chuyển không gian làm việc",proceed)

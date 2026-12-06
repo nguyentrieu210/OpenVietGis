@@ -292,7 +292,11 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
         let c = self.checked_clock()?;
         let guard = self.store.cursor(&c);
         self.store_result(guard)?;
-        if r.final_url != expected || matches!(r.status, 300..=399 | 401 | 403 | 410) {
+        // A 403 on a commit is a business rule refusing that intent; the session check decides authority.
+        if r.final_url != expected
+            || matches!(r.status, 300..=399 | 401 | 410)
+            || r.status == 403 && !matches!(route, Route::Commit)
+        {
             self.lock();
             return Err(Error::Locked);
         }
@@ -628,11 +632,28 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
         let c = self.checked_clock()?;
         let r = self.store.begin_send(&c, id);
         let body = self.store_result(r)?;
-        let r = self.request(Route::Commit, Some(&body));
-        let c = match self.checked_clock() {
-            Ok(c) => c,
-            Err(e) => return Err(e),
-        };
+        self.deliver(id, &body, true)
+    }
+    /// Explicit user retry of an uncertain intent: the exact stored bytes under the same operation ID, which the
+    /// server replays instead of applying twice. Never automatic: a missing receipt alone does not authorize it.
+    pub fn resend(&mut self, id: &str) -> R<()> {
+        if !valid_operation(id) {
+            return Err(Error::Invalid);
+        }
+        if self.operation_state(id)? != "unknown" {
+            return Err(Error::Conflict);
+        }
+        self.preflight(true, false)?;
+        let c = self.checked_clock()?;
+        let r = self.store.begin_resend(&c, id);
+        let body = self.store_result(r)?;
+        self.deliver(id, &body, false)
+    }
+    /// Post durable `sending` bytes once and record the outcome. `first` is false for a resend, whose earlier
+    /// attempt may have landed.
+    fn deliver(&mut self, id: &str, body: &[u8], first: bool) -> R<()> {
+        let r = self.request(Route::Commit, Some(body));
+        let c = self.checked_clock()?;
         match r {
             Ok(r) if r.status == 201 || r.status == 200 => {
                 let receipt = serde_json::from_slice::<Receipt>(&r.bytes);
@@ -647,9 +668,24 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
                 self.store.unknown(&c, id)?;
                 Err(Error::Unknown)
             }
+            // The server looks up a replay before checking the base, so a landed intent never comes back 409/422.
             Ok(r) if r.status == 409 || r.status == 422 => {
                 self.store.conflict(&c, id)?;
                 Err(Error::Conflict)
+            }
+            // Refused and rolled back. Only a session that still holds edit rights proves a rule (read-only source,
+            // GIS scope) refused a first attempt. A lost session or edit right locks the view and leaves the intent
+            // `sending`, which reopens as unknown; an unverifiable session or a resend (possibly refused before the
+            // replay lookup) stays unknown.
+            Ok(r) if r.status == 403 => {
+                let verified = self.preflight(true, false);
+                let c = self.checked_clock()?;
+                if first && verified.is_ok() {
+                    self.store.conflict(&c, id)?;
+                    return Err(Error::Conflict);
+                }
+                self.store.unknown(&c, id)?;
+                Err(Error::Unknown)
             }
             _ => {
                 self.store.unknown(&c, id)?;

@@ -38,3 +38,12 @@ d5f58da3b9285a0fbeef15f714a9489680812d43:apps/web-next/src/DeveloperPortal.tsx:c
 7a3a2f0c495cbc014cf43c566659790c9b4afc3b:modules/house_numbering/tests/performance/run_benchmark.py:generic-api-key:205
 ed4b80d265ca91a50c84461c596b64f93ea865b1:specs/018-full-product-audit/remediation/G010-recoverable-backup/authenticated-recovery.md:generic-api-key:78
 1ba643db60a8f52a4cd9f08c4bdcc351482e3802:tools/r015_synthetic_drill.py:generic-api-key:128
+
+# Exact historical false positives: synthetic "ovgsvc0123_secret" values in the
+# unit test proving access_token query values are redacted before logging.
+# No rule, path, real token, or future commit is exempted.
+ad7f4799b12713ce7c3479f097c670882640f35d:apps/api-rust/src/middleware.rs:generic-api-key:106
+ad7f4799b12713ce7c3479f097c670882640f35d:apps/api-rust/src/middleware.rs:generic-api-key:107
+ad7f4799b12713ce7c3479f097c670882640f35d:apps/api-rust/src/middleware.rs:generic-api-key:108
+ad7f4799b12713ce7c3479f097c670882640f35d:apps/api-rust/src/middleware.rs:generic-api-key:109
+ad7f4799b12713ce7c3479f097c670882640f35d:apps/api-rust/src/middleware.rs:generic-api-key:111

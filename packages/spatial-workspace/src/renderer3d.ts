@@ -7,6 +7,7 @@ import { Marker, MercatorCoordinate } from "maplibre-gl";
 import type { CustomLayerInterface, Map as Renderer3dMap } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { PreparedEngine } from "./coordinator";
+import type { Scene3dAnalysis } from "./point-analysis";
 
 export { MercatorCoordinate };
 export type { CustomLayerInterface, Renderer3dMap };
@@ -29,6 +30,7 @@ export type SelectableFootprintEngine = PreparedEngine & {
   setLayerVisible(id: string, visible: boolean): void;
   getCamera(): GeographicCamera;
   focusLocation(target: GeographicTarget | null): void;
+  analysis?: Scene3dAnalysis;
 };
 
 export function createMapLocationFocus(map: Renderer3dMap) {

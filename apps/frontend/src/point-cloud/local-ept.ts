@@ -44,7 +44,7 @@ export async function parseEpt(files:ReadonlyMap<string,LocalEntry>,crs:4326|385
  await walk(ROOT);
  for(const k of counts.keys()){const [d,x,y,z]=node(k);if(d>0&&!counts.has([d-1,Math.floor(x/2),Math.floor(y/2),Math.floor(z/2)].join("-")))throw Error("Missing EPT parent")}
  const count=[...counts.values()].reduce((s,n)=>s+n,0);if(count!==total)throw Error("EPT hierarchy does not match total points");
- const points:LasPoint[]=[],step=Math.max(1,Math.ceil(count/100000)),intensity=dims.get("Intensity");let n=0,west=Infinity,east=-Infinity,south=Infinity,north=-Infinity;
+ const points:LasPoint[]=[],step=Math.max(1,Math.ceil(count/100000)),intensity=dims.get("Intensity"),cls=dims.get("Classification"),ret=dims.get("ReturnNumber");let n=0,west=Infinity,east=-Infinity,south=Infinity,north=-Infinity;
  for(const [key,num] of [...counts.entries()].sort(([a],[b])=>a.localeCompare(b))){const file=files.get("ept-data/"+key+".bin");if(!file||file.size!==num*stride)throw Error("Missing or truncated EPT tile: "+key);
   const data=new DataView(await file.arrayBuffer());if(data.byteLength!==file.size)throw Error("EPT tile size changed");
   for(let i=0;i<num;i++,n++){let [x,y,z]=xyz.map(f=>read(data,i*stride,f)) as [number,number,number];
@@ -52,7 +52,7 @@ export async function parseEpt(files:ReadonlyMap<string,LocalEntry>,crs:4326|385
    if(crs===3857){if(Math.abs(x)>Math.PI*R||Math.abs(y)>Math.PI*R)throw Error("EPT coordinate outside Mercator domain");x=x/R*180/Math.PI;y=Math.atan(Math.sinh(y/R))*180/Math.PI}
    if(Math.abs(x)>180||Math.abs(y)>85||z< -12000||z>100000)throw Error("EPT coordinate outside preview domain");
    west=Math.min(west,x);east=Math.max(east,x);south=Math.min(south,y);north=Math.max(north,y);
-   if(n%step===0){const v=intensity?read(data,i*stride,intensity):0;if(!finite(v)||v<0||v>65535)throw Error("Invalid EPT intensity");points.push({longitude:x,latitude:y,height:z,intensity:v})}
+   if(n%step===0){const v=intensity?read(data,i*stride,intensity):0;if(!finite(v)||v<0||v>65535)throw Error("Invalid EPT intensity");const byte=(f:Dim|undefined)=>{const b=f?read(data,i*stride,f):0;if(!Number.isInteger(b)||b<0||b>255)throw Error("Invalid EPT class or return");return b};points.push({longitude:x,latitude:y,height:z,intensity:v,...(cls?{classification:byte(cls)}:{}),...(ret?{returnNumber:byte(ret)}:{})})}
   }
  }
  if(n!==count||east-west>180)throw Error("EPT incomplete or antimeridian crossing");

@@ -668,7 +668,7 @@ impl ProjectRead<'_> {
             }
             let org = self.tx.organization_id();
             transformation = Some(
-                crate::catalog::regional_crs::verify_regional_source(
+                crate::catalog::regional_crs::verify_regional_read(
                     self.tx.tx_mut(),
                     org,
                     self.project_id,
@@ -783,8 +783,9 @@ fn display_ctes(
     let (transform, area) = if let Some(datum) = datum {
         (datum.expression.clone(), datum.bounds)
     } else if let Some(edge) = transformation {
+        let expression = crate::catalog::regional_crs::profile_expression(edge, "geometry");
         (
-            crate::catalog::regional_crs::profile_expression(edge, "geometry"),
+            crate::catalog::regional_crs::guard_national_edge(edge, "geometry", expression),
             edge.geographic_bounds,
         )
     } else {
@@ -1337,6 +1338,34 @@ mod tests {
         assert_eq!((w, e), (-180.0, 180.0));
         assert!((n - WEB_MERCATOR_MAX_LATITUDE).abs() < 1e-9);
         assert!((s + WEB_MERCATOR_MAX_LATITUDE).abs() < 1e-9);
+    }
+
+    #[test]
+    fn national_vn2000_display_keeps_the_per_feature_vietnam_area_check() {
+        let envelope = "ST_MakeEnvelope(102.14, 8.33, 109.53, 23.4, 4326)";
+        // Every geographic node, the inner VN-2000 one included, is checked per feature.
+        let guard = "CASE WHEN ST_CoveredBy(";
+        let edge = ovg_core::crs::national_transformation(5899, 4326).unwrap();
+        let sql = display_ctes(Some(edge), None);
+        assert!(
+            sql.contains(envelope) && sql.contains("EPSG::6960"),
+            "{sql}"
+        );
+        assert!(
+            sql.contains(guard) && sql.contains("102.14,8.33,109.53,23.4,4756)"),
+            "{sql}"
+        );
+        let regional = reference_transformation(5899, 4326).unwrap();
+        assert!(!display_ctes(Some(regional), None).contains(guard));
+        let route = ovg_core::crs::crs_route(9212, 4326).unwrap();
+        let read = crate::catalog::regional_crs::VerifiedDatumRead {
+            expression:
+                "ST_TransformPipeline(geometry, 'urn:ogc:def:coordinateOperation:EPSG::6960', 4326)"
+                    .into(),
+            wire: route.to_wire(),
+            bounds: route.profile.geographic_bounds,
+        };
+        assert!(display_ctes(None, Some(&read)).contains(envelope));
     }
 }
 

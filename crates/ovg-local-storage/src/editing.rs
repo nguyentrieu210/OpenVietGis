@@ -5,6 +5,9 @@ use rusqlite::{params,OptionalExtension,Transaction,TransactionBehavior};
 use serde::{Serialize,Deserialize};
 use serde_json::{Value,json};
 use uuid::Uuid;
+/// Bounds of one edit command, which is one undo step.
+const MAX_STEP_EDITS:usize=32;
+const MAX_STEP_BYTES:usize=2*1024*1024;
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 struct Image{wkb:Vec<u8>,attributes:Value}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
@@ -83,27 +86,46 @@ impl LocalStore{
     Ok(json!({"id":id,"revision":revision,"geometry":ovg_spatial::to_geojson(&geometry.geometry),"attributes":img.attributes}).to_string())
  }
  pub fn commit_edit(&self,command:Uuid,edits:&[Edit])->Result<(),Error>{
-    if command.is_nil()||edits.is_empty()||edits.len()>32{return Err(Error::Invalid);}
     let mut db=self.lock()?;let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    Self::commit_in(&tx,command,edits)?;tx.commit()?;Ok(())
+ }
+ /// Attribute-only rewrite of many rows in one transaction: every row is saved or none is.
+ /// Geometry is kept. Rows are grouped into undo steps within the bounds of one edit command.
+ pub fn update_attributes_batch(&self,rows:Vec<(Uuid,u64,Value)>)->Result<(),Error>{
+    let mut db=self.lock()?;let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let (mut step,mut bytes)=(Vec::new(),0usize);
+    for (id,expected,attributes) in rows{
+      let (rev,img)=read(&tx,id)?;
+      if rev!=expected{return Err(Error::Conflict);}
+      let img=img.ok_or(Error::Conflict)?;
+      // The same size commit_in counts: the stored image plus the new one.
+      let n=2*img.wkb.len()+img.attributes.to_string().len()+attributes.to_string().len();
+      if step.len()==MAX_STEP_EDITS||(!step.is_empty()&&bytes+n>MAX_STEP_BYTES){Self::commit_in(&tx,Uuid::new_v4(),&std::mem::take(&mut step))?;bytes=0;}
+      bytes+=n;step.push(Edit{feature_id:id,expected_revision:rev,wkb:Some(img.wkb),attributes});
+    }
+    Self::commit_in(&tx,Uuid::new_v4(),&step)?;tx.commit()?;Ok(())
+ }
+ fn commit_in(tx:&Transaction<'_>,command:Uuid,edits:&[Edit])->Result<(),Error>{
+    if command.is_nil()||edits.is_empty()||edits.len()>MAX_STEP_EDITS{return Err(Error::Invalid);}
     if tx.query_row("SELECT 1 FROM ovg_edit_command WHERE command_id=?1",[command.to_string()],|r|r.get::<_,i32>(0)).optional()?.is_some(){return Err(Error::Reused);}
     let mut ids=std::collections::HashSet::new();let mut before=Vec::new();let mut after=Vec::new();let mut bytes=0usize;
     for e in edits{
       if !ids.insert(e.feature_id)||e.feature_id.is_nil(){return Err(Error::Invalid);}
-      let (rev,img)=read(&tx,e.feature_id)?;
+      let (rev,img)=read(tx,e.feature_id)?;
       if rev!=e.expected_revision{return Err(Error::Conflict);}
       if let Some(w)=&e.wkb{edit::validate(w).map_err(|_|Error::Invalid)?;}
       bytes+=img.as_ref().map_or(0,|i|i.wkb.len()+i.attributes.to_string().len())+e.wkb.as_ref().map_or(0,Vec::len)+e.attributes.to_string().len();
-      if bytes>2*1024*1024{return Err(Error::Limit);}
+      if bytes>MAX_STEP_BYTES{return Err(Error::Limit);}
       before.push(Change{id:e.feature_id,image:img});
       let m=Mutation{operation_id:Uuid::new_v4(),feature_id:e.feature_id,expected_revision:rev,wkb:e.wkb.clone(),attributes:e.attributes.clone()};
-      Self::apply_in(&tx,&m)?;
-      after.push(Change{id:e.feature_id,image:read(&tx,e.feature_id)?.1});
+      Self::apply_in(tx,&m)?;
+      after.push(Change{id:e.feature_id,image:read(tx,e.feature_id)?.1});
     }
     tx.execute("INSERT INTO ovg_edit_command(command_id) VALUES(?1)",[command.to_string()])?;
     tx.execute("DELETE FROM ovg_edit_history WHERE applied=0",[])?;
     tx.execute("INSERT INTO ovg_edit_history(command_id,before_json,after_json,applied) VALUES(?1,?2,?3,1)",params![command.to_string(),serde_json::to_string(&before).map_err(|_|Error::Invalid)?,serde_json::to_string(&after).map_err(|_|Error::Invalid)?])?;
     tx.execute("DELETE FROM ovg_edit_history WHERE seq NOT IN (SELECT seq FROM ovg_edit_history ORDER BY seq DESC LIMIT 64)",[])?;
-    tx.commit()?;Ok(())
+    Ok(())
  }
  /// Replace geometry without changing attributes, geometry type or optimistic revision.
  pub fn replace_geometry_json(&self,id:Uuid,expected:u64,geometry:&Value)->Result<(),Error>{

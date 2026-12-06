@@ -7,6 +7,7 @@ use std::{collections::BTreeSet,fs::{self,File},io::Read,path::PathBuf};
 use tauri::{Manager,State,WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
+#[path="photo_products.rs"] pub mod photo_products;
 
 #[derive(Debug,Serialize)]
 pub struct Inventory{
@@ -749,7 +750,7 @@ pub async fn desktop_photo_export_products(window:WebviewWindow,host:State<'_,Ho
  let Some(folder)=app.dialog().file().blocking_pick_folder()else{return Ok(None);};
  let parent=folder.into_path().map_err(|_|"INVALID_EXPORT")?.canonicalize().map_err(|_|"INVALID_EXPORT")?;
  let dest=parent.join(format!("OpenVietGIS-{}",product_id));
- if dest.exists()||parent.starts_with(&project){return Err("INVALID_EXPORT");}
+ if dest.exists()||parent.starts_with(project.canonicalize().map_err(|_|"INVALID_EXPORT")?){return Err("INVALID_EXPORT");}
  let stage=tempfile::Builder::new().prefix(".photo-export-").tempdir_in(&parent).map_err(|_|"STORAGE_UNAVAILABLE")?;
  let stop=||job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err();
  let g=ortho::Grid{origin_x:p.grid.origin_x,origin_y:p.grid.origin_y,gsd:p.grid.gsd,width:p.grid.width,height:p.grid.height};
@@ -957,3 +958,5 @@ pub(crate) fn model_source(project:&std::path::Path,product_id:Uuid,cancel:&Atom
 }
 /// A model job must not start beside a photo job: both can need gigabytes of RAM.
 pub(crate) fn job_running()->bool{active().lock().map_or(true,|s|s.is_some())}
+#[path="photo_georef.rs"]
+pub(crate) mod georef;

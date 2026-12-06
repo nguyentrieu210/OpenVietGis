@@ -68,6 +68,17 @@ impl Export {
                 &self.features,
                 Profile::Connector(&self.geometry_family),
             )?,
+            "flatgeobuf" | "geoparquet" => {
+                let format = if self.format == "flatgeobuf" {
+                    ovg_formats::Format::FlatGeobuf
+                } else {
+                    ovg_formats::Format::GeoParquet
+                };
+                let bytes =
+                    ovg_formats::write(format, &self.layer_name, &self.table()?, self.crs_code)
+                        .map_err(|e| invalid(e.message))?;
+                out.write_all(&bytes)?;
+            }
             _ => return Err(invalid("Unsupported connector export format.")),
         }
         out.flush()?;
@@ -80,6 +91,36 @@ impl Export {
             return Err(invalid("Geometry disagrees with layer family."));
         }
         Ok(geom)
+    }
+    /// Mapped attributes plus the feature ID, so files can be matched back to the layer.
+    fn table(&self) -> Result<Vec<ovg_formats::Feature>, WorkerError> {
+        if self
+            .field_mappings
+            .iter()
+            .any(|m| m.output_name == "ovg_feature_id")
+        {
+            return Err(invalid(
+                "Output field name ovg_feature_id is reserved for the feature ID.",
+            ));
+        }
+        self.features
+            .iter()
+            .map(|f| {
+                self.geometry(f)?;
+                let geometry = ovg_formats::Geometry::from_geojson(&f["geometry"])
+                    .ok_or_else(|| invalid("Invalid two-dimensional geometry."))?;
+                let mut properties = serde_json::Map::new();
+                properties.insert("ovg_feature_id".into(), f["feature_id"].clone());
+                for m in &self.field_mappings {
+                    let value = f["attributes"].get(&m.field_id).cloned();
+                    properties.insert(m.output_name.clone(), value.unwrap_or(Value::Null));
+                }
+                Ok(ovg_formats::Feature {
+                    geometry,
+                    properties,
+                })
+            })
+            .collect()
     }
     fn geojson(&self, out: &mut impl Write) -> Result<(), WorkerError> {
         out.write_all(codec::GEOJSON_HEAD.as_bytes())?;
@@ -145,6 +186,41 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code, Some("CAD_COORDINATE_LIMIT"));
+    }
+
+    #[test]
+    fn flatgeobuf_keeps_native_crs_and_mapped_attributes() {
+        let polygon = json!({"type":"Polygon","coordinates":[[[0,0],[0,4],[4,4],[0,0]]]});
+        let dir = std::env::temp_dir().join(format!("ovg-fgb-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("out.fgb");
+        layer("flatgeobuf", polygon.clone()).write(&path).unwrap();
+        let back = ovg_formats::read(
+            ovg_formats::Format::FlatGeobuf,
+            &std::fs::read(&path).unwrap(),
+            None,
+            ovg_formats::Limits::DESKTOP,
+        )
+        .unwrap();
+        // A mapped field may not replace the injected feature ID.
+        let mut clash = layer("flatgeobuf", polygon.clone());
+        clash.field_mappings[0].output_name = "ovg_feature_id".into();
+        assert!(clash
+            .write(&dir.join("clash.fgb"))
+            .unwrap_err()
+            .message
+            .contains("reserved"));
+        // GeoParquet is WGS 84 only; the route reprojects or refuses before this point.
+        let err = layer("geoparquet", polygon)
+            .write(&dir.join("out.parquet"))
+            .unwrap_err();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(err.message.contains("WGS84"), "{}", err.message);
+        assert_eq!(back.epsg, Some(5899));
+        let f = &back.features[0];
+        assert_eq!(f.geometry.to_geojson()["type"], "Polygon");
+        assert_eq!(f.properties["geom"], "O'Brien");
+        assert_eq!(f.properties["ovg_feature_id"], "p1");
     }
 
     #[test]

@@ -137,6 +137,10 @@ pub enum Command {
     Recover {
         operation: Uuid,
     },
+    /// Explicit retry of an uncertain intent with its exact stored bytes and operation ID.
+    Resend {
+        operation: Uuid,
+    },
     /// Close this view without revoking the native persisted authorization.
     Close {},
     /// Explicitly revoke this credential generation and close the view.
@@ -338,7 +342,8 @@ impl Command {
             | Self::Inspect { operation }
             | Self::Discard { operation }
             | Self::Send { operation }
-            | Self::Recover { operation } => !operation.is_nil(),
+            | Self::Recover { operation }
+            | Self::Resend { operation } => !operation.is_nil(),
             Self::Queue { intent } => intent.valid(),
             Self::ReplaceConflict {
                 operation,
@@ -525,6 +530,25 @@ pub enum Data {
     Done {},
     Closed {},
 }
+impl Data {
+    /// Outcomes of a write that already committed locally or on the server. They carry no protected
+    /// feature content, so the post-dispatch authority recheck may lock the view but must not hide them.
+    fn durable(&self) -> bool {
+        matches!(
+            self,
+            Self::WorkbenchSaved { .. }
+                | Self::WorkbenchQueued { .. }
+                | Self::RecoveryDraftSaved { .. }
+                | Self::RecoveryDraftQueued { .. }
+                | Self::Queued { .. }
+                | Self::Pulled { .. }
+                | Self::SyncStepped { .. }
+                | Self::SyncTicked { .. }
+                | Self::Done {}
+                | Self::Closed {}
+        )
+    }
+}
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Outcome {
@@ -646,10 +670,14 @@ pub fn serve<Rd: Read, Wr: Write, H: Handler>(
             outcome,
         };
         let mut bytes = encode(&reply)?;
-        if matches!(reply.outcome, Outcome::Ok { .. }) {
+        if let Outcome::Ok { data } = &reply.outcome {
+            // The recheck still runs (and locks the view), but a committed write is reported as done:
+            // turning it into `locked` would invite the user to redo work that is already durable.
             if let Err(error) = handler.before_response() {
-                reply.outcome = Outcome::Error { code: error.into() };
-                bytes = encode(&reply)?;
+                if !data.durable() {
+                    reply.outcome = Outcome::Error { code: error.into() };
+                    bytes = encode(&reply)?;
+                }
             }
         }
         write_encoded(writer, &bytes)?;
@@ -1427,6 +1455,12 @@ impl<T: HumanTransport, C: HostClock> Handler for BoundWorkspace<T, C> {
                 self.owner()?.recover(&id)?;
                 Ok(Data::Done {})
             }
+            Command::Resend { operation } => {
+                self.stored_intent(operation)?;
+                let id = self.operation(operation);
+                self.owner()?.resend(&id)?;
+                Ok(Data::Done {})
+            }
             Command::Close {} => {
                 self.coordinator.take().ok_or(Error::Locked)?;
                 Ok(Data::Closed {})
@@ -1470,10 +1504,17 @@ mod tests {
         dispatched: usize,
         revoked_after_read: bool,
         huge_reply: bool,
+        queued: bool,
+        rechecked: usize,
     }
     impl Handler for Probe {
         fn dispatch(&mut self, _: Command) -> R<Data> {
             self.dispatched += 1;
+            if self.queued {
+                return Ok(Data::Queued {
+                    operation: Uuid::from_u128(7),
+                });
+            }
             Ok(Data::Feature {
                 feature: Some(Feature {
                     feature_id: "f1".into(),
@@ -1488,6 +1529,7 @@ mod tests {
             })
         }
         fn before_response(&mut self) -> R<()> {
+            self.rechecked += 1;
             if self.revoked_after_read {
                 Err(Error::Locked)
             } else {
@@ -1566,6 +1608,26 @@ mod tests {
         assert!(!String::from_utf8(output)
             .unwrap()
             .contains("protected-survey-value"));
+    }
+    #[test]
+    fn durable_write_is_reported_even_when_the_lease_lapses_before_the_reply() {
+        let input = request(json!({"kind":"pull"}), 1);
+        let mut output = Vec::new();
+        let mut handler = Probe {
+            queued: true,
+            revoked_after_read: true,
+            ..Probe::default()
+        };
+        serve(&mut Cursor::new(&input), &mut output, &mut handler).unwrap();
+        assert_eq!(
+            handler.rechecked, 1,
+            "the recheck still runs and locks the view"
+        );
+        let value: Value = serde_json::from_slice(&output[4..]).unwrap();
+        assert_eq!(
+            value["outcome"],
+            json!({"status":"ok","data":{"kind":"queued","operation":Uuid::from_u128(7)}})
+        );
     }
     #[test]
     fn edit_profile_rejects_scope_injection_deletes_bad_coordinates_and_limits() {

@@ -11,12 +11,9 @@ fn run() -> Result<(), ()> {
     platform::verify_pipes().map_err(|_| ())?;
     let mut input = io::stdin().lock();
     let profile = EnrollmentProfile::configured();
-    // Public build identity only, no vault/auth/credential access. Parent
-    // validates this through a bounded inherited pipe before using the child.
-    if mode == "--profile-info" && args.len() == 2 {
+    // One bounded public answer over the inherited pipe, then exit.
+    let info = |bytes: Vec<u8>| -> Result<(), ()> {
         use std::io::Write;
-        let identity = profile.map_err(|_| ())?.identity();
-        let bytes = serde_json::to_vec(&identity).map_err(|_| ())?;
         if bytes.len() > 1024 {
             return Err(());
         }
@@ -25,7 +22,18 @@ fn run() -> Result<(), ()> {
             .write_all(&(bytes.len() as u32).to_be_bytes())
             .map_err(|_| ())?;
         output.write_all(&bytes).map_err(|_| ())?;
-        return output.flush().map_err(|_| ());
+        output.flush().map_err(|_| ())
+    };
+    // Public build identity only, no vault/auth/credential access. Parent
+    // validates this through a bounded inherited pipe before using the child.
+    if mode == "--profile-info" && args.len() == 2 {
+        let identity = profile.map_err(|_| ())?.identity();
+        return info(serde_json::to_vec(&identity).map_err(|_| ())?);
+    }
+    // The enrolled device ID only, so a fresh login keeps the server's device allowlist entry.
+    if mode == "--device-info" && args.len() == 2 {
+        let device = vault::registered_device(&profile.map_err(|_| ())?).map_err(|_| ())?;
+        return info(serde_json::to_vec(&device).map_err(|_| ())?);
     }
     let workspace = match mode {
         "--enroll" if args.len() == 2 => {
