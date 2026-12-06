@@ -50,9 +50,9 @@
 .qgis-toolrow{min-width:0;align-items:center}
 .qgis-toolrow.dock-target,.qgis-floating-palette.dock-target{outline:2px solid var(--ovg-ui-line);outline-offset:-2px;background:var(--ovg-wb-chrome)}
 .qgis-tools-actions{display:flex;align-items:center;gap:2px;margin-left:auto;flex:0 0 auto;padding-left:5px;border-left:1px solid var(--ovg-ui-line)}
-.qgis-tools-actions button{height:25px;width:26px;min-height:25px!important;border:1px solid transparent!important;background:transparent!important;border-radius:4px;color:var(--ovg-ui-ink)!important;padding:0!important;font-size:16px!important}
-.qgis-tools-actions button:hover:not(:disabled){background:var(--ovg-wb-hover)!important;border-color:var(--ovg-ui-line)!important}
-.qgis-tools-actions button:disabled{opacity:.35}
+.qgis-tools-actions>.qgis-tools-action{height:25px;width:26px;min-height:25px!important;border:1px solid transparent!important;background:transparent!important;border-radius:4px;color:var(--ovg-ui-ink)!important;padding:0!important;font-size:16px!important}
+.qgis-tools-actions>.qgis-tools-action:hover:not(:disabled){background:var(--ovg-wb-hover)!important;border-color:var(--ovg-ui-line)!important}
+.qgis-tools-actions>.qgis-tools-action:disabled{opacity:.35}
 .qgis-tool-drop{pointer-events:none;flex:0 0 auto}
 .qgis-floating-tools-layer{position:absolute;inset:0;z-index:23;pointer-events:none;overflow:hidden}
 .qgis-floating-palette{position:absolute;pointer-events:auto;display:flex;flex-direction:column;width:max-content;max-width:min(680px,calc(100% - 12px));max-height:calc(100% - 12px);box-sizing:border-box;border:1px solid var(--ovg-ui-line);border-radius:6px;background:var(--ovg-wb-chrome);box-shadow:0 5px 18px var(--ovg-wb-shadow-ink);overflow:hidden}
@@ -177,7 +177,9 @@ html[data-ovg-icons=large] .qgis-toolrow .qgis-icon-button svg{width:24px;height
  .qgis-studio .core-ribbon{overflow-x:auto;overflow-y:hidden;max-width:100%;scrollbar-width:thin}
  .qgis-studio .core-ribbon-group{flex:none}
  .qgis-studio .qgis-toolrow{max-width:100%;overflow-x:auto}
- .qgis-studio .qgis-table header{flex-wrap:wrap}
+ /* One scrolling action row: wrapping pushed every record off a phone screen; the column picker sits outside it. */
+ .qgis-studio .qgis-table header{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+ .qgis-studio .qgis-table header>*{flex:none}
  .qgis-studio .qgis-map-region{min-width:0}
 }
 @media(prefers-reduced-motion:reduce){

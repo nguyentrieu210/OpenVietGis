@@ -96,3 +96,5 @@
 
 /* Keep the single managed checkpoint owner mounted across drawer switches. */
 .studio-diagnostics[hidden]{display:none!important;}
+/* The shared toolbar sizes its own icon actions to 26px; this host text action keeps its label. */
+.ovg-studio .studio-global-toolbar .qgis-tools-actions>.studio-ribbon-more{width:auto;min-width:0;height:25px;padding:0 8px;white-space:nowrap;font-size:12px;line-height:1}
