@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {desktop,unified,nativeProviders,type ProcessingRef,type ProcessingOp,type ProcessingCapability,type ProcessingRequest,type ProcessingResult} from "../platform/desktop";
 import {addProcessingRefs,maxProcessingFeatures,processingRequest,processingSignature,supportsGroupField,validateProcessingRequest} from "./processing-form";
 import {analysisTool} from "../workbenches/features/platform/processing-request";
+import {EXCHANGE_CRS} from "../crs-display";
 
 /** One panel, two native stores: the advanced SQLite store and GeoPackage projects. */
 export type ProcessingBackend={
@@ -11,6 +12,8 @@ export type ProcessingBackend={
  cancel:(requestId:string)=>Promise<void>;
  /** Feature rows of the active layer, for adding a whole layer to A or B. */
  layerFeatures?:()=>Promise<ProcessingRef[]>;
+ /** GeoPackage projects: the active layer and each layer's name and storage CRS, for Reproject (SPEC 101). */
+ layers?:{active:string;info:(key:string)=>{name:string;crs:number}|undefined};
 };
 export const unifiedProcessing=(handle:string,revision:string):ProcessingBackend=>({
  key:handle,
@@ -18,12 +21,13 @@ export const unifiedProcessing=(handle:string,revision:string):ProcessingBackend
  run:(request,publish,id)=>unified.process(handle,revision,request,publish,id),
  cancel:id=>nativeProviders.cancel(id),
 });
-export const localProcessing=(root:string,revision:string,layerFeatures?:()=>Promise<ProcessingRef[]>):ProcessingBackend=>({
+export const localProcessing=(root:string,revision:string,layerFeatures?:()=>Promise<ProcessingRef[]>,layers?:ProcessingBackend["layers"]):ProcessingBackend=>({
  key:root,
  registry:()=>desktop.processingRegistry(),
  run:async(request,publish,id)=>({...await desktop.process(root,request,publish,id),revision}),
  cancel:id=>nativeProviders.cancel(id),
  layerFeatures,
+ layers,
 });
 
 const knownOperations: ProcessingOp[]=["buffer","clip","union","intersect","intersection","difference","dissolve","spatial_join","reproject"];
@@ -38,6 +42,7 @@ export default function ProcessingPanel({backend,revision,picked,onPreview,onCom
  const [name,setName]=useState("Processing result"),[distance,setDistance]=useState("100"),[field,setField]=useState(""),[values,setValues]=useState<Record<string,string>>({});
  const [preview,setPreview]=useState<{value:ProcessingResult;signature:string}|null>(null);
  const [error,setError]=useState(""),[job,setJob]=useState<string|null>(null);
+ const [whole,setWhole]=useState<string|null>(null),[progress,setProgress]=useState<{done:number;total:number}|null>(null);
  const active=useRef<{id:string;signature:string}|null>(null),live=useRef(true);
  const backendRef=useRef(backend);backendRef.current=backend;
 
@@ -46,11 +51,17 @@ export default function ProcessingPanel({backend,revision,picked,onPreview,onCom
  const cap=available.find(c=>c.id===op);
  const groupField=supportsGroupField(cap);
  const tool=analysisTool(op);
- const request=processingRequest(op,left,right,name,distance,groupField?field:"",values);
+ // SPEC 101 Reproject: one source layer (whole or selection), named "<source> (EPSG:<target>)".
+ const reproject=op==="reproject";
+ const source=reproject?whole??left[0]?.layer:undefined;
+ const sourceInfo=source?backend.layers?.info(source):undefined;
+ const target=Number(values.target_srid)||0;
+ const reprojectName=reproject&&sourceInfo&&target?sourceInfo.name+" (EPSG:"+target+")":null;
+ const request=processingRequest(op,left,right,reprojectName??name,distance,groupField?field:"",values,reproject?whole??undefined:undefined);
  const signature=processingSignature(backend.key,revision,request);
  const signatureRef=useRef(signature);
  signatureRef.current=signature;
- const invalid=validateProcessingRequest(request,cap);
+ const invalid=validateProcessingRequest(request,cap)??(reproject&&sourceInfo?.crs===target?"CRS đích trùng CRS của lớp nguồn.":null);
  const max=maxProcessingFeatures(cap);
  const canPublish=!!preview&&preview.signature===signature&&preview.value.revision===revision&&preview.value.count>0;
 
@@ -74,6 +85,15 @@ export default function ProcessingPanel({backend,revision,picked,onPreview,onCom
  },[backend.key]);
 
  useEffect(()=>{
+  let off=()=>{},current=true;
+  try{
+   void desktop.onProcessingProgress(p=>{if(active.current?.id===p.request_id)setProgress({done:p.done,total:p.total})})
+    .then(u=>{if(current)off=u;else u()},()=>{});
+  }catch{/* No native host: no progress events. */}
+  return()=>{current=false;off()};
+ },[]);
+
+ useEffect(()=>{
   const old=active.current;
   if(old&&old.signature!==signature){
    active.current=null;
@@ -90,7 +110,7 @@ export default function ProcessingPanel({backend,revision,picked,onPreview,onCom
   const id=crypto.randomUUID();
   const currentSignature=signature;
   active.current={id,signature:currentSignature};
-  setJob(id);setError("");
+  setJob(id);setError("");setProgress(null);
   try{
    const result=await backend.run(request,publish,id);
    if(!live.current||signatureRef.current!==currentSignature)return;
@@ -107,16 +127,20 @@ export default function ProcessingPanel({backend,revision,picked,onPreview,onCom
   finally{
    if(active.current?.id===id){
     active.current=null;
-    if(live.current)setJob(null);
+    if(live.current){setJob(null);setProgress(null)}
    }
   }
  };
  const add=(side:"left"|"right",rows:ProcessingRef[])=>{
   if(job)return;
+  if(side==="left")setWhole(null);
   (side==="left"?setLeft:setRight)(items=>addProcessingRefs(items,rows,max));
  };
  const addLayer=(side:"left"|"right")=>{
-  const read=backend.layerFeatures;if(!read||job)return;
+  if(job)return;
+  // Reproject streams the whole layer on the host: no 128-feature list.
+  if(reproject&&side==="left"&&backend.layers){setLeft([]);setWhole(backend.layers.active);return}
+  const read=backend.layerFeatures;if(!read)return;
   setError("");
   void read().then(rows=>{if(live.current)add(side,rows)}).catch(e=>{if(live.current)setError(String(e))});
  };
@@ -124,21 +148,21 @@ export default function ProcessingPanel({backend,revision,picked,onPreview,onCom
  const noRight=op==="buffer"||op==="dissolve"||op==="reproject"||!!tool&&!tool.overlay;
 
  return <details open={open}><summary>Processing Engine cục bộ</summary>
- <p>Chọn đối tượng trên bản đồ{backend.layerFeatures?" hoặc thêm cả lớp đang làm việc":""} rồi đưa vào tập A/B. Tối đa {max} đối tượng mỗi tập. Kết quả tạo lớp mới, không sửa nguồn; không nằm trong Undo tương tác.</p>
+ <p>Chọn đối tượng trên bản đồ{backend.layerFeatures?" hoặc thêm cả lớp đang làm việc":""} rồi đưa vào tập A/B. Tối đa {max} đối tượng mỗi tập{reproject&&backend.layers?"; Reproject nhận cả lớp, không giới hạn số đối tượng":""}. Kết quả tạo lớp mới, không sửa nguồn; không nằm trong Undo tương tác.</p>
  <label>Thuật toán
   <select aria-label="Thuật toán" value={op} disabled={!!job||!available.length}
-   onChange={e=>{setOp(e.target.value as ProcessingOp);setRight([]);setValues({})}}>
+   onChange={e=>{setOp(e.target.value as ProcessingOp);setRight([]);setValues({});setWhole(null)}}>
    {listed.map(c=><option key={c.id} value={c.id} disabled={!c.enabled}>{c.name??c.id}{c.enabled?"":" · "+(c.reason??"chưa hỗ trợ")}</option>)}
   </select>
  </label>
  {!available.length&&<p role="status">Chưa có thuật toán xử lý được Native Host xác nhận hỗ trợ.</p>}
  {cap&&<p>{cap.input} · {cap.coordinate_model}</p>}
- <button disabled={!!job||!picked||left.length>=max} onClick={()=>picked&&add("left",[picked])}>Thêm vào A ({left.length})</button>
+ <button disabled={!!job||!picked||left.length>=max} onClick={()=>picked&&add("left",[picked])}>Thêm vào A ({whole?"cả lớp":left.length})</button>
  <button disabled={!!job||!picked||right.length>=max||noRight} onClick={()=>picked&&add("right",[picked])}>Thêm vào B ({right.length})</button>
- {backend.layerFeatures&&<><button disabled={!!job||left.length>=max} onClick={()=>addLayer("left")}>Thêm cả lớp vào A</button>
+ {backend.layerFeatures&&<><button disabled={!!job||(!reproject&&left.length>=max)} onClick={()=>addLayer("left")}>Thêm cả lớp vào A</button>
   <button disabled={!!job||right.length>=max||noRight} onClick={()=>addLayer("right")}>Thêm cả lớp vào B</button></>}
- <button disabled={!!job} onClick={()=>{setLeft([]);setRight([])}}>Xóa lựa chọn</button>
- <ul>{[...left.map((v,i)=>({v,i,side:"A"})),...right.map((v,i)=>({v,i,side:"B"}))].map(({v,i,side})=>
+ <button disabled={!!job} onClick={()=>{setLeft([]);setRight([]);setWhole(null)}}>Xóa lựa chọn</button>
+ <ul>{whole&&<li>A · cả lớp {sourceInfo?.name??whole}</li>}{[...left.map((v,i)=>({v,i,side:"A"})),...right.map((v,i)=>({v,i,side:"B"}))].map(({v,i,side})=>
   <li key={side+i}>{side} · {v.layer.slice(0,8)} / {v.feature.slice(0,8)}
    <button disabled={!!job} onClick={()=>(side==="A"?setLeft:setRight)(xs=>xs.filter((_,n)=>n!==i))}>Bỏ</button>
   </li>)}</ul>
@@ -158,13 +182,21 @@ export default function ProcessingPanel({backend,revision,picked,onPreview,onCom
  {groupField&&<label>Trường nhóm (để trống: gộp tất cả)
   <input value={field} disabled={!!job} maxLength={128} onChange={e=>setField(e.target.value)}/>
  </label>}
- <label>Tên lớp kết quả <input value={name} disabled={!!job} maxLength={256} onChange={e=>setName(e.target.value)}/></label>
+ {reproject&&<label>CRS đích
+  <select aria-label="CRS đích" value={values.target_srid??""} disabled={!!job} onChange={e=>setValues({target_srid:e.target.value})}>
+   <option value="" disabled>Chọn CRS đích</option>
+   {EXCHANGE_CRS.filter(c=>c.code!==sourceInfo?.crs).map(c=><option key={c.code} value={c.code}>EPSG:{c.code} · {c.label}</option>)}
+  </select>
+ </label>}
+ {reproject?<p>Tên lớp mới: {reprojectName??"<lớp nguồn> (EPSG:<mã>)"}</p>
+  :<label>Tên lớp kết quả <input value={name} disabled={!!job} maxLength={256} onChange={e=>setName(e.target.value)}/></label>}
  {invalid&&<p role="status">{invalid}</p>}
  <button disabled={!!job||!!invalid} onClick={()=>void execute(false)}>Xem trước</button>
  <button disabled={!!job||!!invalid||!canPublish} onClick={()=>{
   if(window.confirm("Tạo lớp kết quả mới? Giữ nguyên các lớp nguồn."))void execute(true);
  }}>Tạo lớp kết quả</button>
  {job&&<button onClick={cancel}>Hủy tác vụ</button>}
+ {job&&progress&&<p role="status">Đã xử lý {progress.done}/{progress.total} đối tượng.</p>}
  {preview&&preview.signature===signature&&<p>{preview.value.count} đối tượng kết quả ở revision {preview.value.revision}.</p>}
  {error&&<p role="alert">{error}</p>}
  </details>;

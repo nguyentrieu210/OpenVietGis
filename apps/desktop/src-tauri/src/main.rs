@@ -545,6 +545,12 @@ fn desktop_processing_registry(window:WebviewWindow)->Reply<Value>{
 async fn desktop_process(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,request:local_processing::Request,publish:bool,request_id:Uuid)->Reply<Value>{
     trusted(&window)?;
     let read=ReadPermit::acquire(request_id)?;
+    if request.operation==ovg_mobile_engine::AlgorithmId::Reproject{
+        // SPEC 101 FR-009: whole layers stream page by page; progress is keyed by the request id.
+        let w=window.clone();
+        let progress=move|done:u64,total:u64|{let _=w.emit("desktop-processing-progress",serde_json::json!({"request_id":request_id,"done":done,"total":total}));};
+        return run(window,host.inner().clone(),move|h|Ok(h.reproject(handle,&request,publish,&read.token.flag,&progress))).await?;
+    }
     run(window,host.inner().clone(),move|h|h.process(handle,request,publish,&read.token.flag)).await
 }
 fn main(){

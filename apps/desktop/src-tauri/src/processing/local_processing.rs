@@ -73,6 +73,9 @@ pub struct Request {
     #[serde(default)]
     pub parameters: Map<String, Value>,
     pub name: String,
+    /// Reproject only: every feature of this layer (`root` or a layer UUID) instead of set A (SPEC 101 FR-009).
+    #[serde(default)]
+    pub layer: Option<String>,
 }
 impl Request {
     pub fn validate(&self) -> R<()> {
@@ -80,10 +83,13 @@ impl Request {
         if name.is_empty() || name.len() > 256 {
             return Err("INVALID_LAYER_NAME");
         }
-        if self.left.is_empty() || self.left.len() > MAX_FEATURES || self.right.len() > MAX_FEATURES {
+        if (self.left.is_empty() && self.layer.is_none()) || self.left.len() > MAX_FEATURES || self.right.len() > MAX_FEATURES {
             return Err("PROCESSING_INPUT_LIMIT");
         }
-        if self.left.iter().chain(&self.right).any(|r| r.layer.is_empty() || r.layer.len() > 36) {
+        if self.layer.is_some() && (self.operation != AlgorithmId::Reproject || !self.left.is_empty()) {
+            return Err("INVALID_LAYER");
+        }
+        if self.left.iter().chain(&self.right).map(|r| &r.layer).chain(&self.layer).any(|l| l.is_empty() || l.len() > 36) {
             return Err("INVALID_LAYER");
         }
         if self.field.as_ref().is_some_and(|f| f.is_empty() || f.len() > 128 || f.chars().any(char::is_control)) {
@@ -100,7 +106,7 @@ impl Request {
     /// Buffer, dissolve and the unary analysis tools read set A only; a stray set B would reach the
     /// metric buffer in degrees or be ignored silently.
     fn single_input(&self) -> bool {
-        matches!(self.operation, AlgorithmId::Buffer | AlgorithmId::Dissolve) || (analysis(self.operation) && !self.operation.requires_overlay())
+        matches!(self.operation, AlgorithmId::Buffer | AlgorithmId::Dissolve | AlgorithmId::Reproject) || (analysis(self.operation) && !self.operation.requires_overlay())
     }
     /// Canonical engine parameters. Analysis tools take only `parameters`; R008 tools only `distance`/`field`.
     fn parameters(&self) -> R<Value> {
@@ -110,12 +116,14 @@ impl Request {
         if self.operation != AlgorithmId::Dissolve && self.field.is_some() {
             return Err("UNEXPECTED_FIELD");
         }
+        if self.operation == AlgorithmId::Reproject {
+            return Ok(json!({"target_srid": self.reproject_target()?}));
+        }
         if !analysis(self.operation) {
             if !self.parameters.is_empty() {
                 return Err("UNEXPECTED_PARAMETERS");
             }
             return match self.operation {
-                AlgorithmId::Reproject => Err("CANONICAL_WGS84_STORAGE"),
                 op if !LEGACY.contains(&op) => Err("DESKTOP_PARAMETERS_UNSUPPORTED"),
                 AlgorithmId::Buffer => {
                     let d = self.distance.filter(|d| d.is_finite() && *d > 0.).ok_or("INVALID_DISTANCE")?;
@@ -130,16 +138,22 @@ impl Request {
         }
         ovg_processing::registry::validate_algorithm_parameters(self.operation, &self.parameters).map_err(|_| "INVALID_PARAMETERS")
     }
+    /// Reproject takes exactly `target_srid`, a Desktop layer storage CRS (SPEC 101 FR-001).
+    pub fn reproject_target(&self) -> R<u32> {
+        let code = self.parameters.get("target_srid").and_then(Value::as_u64).and_then(|c| u32::try_from(c).ok());
+        code.filter(|c| self.parameters.len() == 1 && ovg_mobile_engine::crs::is_layer_crs(*c)).ok_or("INVALID_TARGET_CRS")
+    }
 }
 
-/// The shared registry, marked with what this WGS84-only store can persist.
+/// The shared registry, marked with what the GeoPackage project store can persist: all 31 tools.
 pub fn registry() -> Value {
     Value::Array(
         ovg_mobile_engine::algorithm_registry()
             .into_iter()
             .map(|a| {
-                let enabled = LEGACY.contains(&a.id) || analysis(a.id);
+                let enabled = LEGACY.contains(&a.id) || analysis(a.id) || a.id == AlgorithmId::Reproject;
                 let model = match a.id {
+                    AlgorithmId::Reproject => "Whole layer or selection through the shared national route (EPSG:6960 for VN-2000, about 1 m); every vertex checked against the area of use; result stored in the target CRS",
                     AlgorithmId::Buffer => "EPSG:3857 projected metres (not ground distance), at most 10 km",
                     id if analysis(id) => "EPSG:4326 planar; lengths, tolerances and distances in degrees, not metres",
                     _ => "EPSG:4326 planar XY",
@@ -150,9 +164,7 @@ pub fn registry() -> Value {
                     "parameters_schema": a.parameters_schema, "max_features": MAX_FEATURES,
                     "coordinate_model": model,
                 });
-                if a.id == AlgorithmId::Reproject {
-                    v["reason"] = json!("CANONICAL_WGS84_STORAGE");
-                } else if !enabled {
+                if !enabled {
                     v["reason"] = json!("DESKTOP_PARAMETERS_UNSUPPORTED");
                 }
                 v
@@ -186,6 +198,10 @@ fn as_inputs(rows: Vec<Output>) -> R<Vec<Input>> {
 /// Runs one registry algorithm on canonical WGS84 inputs and returns WGS84 rows.
 pub fn execute(req: &Request, left: &[Input], right: &[Input], cancel: &AtomicBool) -> R<Vec<Output>> {
     let params = req.parameters()?;
+    if req.operation == AlgorithmId::Reproject {
+        // Streamed by `Host::reproject`, never through the 128-feature engine.
+        return Err("REPROJECT_STREAMED");
+    }
     if req.single_input() && !right.is_empty() {
         return Err("UNEXPECTED_OVERLAY");
     }
@@ -285,7 +301,7 @@ mod tests {
         Input { id: id.into(), wkb: ovg_mobile_engine::edit::draft("polygon", &xy).unwrap(), attributes: attrs }
     }
     fn req(operation: AlgorithmId) -> Request {
-        Request { operation, left: vec![], right: vec![], distance: None, field: None, parameters: Map::new(), name: "result".into() }
+        Request { operation, left: vec![], right: vec![], distance: None, field: None, parameters: Map::new(), name: "result".into(), layer: None }
     }
     fn with(operation: AlgorithmId, parameters: Value) -> Request {
         Request { parameters: parameters.as_object().unwrap().clone(), ..req(operation) }
@@ -358,7 +374,20 @@ mod tests {
     fn rejects_unpersistable_and_mismatched_requests() {
         let c = AtomicBool::new(false);
         let a = [square("a", 106., 10., 0.02, json!({}))];
-        assert_eq!(execute(&req(AlgorithmId::Reproject), &a, &[], &c).unwrap_err(), "CANONICAL_WGS84_STORAGE");
+        assert_eq!(execute(&req(AlgorithmId::Reproject), &a, &[], &c).unwrap_err(), "INVALID_TARGET_CRS");
+        assert_eq!(execute(&with(AlgorithmId::Reproject, json!({"target_srid": 5897})), &a, &[], &c).unwrap_err(), "REPROJECT_STREAMED");
+        for bad in [json!({"target_srid": 2154}), json!({"target_srid": 5897, "x": 1}), json!({"target_srid": "5897"})] {
+            assert_eq!(with(AlgorithmId::Reproject, bad).reproject_target().unwrap_err(), "INVALID_TARGET_CRS");
+        }
+        assert_eq!(with(AlgorithmId::Reproject, json!({"target_srid": 32648})).reproject_target(), Ok(32648));
+        let mut whole = with(AlgorithmId::Reproject, json!({"target_srid": 5897}));
+        whole.layer = Some("root".into());
+        assert!(whole.validate().is_ok());
+        whole.left = vec![FeatureRef { layer: "root".into(), feature: Uuid::new_v4() }];
+        assert_eq!(whole.validate().unwrap_err(), "INVALID_LAYER");
+        let mut stray = req(AlgorithmId::Buffer);
+        stray.layer = Some("root".into());
+        assert_eq!(stray.validate().unwrap_err(), "INVALID_LAYER");
         let mut r = req(AlgorithmId::Clip);
         r.distance = Some(1.);
         assert_eq!(execute(&r, &a, &a, &c).unwrap_err(), "UNEXPECTED_DISTANCE");
@@ -371,7 +400,6 @@ mod tests {
         // K-means needs Point input: the shared engine family rule refuses polygons.
         assert_eq!(execute(&req(AlgorithmId::Kmeans), &a, &[], &c).unwrap_err(), "UNSUPPORTED_LOCAL_PROCESSING_PROFILE");
         assert_eq!(execute(&with(AlgorithmId::Clip, json!({"x": 1})), &a, &a, &c).unwrap_err(), "UNEXPECTED_PARAMETERS");
-        assert_eq!(execute(&with(AlgorithmId::Reproject, json!({"target_srid": 3857})), &a, &[], &c).unwrap_err(), "UNEXPECTED_PARAMETERS");
         c.store(true, Ordering::Release);
         assert_eq!(execute(&req(AlgorithmId::Dissolve), &a, &[], &c).unwrap_err(), "CANCELLED");
         assert_eq!(execute(&req(AlgorithmId::Centroids), &a, &[], &c).unwrap_err(), "CANCELLED");
@@ -379,12 +407,10 @@ mod tests {
         let reg = reg.as_array().unwrap();
         assert_eq!(reg.len(), ovg_mobile_engine::algorithm_registry().len());
         let enabled: Vec<_> = reg.iter().filter(|v| v["enabled"] == true).map(|v| v["id"].clone()).collect();
-        assert_eq!(enabled.len(), LEGACY.len() + ANALYSIS.len());
-        assert!(LEGACY.iter().chain(&ANALYSIS).all(|a| enabled.contains(&json!(a))));
-        assert!(reg.iter().all(|v| v["enabled"] == true || v["reason"].is_string()));
-        let disabled: Vec<_> = reg.iter().filter(|v| v["enabled"] == false).collect();
-        assert_eq!(disabled.len(), 1);
-        assert!(disabled[0]["id"] == "reproject" && disabled[0]["reason"] == "CANONICAL_WGS84_STORAGE");
+        // SC-001: all 31 tools, Reproject included.
+        assert_eq!((enabled.len(), reg.len()), (31, 31));
+        assert!(LEGACY.iter().chain(&ANALYSIS).chain(&[AlgorithmId::Reproject]).all(|a| enabled.contains(&json!(a))));
+        assert!(reg.iter().all(|v| v["reason"].is_null()));
         let simplify = reg.iter().find(|v| v["id"] == "simplify").unwrap();
         assert!(simplify["coordinate_model"].as_str().unwrap().contains("degrees, not metres"));
         assert!(simplify["parameters_schema"]["tolerance"].is_object());

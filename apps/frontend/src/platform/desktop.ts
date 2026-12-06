@@ -7,7 +7,8 @@ export type ProjectLayer={id:string;visible:boolean;style:LayerStyle;view?:Recor
 export type Bookmark={name:string;view:ViewState};
 export type ProjectState={version:1;revision:number;view:ViewState;active:string;layers:ProjectLayer[];bookmarks?:Bookmark[]};
 export type AttributeField={name:string;kind:"text"|"integer"|"number"|"boolean";required:boolean;max_length:number|null;min:number|null;max:number|null};
-export type LayerInfo={id:string;name:string;source_epsg:number|null;source_table:string|null};
+/** `crs` is the layer storage CRS (SPEC 101; absent in files written before it, which are EPSG:4326). */
+export type LayerInfo={id:string;name:string;source_epsg:number|null;source_table:string|null;crs?:number;provenance?:Record<string,unknown>};
 export type Project = {id:string};
 // Pure-Rust vector exchange; "zip" is a Shapefile archive.
 export type VectorFileFormat="zip"|"kml"|"kmz"|"csv"|"fgb"|"parquet"|"dxf";
@@ -217,6 +218,7 @@ export const desktop={
   // Shared registry algorithms on open GeoPackage project layers; handle is the project root.
   processingRegistry:()=>host().core.invoke<ProcessingCapability[]>("desktop_processing_registry"),
   process:(handle:string,request:ProcessingRequest,publish:boolean,requestId:string)=>host().core.invoke<Omit<ProcessingResult,"revision">>("desktop_process",{handle,request,publish,requestId}),
+  onProcessingProgress:(fn:(progress:ProcessingProgress)=>void)=>host().event?.listen<ProcessingProgress>("desktop-processing-progress",e=>fn(e.payload))??Promise.resolve(()=>{}),
   importGeoJSON:(handle:string)=>host().core.invoke<number|null>("desktop_import_geojson",{handle}),
   exportFile:(handle:string,format:"geojson"|"gpkg"|"gpkg_layer")=>host().core.invoke<boolean>("desktop_export",{handle,format}),
   exportLayoutPdf:(handle:string,layers:[string,string][],jpeg:number[])=>host().core.invoke<boolean>("desktop_export_layout_pdf",{handle,layers,jpeg}),
@@ -281,7 +283,9 @@ export const nativeProviders={
 export type ProcessingRef={layer:string;feature:string};
 export type ProcessingOp="buffer"|"clip"|"union"|"intersect"|"dissolve"|"spatial_join"|"difference"|"intersection"|"reproject"|AnalysisAlgorithm;
 /** `parameters` carries SPEC 089/095 registry parameters; the GeoPackage host re-validates them. */
-export type ProcessingRequest={operation:ProcessingOp;left:ProcessingRef[];right:ProcessingRef[];distance:number|null;name:string;field?:string;parameters?:Record<string,number|string>};
+/** `layer`: Reproject only, every feature of that layer instead of set A (SPEC 101 FR-009). */
+export type ProcessingRequest={operation:ProcessingOp;left:ProcessingRef[];right:ProcessingRef[];distance:number|null;name:string;field?:string;parameters?:Record<string,number|string>;layer?:string};
+export type ProcessingProgress={request_id:string;done:number;total:number};
 export type ProcessingCapability={id:string;enabled:boolean;name?:string;input?:string;coordinate_model?:string;reason?:string;max_features?:number;parameters_schema?:Record<string,unknown>};
 export type ProcessingResult={revision:string;count:number;layer?:string;data?:GeoJSON.FeatureCollection};
 export const unified={

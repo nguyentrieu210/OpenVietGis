@@ -23,7 +23,7 @@ export const DISPLAY_CRS: DisplayCrs[] = [
   ...VN_ZONES.map(([lon0, where]) => ({ id: "VN2000-TM3-" + lon0, name: "VN-2000 / TM-3 kinh tuyến trục " + dms(lon0) + " · " + where, group: "VN-2000 TM-3 (bản đồ địa chính)", kind: "tm" as const, lon0, k0: 0.9999, vn2000: true, epsg: TM3_EPSG[lon0] })),
 ];
 /** SPEC 086: import source / export output CRS (mirrors ovg_core::crs::exchange_crs_codes).
- *  WGS 84 UTM 48N/49N is exchange-only: layers are never stored in it. */
+ *  `storage`: Web layer storage, which never uses WGS 84 UTM. Desktop Reproject may store any of them (SPEC 101). */
 const exchange = (c: DisplayCrs) => ({ code: c.epsg!, label: c.name, storage: c.group !== "UTM" });
 export const EXCHANGE_CRS: { code: number; label: string; storage: boolean }[] = [
   ...DISPLAY_CRS.slice(0, 2).map(exchange),
