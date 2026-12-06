@@ -37,8 +37,8 @@ fn decode(rows:&[Input],epsg:u32)->Result<Vec<Geometry<f64>>,Error>{
   total+=g.coords_count();if total>VERTICES{return Err(Error::Limit);}Ok(g)
  }).collect()
 }
-fn poly(g:&Geometry<f64>)->Result<MultiPolygon<f64>,Error>{match g{Geometry::Polygon(p)=>Ok(MultiPolygon(vec![p.clone()])),Geometry::MultiPolygon(p)=>Ok(p.clone()),_=>Err(fail())}}
-fn combined(gs:&[Geometry<f64>],cancel:&impl Fn()->bool)->Result<MultiPolygon<f64>,Error>{
+pub(crate) fn poly(g:&Geometry<f64>)->Result<MultiPolygon<f64>,Error>{match g{Geometry::Polygon(p)=>Ok(MultiPolygon(vec![p.clone()])),Geometry::MultiPolygon(p)=>Ok(p.clone()),_=>Err(fail())}}
+pub(crate) fn combined(gs:&[Geometry<f64>],cancel:&impl Fn()->bool)->Result<MultiPolygon<f64>,Error>{
  let mut all=MultiPolygon(vec![]);for g in gs{if cancel(){return Err(Error::Cancelled);}all=all.union(&poly(g)?);if all.coords_count()>VERTICES{return Err(Error::Limit);}}Ok(all)
 }
 pub fn run(algorithm:AlgorithmId,epsg:u32,input:&[Input],overlay:&[Input],parameters:&Value,cancel:impl Fn()->bool,mut progress:impl FnMut(u32))->Result<ResultSet,Error>{
@@ -46,7 +46,7 @@ pub fn run(algorithm:AlgorithmId,epsg:u32,input:&[Input],overlay:&[Input],parame
  if !matches!(epsg,4326|3857){return Err(fail());}
  if input.is_empty()||cancel(){return Err(if cancel(){Error::Cancelled}else{Error::InvalidBatch});}
  let a=decode(input,epsg)?;let b=decode(overlay,epsg)?;
- let needs=matches!(algorithm,AlgorithmId::Clip|AlgorithmId::Difference|AlgorithmId::Intersection|AlgorithmId::Union|AlgorithmId::SpatialJoin);
+ let needs=algorithm.requires_overlay();
  if needs==overlay.is_empty(){return Err(Error::InvalidBatch);}
  let target=if algorithm==AlgorithmId::Reproject{params["target_srid"].as_u64().ok_or(Error::InvalidBatch)? as u32}else{epsg};
  let mut rows=Vec::new();let mut dropped=0usize;let mut size=0usize;
@@ -78,6 +78,9 @@ pub fn run(algorithm:AlgorithmId,epsg:u32,input:&[Input],overlay:&[Input],parame
     for(j,h)in b.iter().enumerate(){if cancel(){return Err(Error::Cancelled);}if g.intersects(h){emit(Geometry::MultiPolygon(p.intersection(&poly(h)?)),json!({"input":input[i].attributes,"overlay":overlay[j].attributes}),ids(&input[i]),ids(&overlay[j]))?;}}
    }
    for(j,h)in b.iter().enumerate(){emit(Geometry::MultiPolygon(poly(h)?.difference(&ua)),json!({"input":null,"overlay":overlay[j].attributes}),vec![],ids(&overlay[j]))?;}
+  },
+  algorithm if crate::analysis::handles(algorithm)=>{
+   for(g,attributes,source_ids,overlay_ids)in crate::analysis::run(algorithm,&params,input,&a,overlay,&b,&cancel)?{emit(g,attributes,source_ids,overlay_ids)?;}
   },
   _=>{
    let mask=if matches!(algorithm,AlgorithmId::Clip|AlgorithmId::Difference){Some(combined(&b,&cancel)?)}else{None};

@@ -223,7 +223,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     let beforePan="";
     const visible=()=>!!m?.getCanvas().checkVisibility()&&!m?.getContainer().closest("[inert],[hidden]");
     const stopPan=m&&attachSpacePanController({map:()=>m,enabled:visible,modalOpen:()=>!!visibleModal(),
-      target:(surface,t)=>surface.getCanvas().contains(t),
+      target:(surface,t)=>surface.getCanvas().contains(t)&&!t.closest(".maplibregl-ctrl"),
       canStart:(surface,target,pointer)=>{const c=surface.getCanvas();if(!visible()||target!==c&&!(target===document.body&&pointer&&c.contains(document.elementFromPoint(pointer.x,pointer.y))))return false;beforePan=c.style.cursor;return true;},
       preserveView:()=>{},cursor:()=>beforePan});
     return()=>{stopPan?.();stopResize?.();alive.current=false;sequence.current++;dirty.current=false;styleReady.current=false;map.current=undefined;m?.remove();releaseProtocol()};

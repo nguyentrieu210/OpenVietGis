@@ -1,5 +1,5 @@
 -- revision: 0073_vn2000_exchange_crs
--- down_revision: 0071_region_history_fork_lineage
+-- down_revision: 0072_processing_vector_analysis
 -- SPEC 086: imported layers may be stored in any VN-2000 zone. WGS 84 UTM 48N/49N
 -- (32648/32649) is an import source and export output, never a storage CRS.
 ALTER TABLE spatial.data_sources DROP CONSTRAINT ck_source_crs;

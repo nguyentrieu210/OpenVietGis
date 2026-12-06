@@ -425,7 +425,7 @@ for(let page=0;page<pageLimit&&live;page++){ measurement.counters.pages++;const 
  // Same gesture controller is used by Web and local Desktop.
  useEffect(()=>attachSpacePanController({
   map:()=>map.current,enabled:()=>workspaceModeRef.current==="gis",modalOpen:()=>!!visibleModal(),
-  target:(m,target)=>!!m.getContainer().closest(".qgis-map-region")?.contains(target),
+  target:(m,target)=>!!m.getContainer().closest(".qgis-map-region")?.contains(target)&&!target.closest(".maplibregl-ctrl"),
   canStart:()=>true,preserveView:()=>{fit.current="full"},
   cursor:()=>advanced.activeRef.current||pro.activeRef.current||toolkit.modeRef.current?"crosshair":mouseModeRef.current==="pan"?"grab":"default"
  }),[]);

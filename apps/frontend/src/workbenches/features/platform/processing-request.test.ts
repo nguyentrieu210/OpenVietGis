@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import type {SpatialLayer,ProcessingJob} from "@openvietgis/client-sdk";
-import {processingRequest,processingLayer,readPendingProcessing,verifyProcessingReceipt,supportedAlgorithm,reprojectTargets,type Algorithm} from "./processing-request";
+import {processingRequest,processingLayer,readPendingProcessing,verifyProcessingReceipt,supportedAlgorithm,reprojectTargets,overlayAlgorithm,analysisParameters,analysisToolList,type Algorithm} from "./processing-request";
 const layer=(id:string,family="Point")=>({id,source_id:"source-"+id,lifecycle:"active",capabilities:[{name:"feature_read",available:true,actor_authorized:true}],source:{lifecycle:"active",validation_state:"ready",stored_crs:{code:4326},feature_count:12,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),schema:{geometry_family:family,fields:[{field_id:"zone",name:"Zone"}]}}}) as unknown as SpatialLayer;
 const op="12345678-1234-1234-1234-123456789abc";
 const build=(algo:Algorithm,a=layer("a"),b?:SpatialLayer,d="100",s="8",g="")=>processingRequest(algo,a,b,d,s,g,"Output",op);
@@ -79,4 +79,25 @@ it("supports native VN-2000 projection targets but not unsupported datum transit
  const projected={...native,source:{...native.source,stored_crs:{...native.source.stored_crs!,code:3405 as const}}};
  expect(reprojectTargets(3405)).toContain(4326); // server still requires verified regional provenance
  expect(()=>processingRequest("buffer",projected,undefined,"100","8","","Buffer",op)).toThrow();
+});
+
+it("builds SPEC 089 requests with registry families, defaults and exact parameters",()=>{
+ expect(analysisToolList.map(([id])=>id)).toEqual(["symmetric_difference","merge_layers","centroids","convex_hull","simplify","smooth","densify","line_intersections","count_points_in_polygon","nearest_neighbour","points_along_lines","locate_points_on_lines","dbscan","kmeans"]);
+ for(const [id] of analysisToolList)expect(supportedAlgorithm(id)).toBe(true);
+ expect(overlayAlgorithm("count_points_in_polygon")).toBe(true);expect(overlayAlgorithm("dbscan")).toBe(false);
+ const run=(algo:Algorithm,a:SpatialLayer,b?:SpatialLayer,values:Record<string,string>={})=>processingRequest(algo,a,b,"","","","Output",op,{values});
+ const s=run("smooth",layer("a","LineString"));expect(s.parameters).toEqual({iterations:1});expect(readPendingProcessing(JSON.stringify(s))).toEqual(s);
+ expect(run("simplify",layer("a","Polygon"),undefined,{tolerance:"2.5"}).parameters).toEqual({tolerance:2.5});
+ expect(()=>run("simplify",layer("a","Polygon"))).toThrow();
+ expect(()=>run("simplify",layer("a","Point"),undefined,{tolerance:"1"})).toThrow();
+ expect(()=>run("smooth",layer("a","LineString"),undefined,{iterations:"1.5"})).toThrow();
+ const d=run("dbscan",layer("a"),undefined,{eps:"10"});expect(d.parameters).toEqual({eps:10,min_points:5});expect(d.overlay_layer_id).toBeNull();
+ const c=run("count_points_in_polygon",layer("a","Polygon"),layer("b","Point"));expect(c.overlay_layer_id).toBe("b");expect(readPendingProcessing(JSON.stringify(c))).toEqual(c);
+ expect(()=>run("count_points_in_polygon",layer("a","Polygon"),layer("b","Polygon"))).toThrow();
+ expect(()=>run("merge_layers",layer("a","Point"),layer("b","LineString"))).toThrow();
+ expect(run("merge_layers",layer("a","Point"),layer("b","Point")).parameters).toEqual({});
+ expect(()=>run("nearest_neighbour",layer("a"))).toThrow();
+ expect(readPendingProcessing(JSON.stringify({...d,parameters:{eps:"10",min_points:5}}))).toBeNull();
+ expect(readPendingProcessing(JSON.stringify({...d,parameters:{eps:10,min_points:5,extra:1}}))).toBeNull();
+ expect(analysisParameters("kmeans",{clusters:101})).toBeNull();expect(analysisParameters("kmeans",{})).toEqual({clusters:5});
 });
