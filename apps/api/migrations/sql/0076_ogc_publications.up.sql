@@ -1,5 +1,5 @@
 -- revision: 0076_ogc_publications
--- down_revision: 0071_region_history_fork_lineage
+-- down_revision: 0075_processing_analysis_2
 -- SPEC 090: per-layer OGC publishing switch. A row means the layer is published; default off.
 CREATE TABLE spatial.ogc_publications (
             organization_id uuid NOT NULL,

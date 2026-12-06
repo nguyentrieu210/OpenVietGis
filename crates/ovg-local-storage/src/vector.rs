@@ -76,7 +76,8 @@ impl LocalStore{
             let row=row.map_err(|_|Error::Invalid)?;
             let a=row.get(xi).ok_or(Error::Invalid)?.parse::<f64>().map_err(|_|Error::Invalid)?;
             let b=row.get(yi).ok_or(Error::Invalid)?.parse::<f64>().map_err(|_|Error::Invalid)?;
-            let p=kernel.transform_point(epsg,4326,Coord2D::new(a,b)).map_err(|_|Error::Invalid)?;
+            // VN-2000 zones and UTM 48N/49N use the national EPSG:6960 route (SPEC 086).
+            let p=if matches!(epsg,4326|3857){kernel.transform_point(epsg,4326,Coord2D::new(a,b))}else{ovg_spatial::transform_national(epsg,4326,Coord2D::new(a,b))}.map_err(|_|Error::Invalid)?;
             let props:serde_json::Map<String,Value>=headers.iter().zip(row.iter()).map(|(k,v)|(k.to_owned(),json!(v))).collect();
             mutations.push(feature(&json!({"type":"Feature","geometry":{"type":"Point","coordinates":[p.x,p.y]},"properties":props}))?);
         }

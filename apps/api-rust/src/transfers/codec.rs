@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fmt::Write as _;
 
-use ovg_core::crs::reference_transformation;
+use ovg_core::crs::{crs_route, exchange_crs_codes, is_exchange_crs, is_processing_crs};
 use ovg_storage::transfers::{PipelineStep, TransferError};
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{json, Value};
@@ -18,8 +18,44 @@ pub const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
 pub const MAX_TRANSFER_FEATURES: usize = 50_000;
 pub const MAX_TRANSFER_FIELDS: usize = 100;
 pub const MAX_STRING_LEN: usize = 4096;
-pub const SUPPORTED_CRS: [i32; 4] = [4326, 3857, 4756, 5899];
 const WEB_MERCATOR_MAX: f64 = ovg_core::crs::WEB_MERCATOR_MAX_COORDINATE_METRE;
+
+/// Import source or export output CRS (VN-2000, WGS 84, Web Mercator, WGS 84 UTM 48N/49N).
+pub fn supported_crs(code: impl TryInto<u32>) -> bool {
+    code.try_into().is_ok_and(is_exchange_crs)
+}
+/// CRS a layer may be stored in: every supported CRS except WGS 84 UTM.
+fn storage_crs(code: i64) -> bool {
+    u32::try_from(code).is_ok_and(is_processing_crs)
+}
+fn crs_list(keep: fn(u32) -> bool) -> String {
+    let codes: Vec<String> = exchange_crs_codes()
+        .into_iter()
+        .filter(|c| keep(*c))
+        .map(|c| format!("EPSG:{c}"))
+        .collect();
+    codes.join(", ")
+}
+fn unsupported_source(code: i64) -> String {
+    format!(
+        "CRS EPSG:{code} is unsupported. Supported CRS: {}.",
+        crs_list(is_exchange_crs)
+    )
+}
+fn unsupported_target(code: i64) -> String {
+    format!(
+        "Target CRS EPSG:{code} cannot store a layer. Supported storage CRS: {}; \
+         EPSG:32648/32649 are accepted only as source or export CRS.",
+        crs_list(is_processing_crs)
+    )
+}
+fn transformation_message(source: i64, target: i64, transform: &Transform) -> String {
+    let p = transform.profile;
+    format!(
+        "Transform coordinates from EPSG:{source} to EPSG:{target} ({}: {}; accuracy {} m). {}",
+        p.operation_id, p.method, p.tolerance, p.validated_area
+    )
+}
 
 type Result<T> = std::result::Result<T, TransferError>;
 
@@ -574,11 +610,7 @@ fn validate_ready(
     srid: i32,
     output_roundoff: bool,
 ) -> Option<()> {
-    if !u32::try_from(srid)
-        .ok()
-        .is_some_and(ovg_core::crs::is_processing_crs)
-        || family.is_some_and(|f| f != geom.family())
-    {
+    if !supported_crs(srid) || family.is_some_and(|f| f != geom.family()) {
         return None;
     }
     let parts = geom.parts();
@@ -643,33 +675,23 @@ fn validate_ready(
     Some(())
 }
 
-// ----- CRS pipelines (domains/spatial/crs.py) -----
+// ----- CRS pipelines (ovg_core::crs::crs_route) -----
 
-const WEB_MERCATOR_PIPELINE: &str =
-    "+proj=pipeline +step +proj=unitconvert +xy_in=deg +xy_out=rad +step +proj=webmerc +ellps=WGS84";
-const EPSG_6960_PIPELINE: &str = "urn:ogc:def:coordinateOperation:EPSG::6960";
-const TM3_PIPELINE: &str = "+proj=pipeline +step +proj=unitconvert +xy_in=deg +xy_out=rad \
-     +step +proj=tmerc +lat_0=0 +lon_0=107.75 +k=0.9999 +x_0=500000 +y_0=0 +ellps=WGS84";
-
-const fn step(inverse: bool, pipeline: &'static str, target: i32) -> PipelineStep {
-    PipelineStep {
-        inverse,
-        pipeline,
-        target,
-    }
-}
-
-/// Approved transformation: operation id, pipeline steps and the area-of-use check.
 /// No approved direct operation between two CRS codes.
 #[derive(Debug)]
 pub struct NoRoute;
 
+/// Approved transformation: operation id, pipeline steps and the area-of-use check.
 pub struct Transform {
     pub source: i32,
     pub operation_id: &'static str,
     pub steps: Vec<PipelineStep>,
-    /// The extra TM-3 inverse step whose output is area-checked for 5899 targets.
+    /// Steps that produce the output; any extra inverse step only area-checks a
+    /// projected output back on its geographic CRS.
     pub check_steps: usize,
+    /// Operation, method, accuracy and evidence recorded with the job.
+    pub profile: &'static ovg_core::crs::TransformationProfile,
+    pub provenance: Value,
     bounds: ovg_core::crs::CoordinateBounds,
 }
 
@@ -682,34 +704,33 @@ impl Transform {
         let (Ok(s), Ok(t)) = (u32::try_from(source), u32::try_from(target)) else {
             return Err(NoRoute);
         };
-        let profile = reference_transformation(s, t).ok_or(NoRoute)?;
-        let web_fwd = step(false, WEB_MERCATOR_PIPELINE, 3857);
-        let web_inv = step(true, WEB_MERCATOR_PIPELINE, 4326);
-        let datum_fwd = step(false, EPSG_6960_PIPELINE, 4326);
-        let datum_inv = step(true, EPSG_6960_PIPELINE, 4756);
-        let tm3_fwd = step(false, TM3_PIPELINE, 5899);
-        let tm3_inv = step(true, TM3_PIPELINE, 4756);
-        let mut steps = match (source, target) {
-            (4326, 3857) => vec![web_fwd],
-            (3857, 4326) => vec![web_inv],
-            (4756, 4326) => vec![datum_fwd],
-            (4326, 4756) => vec![datum_inv],
-            (5899, 4756) => vec![tm3_inv],
-            (4756, 5899) => vec![tm3_fwd],
-            (5899, 4326) => vec![tm3_inv, datum_fwd],
-            (4326, 5899) => vec![datum_inv, tm3_fwd],
-            _ => return Err(NoRoute),
+        let route = crs_route(s, t).ok_or(NoRoute)?;
+        let convert = |step: &ovg_core::crs::PipelineStep, inverse: bool, target: u32| {
+            i32::try_from(target).map(|target| PipelineStep {
+                inverse,
+                pipeline: step.pipeline,
+                target,
+            })
         };
+        let mut steps = route
+            .steps
+            .iter()
+            .map(|s| convert(s, s.inverse, s.target_code))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|_| NoRoute)?;
         let check_steps = steps.len();
-        if target == 5899 {
-            steps.push(tm3_inv);
+        let last = route.steps.last().ok_or(NoRoute)?;
+        if ovg_core::crs::transverse_mercator(t).is_some() {
+            steps.push(convert(last, true, last.source_code).map_err(|_| NoRoute)?);
         }
         Ok(Some(Self {
             source,
-            operation_id: profile.operation_id,
+            operation_id: route.profile.operation_id,
             steps,
             check_steps,
-            bounds: profile.geographic_bounds,
+            profile: route.profile,
+            provenance: route.to_wire(),
+            bounds: route.profile.geographic_bounds,
         }))
     }
 
@@ -1502,21 +1523,18 @@ pub fn build_geojson_inspection(payload: &[u8], opts: &InspectOptions<'_>) -> Re
             resolved_target = Some(target);
             match i32::try_from(target)
                 .ok()
-                .filter(|t| SUPPORTED_CRS.contains(t))
+                .filter(|t| storage_crs(i64::from(*t)))
             {
                 None => findings.push(Finding::new(
                     "UNSUPPORTED_TARGET_CRS",
-                    format!("Target CRS EPSG:{target} is unsupported."),
+                    unsupported_target(target),
                     None,
                 )),
                 Some(4326) => {}
                 Some(t) => match Transform::resolve(4326, t) {
-                    Ok(Some(profile)) => conversions.push(Conversion::new(
+                    Ok(Some(transform)) => conversions.push(Conversion::new(
                         "CRS_TRANSFORMATION",
-                        format!(
-                            "Transform coordinates from EPSG:4326 to EPSG:{t} ({}).",
-                            profile.operation_id
-                        ),
+                        transformation_message(4326, target, &transform),
                         false,
                     )),
                     _ => findings.push(Finding::new(
@@ -1765,12 +1783,12 @@ pub(super) fn build_binary_inspection(
                 }
                 source = Some(detected);
             } else if let Some(declared) = opts.declared_source_crs {
-                if !i32::try_from(declared).is_ok_and(|c| SUPPORTED_CRS.contains(&c)) {
+                if !supported_crs(declared) {
                     add_finding(
                         &mut findings,
                         &mut first_error,
                         "UNSUPPORTED_CRS",
-                        format!("Declared CRS EPSG:{declared} is unsupported."),
+                        unsupported_source(declared),
                     );
                 } else {
                     conversions.push(Conversion::new(
@@ -1797,25 +1815,28 @@ pub(super) fn build_binary_inspection(
                 );
             }
             if let Some(source_code) = source {
-                let target_code = opts.target_crs.filter(|t| *t != 0).unwrap_or(source_code);
+                // A WGS 84 UTM source is not a storage CRS: default it to WGS 84.
+                let keep = if storage_crs(source_code) {
+                    source_code
+                } else {
+                    4326
+                };
+                let target_code = opts.target_crs.filter(|t| *t != 0).unwrap_or(keep);
                 target = Some(target_code);
                 let stored = i32::try_from(source_code).unwrap_or_default();
                 let dest = i32::try_from(target_code).unwrap_or_default();
-                if !SUPPORTED_CRS.contains(&dest) {
+                if !storage_crs(target_code) {
                     add_finding(
                         &mut findings,
                         &mut first_error,
                         "UNSUPPORTED_TARGET_CRS",
-                        format!("Target CRS EPSG:{target_code} is unsupported."),
+                        unsupported_target(target_code),
                     );
                 } else if stored != dest {
                     match Transform::resolve(stored, dest) {
-                        Ok(Some(profile)) => conversions.push(Conversion::new(
+                        Ok(Some(transform)) => conversions.push(Conversion::new(
                             "CRS_TRANSFORMATION",
-                            format!(
-                                "Transform coordinates from EPSG:{stored} to EPSG:{dest} ({}).",
-                                profile.operation_id
-                            ),
+                            transformation_message(source_code, target_code, &transform),
                             false,
                         )),
                         _ => add_finding(
@@ -2124,37 +2145,31 @@ pub fn plan_export_mapping(
     output_crs: i32,
     has_long_text: bool,
 ) -> std::result::Result<ExportMappingPlan, String> {
-    let native_extended = |code: i32| {
-        u32::try_from(code)
-            .ok()
-            .is_some_and(ovg_core::crs::is_extended_native_vn2000)
-    };
-    if native_extended(source_crs) || native_extended(output_crs) {
-        if source_crs != output_crs || !matches!(output_format, "geopackage" | "shapefile_zip") {
-            return Err("Extended VN-2000 export requires native CRS GeoPackage or Shapefile; use Reproject before changing datum or projection.".into());
+    for code in [source_crs, output_crs] {
+        if !supported_crs(code) {
+            return Err(unsupported_source(i64::from(code)));
         }
-    } else if !SUPPORTED_CRS.contains(&source_crs) || !SUPPORTED_CRS.contains(&output_crs) {
-        return Err("Unsupported CRS code".into());
     }
-    let op_id = Transform::resolve(source_crs, output_crs)
-        .map_err(|_| {
-            format!("No approved coordinate operation from EPSG:{source_crs} to EPSG:{output_crs}")
-        })?
-        .map(|t| t.operation_id);
+    let transform = Transform::resolve(source_crs, output_crs).map_err(|_| {
+        format!("No approved coordinate operation from EPSG:{source_crs} to EPSG:{output_crs}")
+    })?;
     if output_format == "geojson" && output_crs != 4326 {
         return Err("RFC 7946 GeoJSON export requires EPSG:4326 output CRS".into());
     }
     let mut disclosures = Vec::new();
-    if let Some(op) = op_id {
+    if let Some(t) = &transform {
+        let p = t.profile;
         disclosures.push(Conversion::new(
             "CRS_TRANSFORMATION",
             format!(
                 "Coordinates will be transformed from EPSG:{source_crs} to EPSG:{output_crs} \
-                 via approved operation {op}."
+                 via approved operation {} ({}; accuracy {} m).",
+                p.operation_id, p.method, p.tolerance
             ),
             false,
         ));
     }
+    let op_id = transform.map(|t| t.operation_id);
     let identity = |f: &SchemaField<'_>| Mapping {
         field_id: f.0.to_string(),
         source_name: f.1.to_string(),
@@ -2611,5 +2626,89 @@ mod tests {
         assert_eq!(inspection.conversions[0].code, "CRS_TRANSFORMATION");
         assert_eq!(inspection.conversions[1].affected_fields, ["Mã->M"]);
         assert_eq!(inspection.wire["target_crs"], 5899);
+    }
+
+    #[test]
+    fn every_supported_pair_has_a_fixed_route_with_area_checks() {
+        let codes: Vec<i32> = exchange_crs_codes()
+            .into_iter()
+            .map(|c| i32::try_from(c).unwrap())
+            .collect();
+        for &source in &codes {
+            for &target in &codes {
+                let Some(transform) = Transform::resolve(source, target).unwrap() else {
+                    assert_eq!(source, target);
+                    continue;
+                };
+                assert!(transform.steps.iter().all(|s| supported_crs(s.target)));
+                let projected = ovg_core::crs::transverse_mercator(target as u32).is_some();
+                assert_eq!(
+                    transform.steps.len() - transform.check_steps,
+                    usize::from(projected)
+                );
+                if projected {
+                    let check = transform.steps.last().unwrap();
+                    assert!(check.inverse && matches!(check.target, 4326 | 4756));
+                }
+                assert_eq!(transform.provenance["source_code"], source);
+                assert_eq!(transform.provenance["target_code"], target);
+            }
+        }
+        assert!(Transform::resolve(4326, 32650).is_err());
+        let national = Transform::resolve(9212, 4326).unwrap().unwrap();
+        assert_eq!(national.operation_id, "epsg-6960-national");
+        assert_eq!(national.provenance["tolerance"], 1.0);
+    }
+
+    #[test]
+    fn vn2000_import_targets_and_export_plans_use_the_national_route() {
+        let doc = r#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[105.85,21.03]},"properties":{}}]}"#.as_bytes();
+        let inspect = |target: i64| {
+            build_geojson_inspection(
+                doc,
+                &InspectOptions {
+                    asset_id: uuid::Uuid::nil(),
+                    asset_sha256: "ab",
+                    selected_member: None,
+                    declared_source_crs: None,
+                    target_crs: Some(target),
+                    declared_encoding: None,
+                },
+            )
+            .unwrap()
+        };
+        for code in exchange_crs_codes() {
+            assert_eq!(
+                inspect(i64::from(code)).confirmable,
+                is_processing_crs(code),
+                "EPSG:{code}"
+            );
+        }
+        let utm = inspect(32648);
+        let message = utm.wire["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains("EPSG:9218") && !message.contains("EPSG:32648,"));
+        let zone = inspect(9210);
+        let message = &zone.conversions[0].message;
+        assert!(message.contains("epsg-6960-national") && message.contains("accuracy 1 m"));
+        assert!(unsupported_source(2000).contains("EPSG:32649"));
+
+        let fields = [("ten", "Tên", "text")];
+        for source in exchange_crs_codes() {
+            for target in exchange_crs_codes() {
+                let (s, t) = (source as i32, target as i32);
+                assert!(plan_export_mapping(&fields, "geopackage", s, t, false).is_ok());
+                assert_eq!(
+                    plan_export_mapping(&fields, "geojson", s, t, false).is_ok(),
+                    t == 4326
+                );
+            }
+        }
+        let (_, d, op) = plan_export_mapping(&fields, "shapefile_zip", 9212, 32648, false).unwrap();
+        assert_eq!(op, Some("epsg-6960-national"));
+        assert!(d[0].message.contains("accuracy 1 m"));
+        let error = plan_export_mapping(&fields, "geopackage", 4326, 2000, false)
+            .err()
+            .unwrap();
+        assert!(error.contains("EPSG:2000") && error.contains("EPSG:9205"));
     }
 }

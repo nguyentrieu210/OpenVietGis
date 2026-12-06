@@ -325,8 +325,24 @@
       "up_sha256": "30c3f522a87860e69a0cba51274af7e704032e085fc74518dc416700f7af522c",
       "down_sha256": "9fea3f0074d862be3cba71bf952364aa6285e4e3f7dc42ceedf79c360b4ff4af"
     },
+    "0072_processing_vector_analysis": {
+      "up_sha256": "6372505d0f27072e86c92930cc249578267ee8b340ec7afe94bc5897cb61f73f",
+      "down_sha256": "8b52b74755ee355f5dee03df6c12a3b7ad71466ef28689e238ef44ec73debc6d"
+    },
+    "0073_vn2000_exchange_crs": {
+      "up_sha256": "398b6f9db7a57bc32931d2b0a7189009676ba9eed44d10593f99b38554e5e452",
+      "down_sha256": "14a16c698cb640cb65b510a878d20475428dbbc5e06815343ba2cfc56a1c3ba6"
+    },
+    "0074_project_data_rules": {
+      "up_sha256": "61396b07e8048f746d24faf1e44603255b0f6a64ce5a4e20b0c2410bde9b33d9",
+      "down_sha256": "2ee761ea556a8febd8680283644755cd3dd373bbc210007bc91328e0c21bcde8"
+    },
+    "0075_processing_analysis_2": {
+      "up_sha256": "99aaa5fe44016cc56222a85cb48d22da3ad32fa76e7c6f7953d9d3ac929f7218",
+      "down_sha256": "7c70820764aa2e526f62e08575362033be12977d8fa10e5bca179acd7b387f4c"
+    },
     "0076_ogc_publications": {
-      "up_sha256": "d69754571e1e0b0f3caf4ee1d24dce635655bb83b2e4ae13432a877633cd6d2b",
+      "up_sha256": "be4d4dbae51d1a84703d11df5f69366b065150f3f772922c34115e329aa0e15f",
       "down_sha256": "f6a0c4a34e66d50d35e49b89111477a34ff955a996b83f2929825c7e59073c58"
     }
   }
