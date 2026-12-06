@@ -32,6 +32,8 @@ try {
   browser = await chromium.launch({headless:true});
   const page = await browser.newPage({viewport:{width:900,height:900}});
   page.on("dialog", dialog => dialog.accept());
+  // CAD writes and reads are confirmed in the in-app ui-dialog (uiConfirm), not a native browser dialog.
+  const confirmUi = () => page.getByRole("dialog",{name:"Xác nhận"}).getByRole("button",{name:"Đồng ý",exact:true}).click();
   await page.addInitScript(() => {
     const feature = (handle,type,coordinates) => ({
       type:"Feature",geometry:{type,coordinates},properties:{handle,entity:type,layer:"survey"},
@@ -55,6 +57,7 @@ try {
   await page.goto(server.resolvedUrls.local[0]+"cad-fixture.html");
   await page.getByText("Canvas CAD/GIS (DXF XY)",{exact:true}).click();
   await page.getByRole("button",{name:"Mở canvas WGS84"}).click();
+  await confirmUi();
   const entity=page.getByLabel("CAD entity");
   const placement=page.getByLabel("Bắt điểm");
   await entity.selectOption("A");
@@ -80,6 +83,8 @@ try {
   await place("midpoint",0.5,18,106.5);
   assert.match(await page.getByRole("status").textContent(),/10 px/);
   await page.getByRole("button",{name:"Lưu phiên bản CAD mới"}).click();
+  await confirmUi();
+  await page.waitForFunction(()=>!!window.savedCad);
   const saved=await page.evaluate(()=>window.savedCad);
   assert.equal(saved.entity,"A");
   assert.equal(saved.asset,"drawing");
@@ -89,13 +94,14 @@ try {
   await page.evaluate(()=>{window.holdNextRead=true});
   const openCanvas=page.getByRole("button",{name:"Mở canvas WGS84"});
   await openCanvas.click();
+  await confirmUi();
   await page.waitForFunction(()=>typeof window.finishRead==="function");
   await page.evaluate(()=>window.showRevision("revision-2"));
   await page.waitForFunction(()=>!document.querySelector("details button").disabled);
   await page.evaluate(()=>{window.holdNextRead=false;window.finishRead()});
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   assert.equal(await entity.count(),0,"A late read cannot reopen the previous revision");
-  await openCanvas.click();await entity.waitFor();
+  await openCanvas.click();await confirmUi();await entity.waitFor();
   console.log("PASS DXF entity placement, four snap modes, CSS-pixel tolerance and pinned commit");
   await page.evaluate(()=>window.showPreview());
   await page.getByText("Chỉnh sửa CAD XY mở rộng",{exact:true}).click();

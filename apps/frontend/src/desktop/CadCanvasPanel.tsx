@@ -2,6 +2,7 @@ import {useEffect,useMemo,useRef,useState} from "react";
 import {Select} from "@openvietgis/ui-react";
 import {canonicalSnap} from "@openvietgis/spatial-workspace/canonicalSnap";
 import {nativeCad,type CadCanvasFeature,type PersistentAsset} from "../platform/desktop";
+import {uiConfirm} from "../ui-dialog";
 
 type XY=[number,number];
 const snapLabels = {
@@ -34,17 +35,17 @@ function DrawingEditor({handle,asset,revision,onChanged}:CanvasProps){
  const screen=(p:XY):XY=>[300+(p[0]-bounds.x)*bounds.s,190-(p[1]-bounds.y)*bounds.s];
  const choose=(f:CadCanvasFeature)=>{setSelection(f.properties.handle);setDraft(points(f.geometry).map(p=>[p[0],p[1]]));setVertex(0)};
  const run=async(fn:()=>Promise<void>)=>{if(lock.current)return;lock.current=true;setBusy(true);setError("");try{await fn()}catch(e){if(alive.current)setError(String(e))}finally{lock.current=false;if(alive.current)setBusy(false)}};
- const load=()=>run(async()=>{if(!window.confirm("Xác nhận tài liệu DXF đã có tọa độ WGS84 XY. Canvas chỉ hỗ trợ POINT/LINE, tối đa 512 entity."))return;const r=await nativeCad.canvas(handle,asset.id,revision);if(alive.current)setData(r)});
+ const load=()=>run(async()=>{if(!(await uiConfirm("Xác nhận tài liệu DXF đã có tọa độ WGS84 XY. Canvas chỉ hỗ trợ POINT/LINE, tối đa 512 entity."))||!alive.current)return;const r=await nativeCad.canvas(handle,asset.id,revision);if(alive.current)setData(r)});
  const commit=()=>run(async()=>{
   if(!selected||!data||!draft.every(inDrawing))return;
-  if(!window.confirm("Tạo phiên bản DXF mới với tọa độ đã chỉnh? Bản nguồn không thay đổi."))return;
+  if(!(await uiConfirm("Tạo phiên bản DXF mới với tọa độ đã chỉnh? Bản nguồn không thay đổi."))||!alive.current)return;
   const geometry:CadCanvasFeature["geometry"]=selected.geometry.type==="Point"?{type:"Point",coordinates:draft[0]}:{type:"LineString",coordinates:draft};
   await nativeCad.canvasCommit(handle,asset.id,revision,data.sha256,selection,geometry);if(alive.current){setData(undefined);setSelection("");setDraft([]);await onChanged()}
  });
  return <>
  <button disabled={busy} onClick={()=>void load()}>Mở canvas WGS84</button>
  {data&&<>
- <svg ref={svg} viewBox="0 0 600 380" role="img" aria-label="DXF coordinate editor" style={{width:"100%",background:"#f4f7f7",touchAction:"none"}} onClick={e=>{
+ <svg ref={svg} viewBox="0 0 600 380" role="img" aria-label="DXF coordinate editor" className="studio-cad-sketch" style={{width:"100%",touchAction:"none"}} onClick={e=>{
   if(!selected||busy||!svg.current)return;const matrix=svg.current.getScreenCTM();if(!matrix)return;
   const unproject=([x,y]:XY):XY=>{
    const p=new DOMPoint(x,y).matrixTransform(matrix.inverse());
@@ -68,14 +69,14 @@ function DrawingEditor({handle,asset,revision,onChanged}:CanvasProps){
   setError("");
   setDraft(d=>d.map((old,i)=>i===vertex?xy:old));
  }}>
- {data.features.map(f=>{const selected=f.properties.handle===selection;const p=(selected?draft:points(f.geometry)).map(screen);const color=selected?"#c65d0c":"#216a76";return <g key={f.properties.handle} onClick={e=>{if(selection&&placement!=="free")return;e.stopPropagation();if(!busy)choose(f)}} style={{cursor:"pointer"}}>{p.length===1?<circle cx={p[0][0]} cy={p[0][1]} r={5} fill={color}/>:<><line x1={p[0][0]} y1={p[0][1]} x2={p[1][0]} y2={p[1][1]} stroke="transparent" strokeWidth={16}/><line x1={p[0][0]} y1={p[0][1]} x2={p[1][0]} y2={p[1][1]} stroke={color} strokeWidth={3}/></>}</g>})}
+ {data.features.map(f=>{const selected=f.properties.handle===selection;const p=(selected?draft:points(f.geometry)).map(screen);const color=selected?"var(--ovg-ui-warning)":"var(--ovg-ui-primary)";return <g key={f.properties.handle} onClick={e=>{if(selection&&placement!=="free")return;e.stopPropagation();if(!busy)choose(f)}} style={{cursor:"pointer"}}>{p.length===1?<circle cx={p[0][0]} cy={p[0][1]} r={5} style={{fill:color}}/>:<><line x1={p[0][0]} y1={p[0][1]} x2={p[1][0]} y2={p[1][1]} stroke="transparent" strokeWidth={16}/><line x1={p[0][0]} y1={p[0][1]} x2={p[1][0]} y2={p[1][1]} style={{stroke:color}} strokeWidth={3}/></>}</g>})}
  </svg>
  {selected&&<label>Bắt điểm <Select value={placement} disabled={busy}
   onChange={e=>{setPlacement(e.target.value as Placement);setError("")}}>
   {(Object.keys(snapLabels) as Placement[]).map(key=><option key={key} value={key}>{snapLabels[key]}</option>)}
  </Select></label>}
  <select aria-label="CAD entity" value={selection} disabled={busy} onChange={e=>{const f=data.features.find(x=>x.properties.handle===e.target.value);if(f)choose(f);else{setSelection("");setDraft([])}}}><option value="">Chọn entity</option>{data.features.map(f=><option key={f.properties.handle} value={f.properties.handle}>{f.properties.handle} · {f.properties.layer} · {f.properties.entity}</option>)}</select>
- {selected&&<div><p>Chọn đỉnh rồi chạm canvas hoặc nhập tọa độ.</p>{draft.map((p,i)=><div key={i}><label><input type="radio" checked={vertex===i} onChange={()=>setVertex(i)} disabled={busy}/>Đỉnh {i+1}</label>{p.map((n,j)=><input key={j} aria-label={j===0?"X longitude":"Y latitude"} type="number" step="any" value={Number.isFinite(n)?n:""} disabled={busy} onChange={e=>{const value=e.target.value===""?NaN:Number(e.target.value);setDraft(d=>d.map((v,k)=>k===i?(j===0?[value,v[1]]:[v[0],value]):v))}}/>)}</div>)}<button disabled={busy||!draft.every(inDrawing)} onClick={()=>void commit()}>Lưu phiên bản CAD mới</button><button disabled={busy} onClick={()=>choose(selected)}>Hoàn tác draft</button></div>}
+ {selected&&<div><p className="studio-hint">Chọn đỉnh rồi chạm canvas hoặc nhập tọa độ.</p>{draft.map((p,i)=><div key={i}><label><input type="radio" checked={vertex===i} onChange={()=>setVertex(i)} disabled={busy}/>Đỉnh {i+1}</label>{p.map((n,j)=><input key={j} aria-label={j===0?"X longitude":"Y latitude"} type="number" step="any" value={Number.isFinite(n)?n:""} disabled={busy} onChange={e=>{const value=e.target.value===""?NaN:Number(e.target.value);setDraft(d=>d.map((v,k)=>k===i?(j===0?[value,v[1]]:[v[0],value]):v))}}/>)}</div>)}<button disabled={busy||!draft.every(inDrawing)} onClick={()=>void commit()}>Lưu phiên bản CAD mới</button><button disabled={busy} onClick={()=>choose(selected)}>Hoàn tác draft</button></div>}
  </>}
  <p role="status">{error}</p>
  </>

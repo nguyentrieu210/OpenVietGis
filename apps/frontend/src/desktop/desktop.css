@@ -18,3 +18,15 @@
 
 /* Active documents own the viewport; project tools are available as a compact disclosure. */
 .ovg-desktop-body.ovg-desktop-active{display:flex;flex-direction:column}.ovg-desktop-active>aside{padding:4px 8px;border-right:0;border-bottom:1px solid var(--ovg-ui-line);max-height:35vh;flex-shrink:0}.ovg-desktop-active>main{flex:1}.ovg-desktop-active>aside>details>summary{cursor:pointer}.ovg-desktop>.studio-title,.ovg-desktop>.studio-status{padding:4px 8px;gap:8px}.ovg-desktop-body>aside{min-width:0}
+/* In-app confirm/prompt (ui-dialog.tsx) on the Desktop host, which does not load the web QGIS theme. Zero specificity:
+ * the shared theme wins wherever it is present. */
+:where(.ovg-dialog-host .ovg-dialog-shade){position:fixed;inset:0;z-index:var(--ovg-z-confirm);display:grid;place-items:center;padding:16px;background:var(--ovg-wb-overlay)}
+:where(.ovg-dialog-host .ovg-dialog){width:min(420px,100%);background:var(--ovg-ui-panel);color:var(--ovg-ui-ink);border:1px solid var(--ovg-ui-line-strong);border-radius:var(--ovg-ui-radius-md);box-shadow:0 12px 32px var(--ovg-wb-shadow-ink);font:var(--ovg-ui-type-body) var(--ovg-ui-type-font-family)}
+:where(.ovg-dialog-host .ovg-dialog>header){padding:7px 12px;border-bottom:1px solid var(--ovg-ui-line);font-weight:600}
+:where(.ovg-dialog-host .ovg-dialog) :where(p,form>label){display:grid;gap:6px;margin:12px;line-height:1.45;overflow-wrap:anywhere}
+:where(.ovg-dialog-host .ovg-dialog input){min-height:var(--ovg-ui-control-height);padding:3px 8px;color:inherit;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line-strong);border-radius:var(--ovg-ui-radius-sm)}
+:where(.ovg-dialog-host .ovg-dialog-buttons){display:flex;justify-content:flex-end;gap:6px;padding:8px 12px;border-top:1px solid var(--ovg-ui-line);background:var(--ovg-ui-surface)}
+:where(.ovg-dialog-host .ovg-dialog-buttons button){min-height:var(--ovg-ui-control-height);min-width:72px;padding:3px 12px;color:var(--ovg-ui-ink);background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line-strong);border-radius:var(--ovg-ui-radius-sm);cursor:pointer}
+:where(.ovg-dialog-host .ovg-dialog-buttons .primary){background:var(--ovg-ui-primary);border-color:var(--ovg-ui-primary);color:var(--ovg-ui-on-primary)}
+:where(.ovg-dialog-host .ovg-dialog-buttons .danger-solid){background:var(--ovg-ui-danger);border-color:var(--ovg-ui-danger);color:var(--ovg-ui-on-primary)}
+:where(.ovg-dialog-host) :focus-visible{outline:2px solid var(--ovg-ui-focus);outline-offset:2px}
