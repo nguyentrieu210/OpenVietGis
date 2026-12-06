@@ -260,7 +260,7 @@ export function CartographyWorkbenchPage({project}: {project?: WorkbenchProject}
 
         <section className="ovg-card">
           <h2>Danh sách bố cục & Xuất bản</h2>
-          <label>Atlas PDF 150 DPI · FID cần in (mỗi dòng một FID, để trống để in toàn bộ lớp tối đa 500 đối tượng)<textarea disabled={busy} value={atlasIds} onChange={e=>setAtlasIds(e.target.value)} rows={2} maxLength={40000}/></label>
+          <label>Atlas PDF 150 DPI · FID cần in (mỗi dòng một FID, để trống để in toàn bộ lớp tối đa 500 đối tượng)<textarea disabled={busy} value={atlasIds} onChange={e=>setAtlasIds(e.target.value)} rows={2} maxLength={500*(128+2)}/></label>
           <label>Tỷ lệ in cố định 1: (để trống để khớp phạm vi; 100–10.000.000)<input type="number" min={100} max={10000000} step={1} disabled={busy} value={fixedScale} onChange={(e) => setFixedScale(e.target.value)} aria-invalid={Boolean(fixedScale.trim()) && !scale}/></label>
           <table className="ovg-table">
             <thead>
