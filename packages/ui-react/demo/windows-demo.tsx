@@ -18,6 +18,7 @@ export function WindowsDemo(){
   {a&&<WorkbenchWindow id="demo.properties" surface="modeless" title="Thuộc tính lớp" size="sm" resizeScope="demo:properties" close={()=>setA(false)}>
    <label>Tên lớp <input value={note} onChange={e=>setNote(e.target.value)}/></label>
    <button type="button" onClick={()=>setConfirm(true)}>Xóa lớp</button>
+   <details data-surface="popover"><summary>Ký hiệu</summary><button type="button">Đơn giản</button></details>
   </WorkbenchWindow>}
   {/* One window slot that turns from a modeless tool into a modal transaction (as ProfessionalTools does). */}
   {b&&<WorkbenchWindow id={calc?"demo.calculator":"demo.statistics"} surface={calc?"modal":"modeless"} title={calc?"Tính trường":"Thống kê"} size="sm" close={()=>{setB(false);setCalc(false)}}><p>Thống kê thuộc tính</p><button type="button" onClick={()=>setCalc(true)}>Tính trường</button></WorkbenchWindow>}

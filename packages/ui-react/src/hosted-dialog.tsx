@@ -75,7 +75,7 @@ export function useModelessSurface(ref:React.RefObject<HTMLElement|null>,close:(
    if(e.key!=='Escape'||e.defaultPrevented||e.isComposing||blocked.current?.())return;
    const t=e.target instanceof Element?e.target:null,inner=t?.closest('[role=dialog]');
    if(inner&&inner!==(el.querySelector('[role=dialog]')??el))return;
-   if(t?.closest('[aria-expanded="true"]'))return;
+   if(t?.closest('[aria-expanded="true"],details[data-surface=popover][open]'))return; // an inner popup takes Escape first
    e.preventDefault();e.stopPropagation();latest.current();
   };
   el.addEventListener('keydown',key);

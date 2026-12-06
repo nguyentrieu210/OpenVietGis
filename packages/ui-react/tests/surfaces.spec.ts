@@ -86,6 +86,15 @@ test('disclosure popovers close on an outside pointer and on Escape, returning f
  await expect(pop).not.toHaveAttribute('open','');await expect(summary).toBeFocused();
 });
 
+test('Escape inside a popover of a modeless window closes the popover, not the window',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?windows');
+ await page.getByRole('button',{name:'Mở thuộc tính'}).click();
+ const win=page.getByRole('dialog',{name:'Thuộc tính lớp'}),pop=win.locator('details[data-surface=popover]');
+ await pop.locator('summary').click();await pop.getByRole('button',{name:'Đơn giản'}).focus();
+ await page.keyboard.press('Escape');await expect(pop).not.toHaveAttribute('open','');await expect(win).toBeVisible();
+ await page.keyboard.press('Escape');await expect(win).toBeHidden();
+});
+
 test('on a phone, a modeless window is a bottom sheet and a confirmation a bottom sheet decision',async({page})=>{
  await page.setViewportSize({width:390,height:844});await page.goto('/?windows');
  await page.getByRole('button',{name:'Mở thuộc tính'}).click();
