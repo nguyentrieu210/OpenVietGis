@@ -11,6 +11,7 @@ on:
       - "infra/rust-platform/**"
       - ".github/workflows/e18-ops-safety.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - "infra/rust-platform/**"
       - ".github/workflows/e18-ops-safety.yml"
@@ -20,6 +21,7 @@ permissions:
 
 jobs:
   safety:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -32,6 +34,7 @@ jobs:
           "$RUNNER_TEMP/ovg-e18-safety"
 
   postgis-rehearsal:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
