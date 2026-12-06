@@ -7,7 +7,7 @@ use std::{fs,path::PathBuf};
 use serde::{Deserialize,Serialize};
 #[derive(Clone)]
 pub struct Unified{root:PathBuf,open:Arc<Mutex<HashMap<Uuid,(Uuid,Store)>>>,assets:Arc<Mutex<HashMap<(Uuid,Uuid),crate::unified_assets::Entry>>>}
-fn err(e:ovg_project_store::Error)->&'static str{match e{
+pub(crate) fn err(e:ovg_project_store::Error)->&'static str{match e{
  ovg_project_store::Error::Conflict=>"REVISION_CONFLICT",ovg_project_store::Error::Reused=>"OPERATION_ID_REUSED",ovg_project_store::Error::Relation=>"RELATION_CONSTRAINT",ovg_project_store::Error::Limit=>"RESOURCE_LIMIT",ovg_project_store::Error::Unsupported=>"UNSUPPORTED_STORE",_=>"UNIFIED_STORE_ERROR"
 }}
 type UResult<T>=Result<T,&'static str>;
@@ -20,7 +20,7 @@ pub struct GeometryEdit{layer:Uuid,feature:Uuid,expected:String,geometry:Option<
 #[serde(deny_unknown_fields)]
 pub struct Input{operation:Uuid,expected_project:String,edits:Vec<GeometryEdit>,links:Vec<Link>}
 pub(crate) fn number(s:&str)->UResult<u64>{s.parse().map_err(|_|"INVALID_REVISION")}
-fn geo(v:Value)->UResult<Vec<u8>>{
+pub(crate) fn geo(v:Value)->UResult<Vec<u8>>{
  let kind=v["type"].as_str().ok_or("INVALID_GEOMETRY")?;
  if !matches!(kind,"Point"|"MultiPoint"|"LineString"|"MultiLineString"|"Polygon"|"MultiPolygon"){return Err("UNSUPPORTED_GEOMETRY")}
  fn xy(v:&Value,d:usize)->bool{if d>5{return false}let Some(a)=v.as_array()else{return false};if a.is_empty(){return false}if a[0].is_number(){return a.len()==2&&a.iter().all(|x|x.as_f64().is_some_and(f64::is_finite))}a.iter().all(|x|xy(x,d+1))}

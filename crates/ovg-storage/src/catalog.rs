@@ -22,7 +22,7 @@ mod fixtures;
 mod map_write;
 pub(crate) mod regional_crs;
 mod write;
-pub use features::FeatureRequest;
+pub use features::{FeatureRequest, FeatureWindow};
 pub use map_write::MapSaveIntent;
 pub use write::{GeometryPreviewInput, ManualFieldInput, DETAIL_CODE};
 
@@ -390,12 +390,16 @@ impl<'a> ProjectRead<'a> {
                    AND (c.expires_at IS NULL OR c.expires_at > clock_timestamp())
                    AND sp.status = 'active' AND sp.revoked_at IS NULL
                    AND g.revoked_at IS NULL AND g.role IN ({roles})
-                   AND (c.permission_ceiling IS NULL OR $6 = ANY(c.permission_ceiling))
+                   AND (c.permission_ceiling IS NULL OR $6 = ANY(c.permission_ceiling)
+                        OR ($7 AND cardinality(c.permission_ceiling) = 0))
                    AND (g.scope_kind = 'organization'
                         OR (g.scope_kind = 'workspace' AND g.workspace_id = $3)
                         OR (g.scope_kind = 'project' AND g.project_id = $4))
              )"
         );
+        // SPEC 090: an OGC-only credential (empty ceiling, accepted only by
+        // `authenticate_ogc_service`) reads through its grant; it never edits or manages.
+        let ogc_read = auth.ogc_only() && !edit;
         let allowed = sqlx::query_scalar::<_, bool>(&permission_sql)
             .bind(organization_id)
             .bind(auth.principal_id())
@@ -403,6 +407,7 @@ impl<'a> ProjectRead<'a> {
             .bind(project_id)
             .bind(auth.credential_id())
             .bind(permission)
+            .bind(ogc_read)
             .fetch_one(&mut **tx.tx_mut())
             .await
             .map_err(db_error)?;
@@ -1301,9 +1306,9 @@ fn render_supported(
         .and_then(|v| u32::try_from(v).ok())
         .is_some_and(ovg_core::crs::is_extended_native_vn2000)
     {
-        // Technical rendering support only; every WGS84 read independently
-        // verifies the complete immutable regional chain, or fails closed.
-        return kind == "derived_processing"
+        // Technical rendering support only; every WGS84 read verifies the regional
+        // chain or checks each feature read against the national EPSG:6960 area, or fails closed.
+        return matches!(kind, "derived_processing" | "imported_file")
             && matches!(geometry_family, "Point" | "LineString" | "Polygon")
             && dimensions == "XY"
             && feature_count.is_some_and(|n| n <= 50_000);
@@ -1499,5 +1504,27 @@ mod tests {
             schema_digest(&fields, "XY", "Point", "known").unwrap(),
             "d1d7799610ab050af49d6429e328d3e5bfbff4aa2450c5f23a68a61ed2deee6a",
         );
+    }
+
+    #[test]
+    fn imported_vn2000_zone_layers_render_through_the_national_route() {
+        let renders =
+            |kind, crs| render_supported(kind, None, Some(crs), "Point", "XY", Some(10), None);
+        for crs in [9212, 3405, 5897] {
+            assert!(renders("imported_file", crs), "{crs}");
+            assert!(renders("derived_processing", crs), "{crs}");
+            assert!(!renders("manual", crs), "{crs}");
+        }
+        assert!(renders("imported_file", 5899) && renders("imported_file", 4756));
+        assert!(!renders("imported_file", 32648));
+        assert!(!render_supported(
+            "imported_file",
+            None,
+            Some(9212),
+            "Point",
+            "XY",
+            Some(50_001),
+            None
+        ));
     }
 }

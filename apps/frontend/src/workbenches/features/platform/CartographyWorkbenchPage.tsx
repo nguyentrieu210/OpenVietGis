@@ -15,7 +15,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { apiClient } from "../../../platform/web";
+import { FILL_PATTERNS, LINE_DASHES, MARKERS } from "../../../symbology/symbols";
 import { ProjectToolbar } from "./ProjectToolbar";
+
+// SPEC 093: server print styles take the shared symbol catalogue plus a layer blend mode (PDF /BM, PNG pixel blend).
+const BLEND_MODES = { normal: "Bình thường", multiply: "Nhân (multiply)", screen: "Sáng (screen)", overlay: "Phủ (overlay)", darken: "Tối hơn", lighten: "Sáng hơn" } as const;
+const SYMBOL_DEFAULTS = { marker: "circle", fill_pattern: "solid", line_dash: "solid", blend_mode: "normal" };
+type ServerSymbol = typeof SYMBOL_DEFAULTS;
 
 export function CartographyWorkbenchPage({project}: {project?: WorkbenchProject} = {}) {
   const route = useParams();
@@ -30,7 +36,11 @@ export function CartographyWorkbenchPage({project}: {project?: WorkbenchProject}
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [atlasIds,setAtlasIds] = useState("");
-  const [pending, setPending] = useState<{ org: string; project: string; layoutId: string; format: "png" | "pdf"; dpi: 150 | 300; atlas?: {coverage_layer_id:string;feature_ids?:string[]}; preview: PrintExportPreview } | null>(null);
+  const [symbol, setSymbol] = useState<ServerSymbol>(SYMBOL_DEFAULTS);
+  const [fixedScale, setFixedScale] = useState("");
+  const scaleValue = Number(fixedScale);
+  const scale = fixedScale.trim() && Number.isInteger(scaleValue) && scaleValue >= 100 && scaleValue <= 10_000_000 ? scaleValue : undefined;
+  const [pending, setPending] = useState<{ org: string; project: string; layoutId: string; format: "png" | "pdf"; dpi: 150 | 300; scale?: number; atlas?: {coverage_layer_id:string;feature_ids?:string[]}; preview: PrintExportPreview } | null>(null);
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
   const activePending = pending?.org === organizationId && pending.project === projectId ? pending : null;
@@ -66,7 +76,8 @@ export function CartographyWorkbenchPage({project}: {project?: WorkbenchProject}
         activeLayerId,
         {
           mode: "single",
-          style_spec: { fill_color: fillColor, stroke_color: strokeColor, opacity: 0.75 }
+          // Defaults are omitted so plain styles keep their previous revision fingerprint.
+          style_spec: { fill_color: fillColor, stroke_color: strokeColor, opacity: 0.75, ...Object.fromEntries(Object.entries(symbol).filter(([key, value]) => SYMBOL_DEFAULTS[key as keyof ServerSymbol] !== value)) }
         },
         csrf
       );
@@ -111,8 +122,8 @@ export function CartographyWorkbenchPage({project}: {project?: WorkbenchProject}
     setBusy(true);
     try {
       const csrf = await loadCsrfToken(apiClient);
-      const preview = await previewPrintExport(apiClient, organizationId, projectId, layoutId, { output_format: format, dpi, ...(atlas?{atlas}:{}) }, csrf);
-      if (request === generation.current) setPending({ org: organizationId, project: projectId, layoutId, format, dpi, atlas, preview });
+      const preview = await previewPrintExport(apiClient, organizationId, projectId, layoutId, { output_format: format, dpi, ...(scale?{scale_denominator:scale}:{}), ...(atlas?{atlas}:{}) }, csrf);
+      if (request === generation.current) setPending({ org: organizationId, project: projectId, layoutId, format, dpi, scale, atlas, preview });
     } catch (err) {
       if (request === generation.current) setError(err instanceof Error ? err.message : "Không thể chuẩn bị bản in.");
     } finally {
@@ -130,7 +141,7 @@ export function CartographyWorkbenchPage({project}: {project?: WorkbenchProject}
       const csrf = await loadCsrfToken(apiClient);
       const ex = await exportPrintLayout(
         apiClient, organizationId, projectId, selection.layoutId,
-        { output_format: selection.format, dpi: selection.dpi, expected_revision_fingerprint: selection.preview.revision_fingerprint, ...(selection.atlas?{atlas:selection.atlas}:{}) },
+        { output_format: selection.format, dpi: selection.dpi, ...(selection.scale?{scale_denominator:selection.scale}:{}), expected_revision_fingerprint: selection.preview.revision_fingerprint, ...(selection.atlas?{atlas:selection.atlas}:{}) },
         csrf
       );
       if (request === generation.current) {
@@ -186,6 +197,30 @@ export function CartographyWorkbenchPage({project}: {project?: WorkbenchProject}
                   onChange={(e) => setStrokeColor(e.target.value)}
                 />
               </label>
+              <label>
+                Ký hiệu điểm
+                <select value={symbol.marker} onChange={(e) => setSymbol((s) => ({ ...s, marker: e.target.value }))}>
+                  {Object.entries(MARKERS).map(([key, m]) => <option key={key} value={key}>{m.label}</option>)}
+                </select>
+              </label>
+              <label>
+                Kiểu tô vùng
+                <select value={symbol.fill_pattern} onChange={(e) => setSymbol((s) => ({ ...s, fill_pattern: e.target.value }))}>
+                  {Object.entries(FILL_PATTERNS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select>
+              </label>
+              <label>
+                Kiểu nét
+                <select value={symbol.line_dash} onChange={(e) => setSymbol((s) => ({ ...s, line_dash: e.target.value }))}>
+                  {Object.entries(LINE_DASHES).map(([key, d]) => <option key={key} value={key}>{d.label}</option>)}
+                </select>
+              </label>
+              <label>
+                Hòa trộn lớp
+                <select value={symbol.blend_mode} onChange={(e) => setSymbol((s) => ({ ...s, blend_mode: e.target.value }))}>
+                  {Object.entries(BLEND_MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select>
+              </label>
               <button type="button" className="ovg-btn" disabled={!activeLayerId} onClick={() => void saveStyle()}>
                 Lưu ký hiệu
               </button>
@@ -225,7 +260,8 @@ export function CartographyWorkbenchPage({project}: {project?: WorkbenchProject}
 
         <section className="ovg-card">
           <h2>Danh sách bố cục & Xuất bản</h2>
-          <label>Atlas PDF 150 DPI · FID cần in (mỗi dòng một FID, để trống để in toàn bộ lớp tối đa 16 đối tượng)<textarea disabled={busy} value={atlasIds} onChange={e=>setAtlasIds(e.target.value)} rows={2} maxLength={2048}/></label>
+          <label>Atlas PDF 150 DPI · FID cần in (mỗi dòng một FID, để trống để in toàn bộ lớp tối đa 500 đối tượng)<textarea disabled={busy} value={atlasIds} onChange={e=>setAtlasIds(e.target.value)} rows={2} maxLength={500*(128+2)}/></label>
+          <label>Tỷ lệ in cố định 1: (để trống để khớp phạm vi; 100–10.000.000)<input type="number" min={100} max={10000000} step={1} disabled={busy} value={fixedScale} onChange={(e) => setFixedScale(e.target.value)} aria-invalid={Boolean(fixedScale.trim()) && !scale}/></label>
           <table className="ovg-table">
             <thead>
               <tr>
@@ -271,7 +307,7 @@ export function CartographyWorkbenchPage({project}: {project?: WorkbenchProject}
               <h3>Xác nhận bản in đã ghim phiên bản</h3>
               <p>{activePending.format.toUpperCase()} · {activePending.dpi} DPI · EPSG:{activePending.preview.revision_manifest.crs_code} · {activePending.preview.revision_manifest.pixel_width} × {activePending.preview.revision_manifest.pixel_height} px</p>
               {activePending.preview.revision_manifest.atlas&&<><p>{activePending.preview.revision_manifest.atlas.page_count} trang Atlas, tỷ lệ riêng mỗi trang.</p><ol>{activePending.preview.revision_manifest.atlas.pages.map(p=><li key={p.feature_id}>{p.feature_id} · 1:{p.scale_denominator}</li>)}</ol></>}
-              <p>{activePending.atlas?"Tỷ lệ trang đầu ":"Tỷ lệ "}1:{activePending.preview.revision_manifest.scale_denominator} (xấp xỉ) · {activePending.preview.revision_manifest.layers.length} lớp</p>
+              <p>{activePending.atlas?"Tỷ lệ trang đầu ":"Tỷ lệ "}1:{activePending.preview.revision_manifest.scale_denominator} {activePending.scale ? "(cố định)" : "(xấp xỉ)"} · {activePending.preview.revision_manifest.layers.length} lớp</p>
               <p>Phạm vi in thực tế: {Object.entries(activePending.preview.revision_manifest.effective_extent).map(([axis, value]) => `${axis}: ${value.toFixed(5)}`).join(" · ")}</p>
               <p>Phiên bản <code>{activePending.preview.revision_fingerprint.slice(0, 12)}</code>. Nếu dữ liệu hoặc ký hiệu thay đổi, yêu cầu sẽ bị từ chối.</p>
               <button type="button" className="ovg-btn" disabled={busy} onClick={() => void confirmExport()}>Xác nhận xuất {activePending.format.toUpperCase()}</button>

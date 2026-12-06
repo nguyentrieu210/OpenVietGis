@@ -8,9 +8,12 @@
 
 pub mod branches;
 pub mod domain;
+pub mod field_calc;
 pub mod managed;
 mod rebase;
+pub mod rules;
 pub mod team;
+pub mod topology;
 mod versions;
 
 use std::collections::HashSet;
@@ -170,6 +173,8 @@ pub struct ServiceAuth {
     organization_id: Uuid,
     principal_id: Uuid,
     credential_id: Uuid,
+    /// SPEC 090 OGC-only credential; only `authenticate_ogc_service` returns one.
+    ogc_only: bool,
 }
 
 impl ServiceAuth {
@@ -187,6 +192,10 @@ impl ServiceAuth {
     pub fn credential_id(&self) -> Uuid {
         self.credential_id
     }
+
+    pub(crate) fn ogc_only(&self) -> bool {
+        self.ogc_only
+    }
 }
 
 fn invalid_credential() -> EditError {
@@ -195,10 +204,31 @@ fn invalid_credential() -> EditError {
 
 /// Resolve a bearer against the canonical credential store before any project
 /// access. This provisional transaction has no human actor or project scope.
+/// An OGC-only credential is refused: it is valid on the OGC endpoints alone.
 pub async fn authenticate_service(
     pool: &DbPool,
     organization_id: Uuid,
     raw: &str,
+) -> Result<ServiceAuth, EditError> {
+    authenticate(pool, organization_id, raw, false).await
+}
+
+/// SPEC 090 OGC endpoints only: also accepts an OGC-only credential, one with an empty
+/// permission ceiling (no API permission, so every other route refuses it).
+/// `ProjectRead::begin_service` then opens a read through its project grant alone.
+pub async fn authenticate_ogc_service(
+    pool: &DbPool,
+    organization_id: Uuid,
+    raw: &str,
+) -> Result<ServiceAuth, EditError> {
+    authenticate(pool, organization_id, raw, true).await
+}
+
+async fn authenticate(
+    pool: &DbPool,
+    organization_id: Uuid,
+    raw: &str,
+    ogc: bool,
 ) -> Result<ServiceAuth, EditError> {
     let (prefix, _) = raw.split_once('_').ok_or_else(invalid_credential)?;
     let hex = prefix
@@ -217,7 +247,9 @@ pub async fn authenticate_service(
         .await
         .map_err(db_error)?;
     let row = sqlx::query(
-        "SELECT sp.id AS principal_id, c.secret_hash
+        "SELECT sp.id AS principal_id, c.secret_hash,
+                (c.permission_ceiling IS NOT NULL
+                 AND cardinality(c.permission_ceiling) = 0) AS ogc_only
          FROM org.service_credentials c
          JOIN org.service_principals sp ON sp.organization_id=c.organization_id
               AND sp.id=c.service_principal_id
@@ -237,12 +269,17 @@ pub async fn authenticate_service(
     if !bool::from(expected.as_slice().ct_eq(&actual[..])) {
         return Err(invalid_credential());
     }
+    let ogc_only: bool = get(&row, "ogc_only")?;
+    if ogc_only && !ogc {
+        return Err(invalid_credential());
+    }
     let principal_id = get(&row, "principal_id")?;
     tx.rollback().await.map_err(db_error)?;
     Ok(ServiceAuth {
         organization_id,
         principal_id,
         credential_id,
+        ogc_only,
     })
 }
 
@@ -1484,6 +1521,8 @@ impl<'a> EditScope<'a> {
                 "source field schema does not match its current revision",
             ));
         }
+        // SPEC 092: project data rules apply to every entry point that reaches this commit.
+        let rules = self.source_rules(source_id, &fields).await?;
         if rebase_attributes {
             if stored_crs != 4326 {
                 return Err(EditError::validation(
@@ -1582,7 +1621,11 @@ impl<'a> EditScope<'a> {
                     }
                     let wkt = geometry_wkt(op.geometry.as_ref(), &family)?;
                     let after_wkb = self.validated_wkb(&wkt, stored_crs).await?;
-                    let props = Value::Object(typed_attributes(op.properties.as_ref(), &fields)?);
+                    let defaulted = rules
+                        .as_ref()
+                        .and_then(|r| r.with_defaults(op.properties.as_ref()));
+                    let raw = defaulted.as_ref().or(op.properties.as_ref());
+                    let props = Value::Object(typed_attributes(raw, &fields)?);
                     fingerprint
                         .push(json!({"op": "create", "fid": fid, "props": props, "wkt": wkt}));
                     prepared.push(Prepared {
@@ -1631,6 +1674,17 @@ impl<'a> EditScope<'a> {
                         before_props: Some(get(&current, "attributes")?),
                         after_props: None,
                     });
+                }
+            }
+        }
+        if let Some(rules) = rules.as_ref().filter(|r| !r.is_empty()) {
+            let at = ovg_core::expr::now_rfc3339(now);
+            self.enforce_rules(rules, &mut prepared, &fields, &at)
+                .await?;
+            // Calculated values are part of the content the revision fingerprints.
+            for (entry, item) in fingerprint.iter_mut().zip(&prepared) {
+                if let Some(props) = &item.after_props {
+                    entry["props"] = props.clone();
                 }
             }
         }
@@ -1825,6 +1879,16 @@ impl<'a> EditScope<'a> {
                     .with_details(json!({"draft_preserved": true})));
                 }
             }
+        }
+
+        // SPEC 092: saved at-commit topology rules, over the geometries this changeset wrote.
+        if let Some(rules) = rules.as_ref() {
+            let changed: Vec<String> = prepared
+                .iter()
+                .filter(|item| item.after_wkb.is_some() && item.before_wkb != item.after_wkb)
+                .map(|item| item.feature_id.clone())
+                .collect();
+            self.enforce_topology(source_id, rules, &changed).await?;
         }
 
         sqlx::query(

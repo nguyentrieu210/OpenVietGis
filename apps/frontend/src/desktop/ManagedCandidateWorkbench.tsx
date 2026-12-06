@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from "react";
 import * as maplibregl from "maplibre-gl";
-import {managedCandidate,type ManagedCandidateStatus,type ManagedCommand,type ManagedFeature,type ManagedViewport,type ManagedWorkspaceState,type ManagedRawForm,type ManagedWorkbenchRecord} from "../platform/desktop";
+import {managedCandidate,type ManagedCandidateStatus,type ManagedCommand,type ManagedFeature,type ManagedIntent,type ManagedViewport,type ManagedWorkspaceState,type ManagedRawForm,type ManagedWorkbenchRecord} from "../platform/desktop";
 import {ManagedCheckpointWriter,type CheckpointStatus} from "./managed-workbench-state";
 
 const safeFeatures=(value:unknown):ManagedFeature[]=>{
@@ -88,6 +88,8 @@ function MapPreview({features,onSelect,viewport,onViewport,disabled}:{features:M
 }
 type LayerPins={source:string;content_revision:string;schema_revision:string};
 const send=(command:ManagedCommand)=>managedCandidate.request(command);
+// Signed leases last at most 5 minutes: renew with 2 minutes left, retry at most every 30 s.
+const RENEW_BEFORE_MS=120_000,RENEW_RETRY_MS=30_000;
 export default function ManagedCandidateWorkbench(){
  const [state,setState]=useState<ManagedCandidateStatus|null>(null);
  const [layers,setLayers]=useState<string[]>([]);
@@ -110,6 +112,10 @@ export default function ManagedCandidateWorkbench(){
  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
  const [saveStatus,setSaveStatus]=useState<CheckpointStatus>("empty");
  const guard=useRef(false),live=useRef(true);
+ const [autoSync,setAutoSync]=useState(false);
+ const autoSyncOn=useRef(false);
+ // Timers call the latest closures, not the ones captured when they started.
+ const latest=useRef({autoRenew:async()=>{},afterSync:async()=>{}});
  const writerRef=useRef<ManagedCheckpointWriter|null>(null);
  if(!writerRef.current)writerRef.current=new ManagedCheckpointWriter(async(next,expected)=>{
    const receipt=await send({kind:"workbench_save",expected,state:next});
@@ -156,11 +162,11 @@ export default function ManagedCandidateWorkbench(){
   window.addEventListener("beforeunload",beforeUnload);
   return()=>{live.current=false;removed=true;unlisten?.();window.removeEventListener("beforeunload",beforeUnload)};
  },[refreshStatus,writer,replacementWriter]);
- // Native checks the original signed anchor. UI heartbeat is display-only:
- // it never extends a lease or requests a refresh token automatically.
+ // Native checks the original signed anchor; the heartbeat never extends it. While online it starts the same
+ // explicit renewal (pull, then rotate) before expiry. A lapsed lease still locks; queued edits stay on disk.
  useEffect(()=>{
   if(!state?.connected)return;
-  let disposed=false,running=false;
+  let disposed=false,running=false,lastRenew=0;
   const check=async()=>{
    if(disposed||running||guard.current)return;
    running=true;
@@ -168,6 +174,9 @@ export default function ManagedCandidateWorkbench(){
     const reply=await send({kind:"status"});
     if(reply.kind!=="status"||typeof reply.lease_remaining_ms!=="number"||reply.lease_remaining_ms<=0)throw Error("INVALID_MANAGED_STATUS");
     if(!disposed)setLeaseRemaining(reply.lease_remaining_ms);
+    if(!disposed&&reply.lease_remaining_ms<RENEW_BEFORE_MS&&Date.now()-lastRenew>=RENEW_RETRY_MS){
+     lastRenew=Date.now();void latest.current.autoRenew();
+    }
    }catch(e){
     if(!disposed){
      setLeaseRemaining(null);setCanEdit(false);setNotice("");
@@ -179,6 +188,34 @@ export default function ManagedCandidateWorkbench(){
   const timer=window.setInterval(()=>void check(),5000);
   return()=>{disposed=true;window.clearInterval(timer)};
  },[state?.connected,refreshStatus]);
+ const drafting=!!replacementDraft,saveFailed=saveStatus==="failed";
+ useEffect(()=>{
+  if(!state?.connected||!autoSync||drafting||saveFailed)return;
+  let disposed=false,timer=0;
+  const tick=async()=>{
+   let wait=5000;
+   if(!guard.current){
+    guard.current=true;
+    try{
+     const reply=await send({kind:"sync_tick"});
+     if(reply.kind!=="sync_ticked")throw Error("INVALID_MANAGED_REPLY");
+     const next=(reply.status as {next_tick_in_ms?:unknown}|undefined)?.next_tick_in_ms;
+     if(typeof next==="number")wait=Math.min(Math.max(next,1000),60000);
+     if(reply.phase&&!disposed)await latest.current.afterSync();
+    }catch(e){
+     if(!disposed){
+      const detail=String(e);
+      if(detail.includes("MANAGED_UNKNOWN"))setNotice("Có thao tác chưa xác định kết quả. Kiểm tra biên nhận hoặc gửi lại đúng thao tác trong hàng chờ.");
+      else setError(detail);
+      await latest.current.afterSync().catch(()=>{});
+     }
+    }finally{guard.current=false}
+   }
+   if(!disposed)timer=window.setTimeout(()=>void tick(),wait);
+  };
+  timer=window.setTimeout(()=>void tick(),1000);
+  return()=>{disposed=true;window.clearTimeout(timer)};
+ },[state?.connected,autoSync,drafting,saveFailed]);
  const execute=useCallback(async(action:()=>Promise<void>)=>{
   if(guard.current)return;guard.current=true;setBusy(true);setError("");setNotice("");
   try{await action()}catch(e){if(live.current)setError(String(e))}
@@ -366,9 +403,20 @@ export default function ManagedCandidateWorkbench(){
   }
   await refreshOutbox();await refreshRecovery();
   attachReplacement(await send({kind:"recovery_draft_get"}));await refreshStatus();
+  // Each native session starts in manual sync; keep the user's choice across renewal.
+  if(autoSyncOn.current)await send({kind:"configure_sync",enabled:true,allow_upload:status.can_edit===true});
  };
  const reopen=()=>execute(async()=>openStatus(await managedCandidate.resume()));
- const renew=()=>execute(async()=>{
+ const renew=()=>execute(()=>renewNow());
+ // Apply pending deltas first: our own acknowledged changesets then carry queued intents forward instead of
+ // the fresh snapshot flagging them as conflicts.
+ const autoRenew=()=>execute(async()=>{
+  if(replacementDraft||saveStatus==="failed")return;
+  await writer.flush();
+  for(let page=0;page<20&&await syncCurrent();page++);
+  await renewNow();
+ });
+ const renewNow=async()=>{
   const revision=await writer.flush();await replacementWriter.flush();
   try{
    const result=await send({kind:"renew",expected:revision});
@@ -392,7 +440,7 @@ export default function ManagedCandidateWorkbench(){
    }
    throw e;
   }
- });
+ };
 
  const enroll=()=>execute(async()=>{
   if((!state?.enrollment_available&&!state?.recovery_available)||state.authorization_status!=="callback_validated")return;
@@ -407,27 +455,37 @@ export default function ManagedCandidateWorkbench(){
   await send({kind:lock?"lock":"close"});
   attach(null,0);setLayers([]);setPins(null);setFeatures([]);setSelected(null);setOutbox([]);setRecovered([]);setRecoveryMore(false);setRecoveryReview("");clearReplacement();setCanEdit(false);setLeaseRemaining(null);setStale(false);await refreshStatus();
  });
- // Sync is always explicit. Refresh the signed local snapshot and its
- // stale-form flag, never clear/rebase an incomplete raw form implicitly.
+ // Refresh the view from the signed local snapshot and its stale-form flag,
+ // never clear/rebase an incomplete raw form implicitly.
+ const refreshView=async()=>{
+  const active=current.current;
+  if(!active)return;
+  const nextPins=await readLayer(active.layer,active.selected_feature);
+  const record=await send({kind:"workbench_get"});
+  if(record.kind!=="workbench"||typeof record.stale!=="boolean")throw Error("INVALID_MANAGED_REPLY");
+  if(active.form)setStale(record.stale);
+  else{
+   const selectedId=active.selected_feature;
+   const exists=selectedId?await send({kind:"feature",layer:active.layer,feature:selectedId}):null;
+   const next=cleanState(active.layer,nextPins,active.viewport,exists?.feature?selectedId:null);
+   change(next);await writer.flush();setStale(false);
+  }
+ };
  const syncCurrent=async()=>{
   const result=await send({kind:"pull"});
   if(result.kind!=="pulled"||typeof result.has_more!=="boolean")throw Error("INVALID_MANAGED_REPLY");
-  const active=current.current;
-  if(active){
-   const nextPins=await readLayer(active.layer,active.selected_feature);
-   const record=await send({kind:"workbench_get"});
-   if(record.kind!=="workbench"||typeof record.stale!=="boolean")throw Error("INVALID_MANAGED_REPLY");
-   if(active.form)setStale(record.stale);
-   else{
-    const selectedId=active.selected_feature;
-    const exists=selectedId?await send({kind:"feature",layer:active.layer,feature:selectedId}):null;
-    const next=cleanState(active.layer,nextPins,active.viewport,exists?.feature?selectedId:null);
-    change(next);await writer.flush();setStale(false);
-   }
-  }
+  await refreshView();
   if(result.has_more)setNotice("Còn trang dữ liệu chưa tải; tiếp tục đồng bộ trước khi gửi.");
   return result.has_more;
  };
+ // Opt-in background sync: native decides when a tick is due and what it may do (pull, reconcile a
+ // receipt, and upload only with edit rights). Uncertain intents are never resent automatically.
+ const toggleAutoSync=(enabled:boolean)=>execute(async()=>{
+  const reply=await send({kind:"configure_sync",enabled,allow_upload:enabled&&canEdit});
+  if(reply.kind!=="connection")throw Error("INVALID_MANAGED_REPLY");
+  autoSyncOn.current=enabled;setAutoSync(enabled);
+ });
+ const afterSync=async()=>{await refreshView();await refreshOutbox()};
  const pullNow=()=>execute(async()=>{
   if(replacementDraft)throw Error("Hoàn tất hoặc hủy phần soạn bản thay thế trước khi làm mới revision.");
   await writer.flush();
@@ -444,7 +502,7 @@ export default function ManagedCandidateWorkbench(){
    await syncCurrent();
    setNotice(recovering?"Đã xác nhận biên nhận của thao tác.":"Máy chủ đã xác nhận thao tác.");
   }catch(e){
-   if(String(e).includes("MANAGED_UNKNOWN"))setNotice("Chưa xác định kết quả. Chỉ đối soát biên nhận, không gửi lại thao tác.");
+   if(String(e).includes("MANAGED_UNKNOWN"))setNotice("Chưa xác định kết quả. Không tự gửi lại: kiểm tra biên nhận, hoặc chủ động gửi lại đúng thao tác (cùng mã).");
    throw e;
   }finally{
    await refreshStatus().catch(()=>null);
@@ -457,6 +515,48 @@ export default function ManagedCandidateWorkbench(){
   if(!intent?.edits?.length)throw Error("MANAGED_DRAFT_NOT_FOUND");
   setNotice("Bản nháp đã lưu: "+JSON.stringify(intent.edits[0]).slice(0,500));
  });
+ // Same stored bytes under the same operation ID: the server replays a landed commit instead of applying it twice.
+ const resend=(operation:string)=>execute(async()=>{
+  if(replacementDraft)throw Error("Hoàn tất hoặc hủy phần soạn bản thay thế trước khi đồng bộ.");
+  if(!canEdit||!window.confirm("Gửi lại đúng thao tác này với cùng mã? Nếu lần trước đã tới máy chủ, máy chủ chỉ trả lại biên nhận cũ, không ghi lần hai."))return;
+  await writer.flush();
+  try{
+   const result=await send({kind:"resend",operation});
+   if(result.kind!=="done")throw Error("INVALID_MANAGED_REPLY");
+   await syncCurrent();
+   setNotice("Máy chủ đã xác nhận thao tác.");
+  }finally{
+   await refreshStatus().catch(()=>null);
+   await refreshOutbox().catch(()=>{});
+  }
+ });
+ const discardConflict=(operation:string)=>execute(async()=>{
+  if(!window.confirm("Bỏ thao tác xung đột này? Nội dung vẫn nằm trong kho mã hóa nhưng sẽ không được gửi."))return;
+  const result=await send({kind:"discard",operation});
+  if(result.kind!=="done")throw Error("INVALID_MANAGED_REPLY");
+  await refreshOutbox();
+ });
+ // Re-apply the reviewed edits on the current revision under a new operation ID; the old one stays for audit.
+ const reapplyConflict=(operation:string)=>execute(async()=>{
+  if(!canEdit||replacementDraft)return;
+  const result=await send({kind:"inspect",operation});
+  const intent=result.intent as {source?:unknown;edits?:ManagedIntent["edits"]}|undefined;
+  if(result.kind!=="intent"||typeof intent?.source!=="string"||!Array.isArray(intent.edits)||!intent.edits.length)throw Error("INVALID_MANAGED_REPLY");
+  let target:{layer:string;pins:LayerPins}|null=null;
+  for(const layer of layers){
+   const p=await send({kind:"layer_pins",layer});
+   if(typeof p.source==="string"&&p.source===intent.source&&typeof p.content_revision==="string"&&typeof p.schema_revision==="string"){
+    target={layer,pins:{source:p.source,content_revision:p.content_revision,schema_revision:p.schema_revision}};break;
+   }
+  }
+  if(!target)throw Error("MANAGED_DRAFT_NOT_FOUND");
+  if(!window.confirm("Dữ liệu trên máy chủ đã thay đổi. Áp dụng lại đúng các sửa đổi này lên bản mới nhất? Các trường được sửa sẽ ghi đè giá trị mới.\n\n"+JSON.stringify(intent.edits).slice(0,600)))return;
+  const reply=await send({kind:"replace_conflict",operation,replacement:{operation:crypto.randomUUID(),layer:target.layer,
+   base_content_revision:target.pins.content_revision,base_schema_revision:target.pins.schema_revision,edits:intent.edits}});
+  if(reply.kind!=="queued")throw Error("INVALID_MANAGED_REPLY");
+  await refreshOutbox();setNotice("Đã tạo thao tác thay thế trên dữ liệu mới nhất; chưa gửi lên máy chủ.");
+ });
+ latest.current={autoRenew,afterSync};
  const selectedId=workspace?.selected_feature??null;
  const raw=workspace?.form??originalForm(selected);
  return <section aria-label="Phiên quản lý bản đồ native thử nghiệm" style={{marginTop:12}}>
@@ -485,6 +585,7 @@ export default function ManagedCandidateWorkbench(){
       <button disabled={busy||saveStatus==="failed"||!!replacementDraft} onClick={()=>void pullNow()}>Đồng bộ dữ liệu mới</button>
       <button disabled={busy} onClick={()=>void disconnect(false)}>Đóng phiên</button>
       <button disabled={busy} onClick={()=>void disconnect(true)}>Khóa phiên</button>
+      <label><input type="checkbox" checked={autoSync} disabled={busy} onChange={e=>void toggleAutoSync(e.target.checked)}/> Tự động đồng bộ{canEdit?" (nhận và gửi thao tác đã lưu)":" (chỉ nhận)"}</label>
      </>}
     </div>
     {state.connected&&leaseRemaining!==null&&<p aria-label="Thời hạn quyền offline">Quyền offline còn khoảng {Math.ceil(leaseRemaining/1000)} giây (native xác nhận).</p>}
@@ -534,6 +635,9 @@ export default function ManagedCandidateWorkbench(){
      <button onClick={()=>void review(item.operation)} disabled={busy}>{item.operation.slice(0,8)} · {item.state}</button>
      {item.state==="queued"&&<button disabled={busy||!canEdit||saveStatus==="failed"||!!replacementDraft} onClick={()=>void submitOperation(item.operation,false)}>Gửi thao tác</button>}
      {item.state==="unknown"&&<button disabled={busy||saveStatus==="failed"||!!replacementDraft} onClick={()=>void submitOperation(item.operation,true)}>Kiểm tra biên nhận</button>}
+     {item.state==="unknown"&&<button disabled={busy||!canEdit||saveStatus==="failed"||!!replacementDraft} onClick={()=>void resend(item.operation)}>Gửi lại đúng thao tác</button>}
+     {item.state==="conflict"&&<button disabled={busy||!canEdit||!!replacementDraft} onClick={()=>void reapplyConflict(item.operation)}>Áp dụng lại trên dữ liệu mới</button>}
+     {item.state==="conflict"&&<button disabled={busy} onClick={()=>void discardConflict(item.operation)}>Bỏ thao tác</button>}
     </div>)}</section>}
    </>}
   {notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}

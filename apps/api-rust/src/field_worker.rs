@@ -63,6 +63,7 @@ fn static_code(raw: &str) -> &'static str {
         "UNKNOWN_MEMBER" => "UNKNOWN_MEMBER",
         "UNSUPPORTED_DIMENSIONS" => "UNSUPPORTED_DIMENSIONS",
         "UNSUPPORTED_GEOMETRY" => "UNSUPPORTED_GEOMETRY",
+        "UNSUPPORTED_CRS" => "UNSUPPORTED_CRS",
         _ => "VALIDATION_ERROR",
     }
 }
@@ -280,6 +281,26 @@ pub(crate) async fn inspect_transfer_payload(
         .await
         .map_err(|_| unavailable("transfer inspection read failed"))?;
     serde_json::from_slice(&bytes).map_err(|_| unavailable("invalid transfer inspection data"))
+}
+
+/// KML, KMZ, CSV, FlatGeobuf or GeoParquet as RFC 7946 GeoJSON, decoded by the same
+/// resource-limited child as the binary inspectors. The parent still inspects the result.
+pub(crate) async fn convert_transfer_payload(
+    format: &str,
+    payload: &[u8],
+) -> Result<Vec<u8>, WorkerError> {
+    let scratch = private_directory()?;
+    tokio::fs::write(scratch.0.join("source.bin"), payload)
+        .await
+        .map_err(|_| unavailable("transfer input staging failed"))?;
+    run_driver(&scratch, &json!({"format": format}), "--convert-vector").await?;
+    let bytes = tokio::fs::read(scratch.0.join("inspection.json"))
+        .await
+        .map_err(|_| unavailable("missing converted transfer"))?;
+    if bytes.is_empty() || bytes.len() > crate::transfers::codec::MAX_UPLOAD_BYTES {
+        return Err(unavailable("invalid converted transfer size"));
+    }
+    Ok(bytes)
 }
 
 /// Encode already-authorized, revision-pinned rows. The adapter receives no

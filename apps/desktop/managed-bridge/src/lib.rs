@@ -277,6 +277,10 @@ pub enum Command {
     Recover {
         operation: Uuid,
     },
+    /// Explicit retry of an uncertain intent with its exact stored bytes and operation ID.
+    Resend {
+        operation: Uuid,
+    },
     Close {},
     Lock {},
     /// Explicit user unlink; the native host refuses while any unresolved work remains.
@@ -347,7 +351,8 @@ impl Command {
             | Self::Inspect { operation }
             | Self::Discard { operation }
             | Self::Send { operation }
-            | Self::Recover { operation } => !operation.is_nil(),
+            | Self::Recover { operation }
+            | Self::Resend { operation } => !operation.is_nil(),
             Self::Queue { intent } => intent.valid(),
             Self::ReplaceConflict {
                 operation,
@@ -597,20 +602,17 @@ impl Native {
             last_id: 0,
         })
     }
-    fn profile_identity(&mut self) -> Result<enrollment::PackageIdentity> {
+    /// One small public answer of an info mode: framed like a reply, at most 1 KiB.
+    fn info<T: serde::de::DeserializeOwned>(&mut self, error: &'static str) -> Result<T> {
         let mut header = [0u8; 4];
-        self.stdout
-            .read_exact(&mut header)
-            .map_err(|_| "MANAGED_PROFILE_MISMATCH")?;
+        self.stdout.read_exact(&mut header).map_err(|_| error)?;
         let len = u32::from_be_bytes(header) as usize;
         if !(1..=1024).contains(&len) {
-            return Err("MANAGED_PROFILE_MISMATCH");
+            return Err(error);
         }
         let mut bytes = vec![0u8; len];
-        self.stdout
-            .read_exact(&mut bytes)
-            .map_err(|_| "MANAGED_PROFILE_MISMATCH")?;
-        serde_json::from_slice(&bytes).map_err(|_| "MANAGED_PROFILE_MISMATCH")
+        self.stdout.read_exact(&mut bytes).map_err(|_| error)?;
+        serde_json::from_slice(&bytes).map_err(|_| error)
     }
     fn request(&mut self, command: Command) -> Result<Value> {
         if !command.valid() || self.last_id >= MAX_ID {
@@ -699,11 +701,26 @@ impl Bridge {
         profile: &enrollment::EnrollmentProfile,
     ) -> Result<enrollment::PackageIdentity> {
         let mut native = Native::spawn_mode(exe, sha256, "--profile-info", None)?;
-        let actual = native.profile_identity()?;
+        let actual: enrollment::PackageIdentity = native.info("MANAGED_PROFILE_MISMATCH")?;
         if actual != profile.identity() {
             return Err("MANAGED_PROFILE_MISMATCH");
         }
         Ok(actual)
+    }
+    /// Device ID sealed in the enrolled vault. A fresh login presents it again so the server's
+    /// per-device allowlist (org/project/user/device) keeps matching; no credential leaves the child.
+    pub fn enrolled_device(
+        exe: &Path,
+        sha256: &str,
+        profile: &enrollment::EnrollmentProfile,
+    ) -> Result<Uuid> {
+        Self::verify_profile(exe, sha256, profile)?;
+        let mut native = Native::spawn_mode(exe, sha256, "--device-info", None)?;
+        let device: Uuid = native.info("MANAGED_RECOVERY_UNAVAILABLE")?;
+        if device.is_nil() {
+            return Err("MANAGED_RECOVERY_UNAVAILABLE");
+        }
+        Ok(device)
     }
     pub fn active(&self) -> bool {
         self.inner.lock().is_ok_and(|v| v.is_some())

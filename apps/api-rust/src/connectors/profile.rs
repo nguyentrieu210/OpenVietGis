@@ -27,8 +27,8 @@ pub fn connection_profile(key: &str, organization_id: &str, project_id: &str) ->
             "default_write_policy":"deny",
             "sync_push_enabled":true,
             "deletions_blocked_by_default":true,
-            "supported_protocols":["GeoPackage","GeoJSON","WMS","WFS","PostGIS_read_only_export"],
-            "export_formats":["geopackage","geojson","postgis_sql"],
+            "supported_protocols":["GeoPackage","GeoJSON","FlatGeobuf","GeoParquet","WMS","WFS","PostGIS_read_only_export"],
+            "export_formats":["geopackage","geojson","postgis_sql","flatgeobuf","geoparquet"],
             "existing_endpoints":[
                 {"name":"project_layers","method":"GET","path_template":format!("{base}/layers"),"required_permission":"project.read"},
                 {"name":"scoped_geojson_export","method":"GET","path_template":format!("{base}/access/export/{{layer_id}}"),"required_permission":"project.read"},

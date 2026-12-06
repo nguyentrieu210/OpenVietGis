@@ -1,7 +1,7 @@
 //! Extract thresholded D8 drainage reaches in projected metric coordinates.
 //! Uses existing accumulation/basin result, validates monotonically increasing
 //! downstream accumulation. No smoothing, culvert or hydraulic simulation.
-use super::{hydrology::ResultGrid, ortho::Grid};
+use crate::{hydrology::ResultGrid, Grid};
 const DIRS: [(i64, i64); 8] = [
     (1, 0),
     (1, 1),
@@ -204,8 +204,8 @@ pub fn extract(
 }
 #[cfg(test)]
 mod tests {
-    use super::super::hydrology;
     use super::*;
+    use crate::hydrology;
     #[test]
     fn routes_into_sink_and_extracts_confluences() {
         let g = Grid {
@@ -223,6 +223,7 @@ mod tests {
                 max_cells: 9,
                 max_work_bytes: 8192,
                 max_fill_m: 0.,
+                nodata_drains: false,
             },
             || false,
         )

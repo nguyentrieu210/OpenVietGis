@@ -35,10 +35,11 @@ fn fixture(path: &Path, nodata: bool) {
     ds.close().unwrap()
 }
 fn controls(epsg: i64, noisy: bool) -> Value {
-    let geo = if epsg == 4326 {
-        [106.65, 0.000021, 0.000003, 10.75, 0.000002, -0.000023]
-    } else {
-        [11800000., 2.1, 0.35, 1200000., 0.27, -2.3]
+    let geo = match epsg {
+        4326 => [106.65, 0.000021, 0.000003, 10.75, 0.000002, -0.000023],
+        3857 => [11800000., 2.1, 0.35, 1200000., 0.27, -2.3],
+        // VN-2000 / TM-3 105-45 easting and northing in Ho Chi Minh City.
+        _ => [600000., 2.1, 0.35, 1200000., 0.27, -2.3],
     };
     let p = [
         [0., 0.],
@@ -127,7 +128,7 @@ fn solve_copies_bands_without_changing_source_and_warps_both_resamplers() {
     let input = d.path().join("source.tif");
     fixture(&input, true);
     let original = fs::read(&input).unwrap();
-    for code in [3857, 4326] {
+    for code in [3857, 4326, 9210] {
         for method in ["none", "nearest", "bilinear"] {
             let cfg = d.path().join("request.json");
             let out = d.path().join(format!("{code}-{method}.tif"));
@@ -181,8 +182,8 @@ fn rejects_stale_checksum_degenerate_controls_invalid_domains_and_unsafe_warp() 
         ),
         (
             "epsg",
-            json!(5899),
-            "Use 3–32 control points and EPSG:4326 or EPSG:3857",
+            json!(5773),
+            "Use a projected or geographic EPSG CRS",
         ),
         (
             "points",
@@ -238,4 +239,134 @@ fn rejects_stale_checksum_degenerate_controls_invalid_domains_and_unsafe_warp() 
         "Output must be a new staged file"
     );
     assert_eq!(fs::read(&out).unwrap(), b"do not overwrite");
+}
+/// A gently curved VN-2000 / UTM 48N mapping: exact for order 2 and 3, not for affine.
+fn curved(x: f64, y: f64) -> [f64; 2] {
+    [
+        600000. + 2. * x + 0.3 * y + 0.01 * x * x,
+        1200000. + 0.2 * x - 2. * y + 0.02 * x * y,
+    ]
+}
+/// 12x8 single band of 4x4 blocks numbered 1..=6, so a warp misplaced by under
+/// two pixels still reads the right block at each block centre.
+fn blocks(path: &Path) {
+    let ds = DriverManager::get_driver_by_name("GTiff")
+        .unwrap()
+        .create_with_band_type::<f64, _>(path, 12, 8, 1)
+        .unwrap();
+    {
+        let mut b = ds.rasterband(1).unwrap();
+        b.set_no_data_value(Some(-9999.)).unwrap();
+        let values = (0..96).map(|i| (1 + (i % 12) / 4 + 3 * (i / 48)) as f64);
+        b.write((0, 0), (12, 8), &mut Buffer::new((12, 8), values.collect()))
+            .unwrap();
+    }
+    ds.close().unwrap()
+}
+fn model_request(source: &Path, model: &str, warp: &str, count: usize) -> Value {
+    let points: Vec<_> = [0., 4., 8., 12.]
+        .into_iter()
+        .flat_map(|x| [0., 2.5, 5.5, 8.].map(|y| [x, y]))
+        .take(count)
+        .map(|[x, y]| {
+            let [gx, gy] = curved(x, y);
+            [x, y, gx, gy]
+        })
+        .collect();
+    json!({"mode":"solve","source_sha256":format!("{:x}",Sha256::digest(fs::read(source).unwrap())),"epsg":3405,"model":model,"points":points,"warp":warp})
+}
+#[test]
+fn polynomial_and_spline_models_fit_curved_controls_and_warp_north_up() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("blocks.tif");
+    blocks(&src);
+    let cfg = d.path().join("request.json");
+    let solve = |model: &str, warp: &str| {
+        let out = d.path().join(format!("{model}-{warp}.tif"));
+        fs::write(&cfg, model_request(&src, model, warp, 16).to_string()).unwrap();
+        let result = invoke(&src, &cfg, &out, true);
+        assert_eq!(result["model"], model);
+        assert_eq!(result["epsg"], 3405);
+        assert_eq!(result["redundant"], model != "tps");
+        (result, out)
+    };
+    let (affine, _) = solve("affine", "none");
+    assert!(affine["transform"].is_array());
+    let affine_rms = affine["rms"].as_f64().unwrap();
+    assert!(
+        affine_rms > 0.05,
+        "affine cannot follow the curve: {affine}"
+    );
+    for (model, metres, pixels) in [
+        ("poly2", 1e-4, 0.1),
+        ("poly3", 1e-4, 0.1),
+        ("tps", 1e-3, 1e-3),
+    ] {
+        let (result, out) = solve(model, "nearest");
+        assert!(result["transform"].is_null());
+        assert!(result["rms"].as_f64().unwrap() < metres, "{result}");
+        assert!(result["pixel_rms"].as_f64().unwrap() < pixels, "{result}");
+        assert!(result["rms"].as_f64().unwrap() * 100. < affine_rms);
+        assert_eq!(result["residuals"].as_array().unwrap().len(), 16);
+        let warped = Dataset::open(&out).unwrap();
+        let mut srs = warped.spatial_ref().unwrap();
+        srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+        let mut expected = SpatialRef::from_epsg(3405).unwrap();
+        expected.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+        assert_eq!(srs, expected);
+        let geo = warped.geo_transform().unwrap();
+        assert_eq!((geo[2], geo[4]), (0., 0.));
+        same_numbers(&json!(geo), &result["warp"]["transform"], 1e-9);
+        let band = warped.rasterband(1).unwrap().read_band_as::<f64>().unwrap();
+        let (w, h) = warped.raster_size();
+        for (col, row) in [(2., 2.), (6., 2.), (10., 2.), (2., 6.), (6., 6.), (10., 6.)] {
+            let [x, y] = curved(col, row);
+            let (i, j) = (
+                ((x - geo[0]) / geo[1]).floor() as usize,
+                ((y - geo[3]) / geo[5]).floor() as usize,
+            );
+            assert!(i < w && j < h);
+            let block = 1. + (col / 4.).floor() + 3. * (row / 4.).floor();
+            assert_eq!(band.data()[j * w + i], block, "{model} at {col},{row}");
+        }
+    }
+    let out = d.path().join("rejected.tif");
+    for (model, warp, count, message) in [
+        (
+            "poly3",
+            "nearest",
+            9,
+            "Use 10–32 control points for this model",
+        ),
+        (
+            "poly2",
+            "nearest",
+            5,
+            "Use 6–32 control points for this model",
+        ),
+        (
+            "poly2",
+            "none",
+            16,
+            "Polynomial and spline models require a north-up warp",
+        ),
+        ("poly4", "nearest", 16, "Unsupported georeference model"),
+    ] {
+        fs::write(&cfg, model_request(&src, model, warp, count).to_string()).unwrap();
+        assert_eq!(invoke(&src, &cfg, &out, false)["error"], message);
+        assert!(!out.exists());
+    }
+    let mut line = model_request(&src, "poly2", "nearest", 16);
+    line["points"] = json!((0..6)
+        .map(|i| {
+            let [x, y] = curved(2. * i as f64, 0.);
+            [2. * i as f64, 0., x, y]
+        })
+        .collect::<Vec<_>>());
+    fs::write(&cfg, line.to_string()).unwrap();
+    assert_eq!(
+        invoke(&src, &cfg, &out, false)["error"],
+        "Collinear or poorly distributed control points"
+    );
+    assert!(!out.exists());
 }

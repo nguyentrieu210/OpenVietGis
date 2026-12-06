@@ -12,7 +12,9 @@ impl Feature{
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct Bootstrap{pub layer_id:Uuid,pub source_id:Uuid,pub content_revision:String,pub schema_revision:String,pub cursor:i64,pub permission_epoch:i64,pub cacheable:bool,pub features:Vec<Feature>,pub has_more:bool,pub next_offset:Option<i64>}
 #[derive(Clone,Debug,Serialize,Deserialize)]
-pub struct Change{pub cursor:i64,pub layer_id:Uuid,pub source_id:Uuid,pub content_revision:String,pub upserts:Vec<Feature>,pub removals:Vec<String>}
+pub struct Change{pub cursor:i64,pub layer_id:Uuid,pub source_id:Uuid,pub content_revision:String,pub upserts:Vec<Feature>,pub removals:Vec<String>,
+ /// Last changeset of the server's coalesced group and the group size. Absent means "not provably ours".
+ #[serde(default)] pub changeset_id:Option<Uuid>,#[serde(default)] pub coalesced_changesets:Option<u32>}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct Delta{pub reset_required:bool,pub next_cursor:i64,pub permission_epoch:i64,pub has_more:bool,pub changes:Vec<Change>}
 #[derive(Clone,Debug,Serialize,Deserialize)]

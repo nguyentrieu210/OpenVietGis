@@ -4,19 +4,19 @@ import type {CopcSceneMetadata,CopcSceneRequest,UnifiedAsset} from "../platform/
 const meta:CopcSceneMetadata={version:1,center:[105,10],zoom:18,has_rgb:true,source_epsg:32648,max_points:16384};
 const asset={id:"cloud",kind:"copc",count:262145,epsg:32648,metadata:{copc_scene:meta}} as unknown as UnifiedAsset;
 function frame(points:number[][],rgb=true,flags=0){
- const b=new ArrayBuffer(56+32*points.length),d=new DataView(b);
- d.setUint32(0,0x4f564743,false);d.setUint16(4,1,true);d.setUint16(6,56,true);
+ const b=new ArrayBuffer(56+36*points.length),d=new DataView(b);
+ d.setUint32(0,0x4f564743,false);d.setUint16(4,2,true);d.setUint16(6,56,true);
  d.setUint32(8,(rgb?2:0)|flags,true);d.setUint32(12,points.length,true);d.setUint32(16,4,true);
  d.setUint32(20,points.length?1:0,true);d.setUint32(24,points.length,true);d.setUint32(28,points.length,true);
- points.forEach((p,i)=>{const o=56+i*32;for(let k=0;k<3;k++){d.setFloat64(o+8*k,p[k]!,true);d.setUint16(o+24+2*k,p[3+k]!,true)}});
+ points.forEach((p,i)=>{const o=56+i*36;for(let k=0;k<3;k++){d.setFloat64(o+8*k,p[k]!,true);d.setUint16(o+24+2*k,p[3+k]!,true)}d.setUint16(o+30,p[6]??0,true);d.setUint8(o+32,p[7]??0);d.setUint8(o+33,p[8]??0)});
  return b;
 }
 describe("SPEC081 native COPC view",()=>{
  it("validates metadata, exact binary packet, RGB16, empty and malformed frames",()=>{
   expect(copcMetadata(asset)).toEqual(meta);
   expect(copcMetadata({...asset,epsg:32649})).toBeNull();
-  const a=frame([[105,10,120,65535,257,0]],true,1);
-  expect(decodeCopcFrame(a,true)).toMatchObject({limited:true,level:4,points:[{longitude:105,latitude:10,height:120,rgb:[65535,257,0]}]});
+  const a=frame([[105,10,120,65535,257,0,300,6,1]],true,1);
+  expect(decodeCopcFrame(a,true)).toMatchObject({limited:true,level:4,points:[{longitude:105,latitude:10,height:120,intensity:300,classification:6,returnNumber:1,rgb:[65535,257,0]}]});
   expect(decodeCopcFrame(frame([]),true).points).toEqual([]);
   expect(()=>decodeCopcFrame(a,false)).toThrow();
   expect(()=>decodeCopcFrame(a.slice(0,-1),true)).toThrow();

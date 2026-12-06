@@ -1,5 +1,5 @@
 /** Bounded local LAS 1.2–1.4 preview; no compressed records or arbitrary CRS transforms. */
-export type LasPoint={longitude:number;latitude:number;height:number;intensity:number;rgb?:readonly [number,number,number]};
+export type LasPoint={longitude:number;latitude:number;height:number;intensity:number;classification?:number;returnNumber?:number;rgb?:readonly [number,number,number]};
 export type LasCloud={points:LasPoint[];count:number;center:[number,number];bounds:[number,number,number,number]};
 export const LAS_MAX_BYTES=64*1024*1024;
 export const LAS_MAX_POINTS=100000;
@@ -83,7 +83,8 @@ export function parseLasRecords(bytes:ArrayBuffer,crs:4326|3857,decoded?:ArrayBu
   if(crs===3857){if(Math.abs(longitude)>Math.PI*R||Math.abs(latitude)>Math.PI*R)throw Error("Projected LAS coordinate outside domain");longitude=longitude/R*180/Math.PI;latitude=Math.atan(Math.sinh(latitude/R))*180/Math.PI}
   if(![longitude,latitude,height].every(Number.isFinite)||Math.abs(longitude)>180||Math.abs(latitude)>85||height< -12000||height>100000)throw Error("LAS coordinate outside supported range");
   west=Math.min(west,longitude);east=Math.max(east,longitude);south=Math.min(south,latitude);north=Math.max(north,latitude);
-  if(i%step===0){const rgb=rgbOffset[format];points.push({longitude,latitude,height,intensity:recordView.getUint16(at+12,true),...(rgb===undefined?{}:{rgb:[recordView.getUint16(at+rgb,true),recordView.getUint16(at+rgb+2,true),recordView.getUint16(at+rgb+4,true)] as const})})}
+  // Legacy formats pack class in bits 0-4 of byte 15 and return number in bits 0-2 of byte 14; formats 6+ use byte 16 and bits 0-3.
+  if(i%step===0){const rgb=rgbOffset[format],returns=recordView.getUint8(at+14);points.push({longitude,latitude,height,intensity:recordView.getUint16(at+12,true),classification:format>=6?recordView.getUint8(at+16):recordView.getUint8(at+15)&31,returnNumber:format>=6?returns&15:returns&7,...(rgb===undefined?{}:{rgb:[recordView.getUint16(at+rgb,true),recordView.getUint16(at+rgb+2,true),recordView.getUint16(at+rgb+4,true)] as const})})}
  }
  if(east-west>180)throw Error("LAS crossing the antimeridian is unsupported");
  return {points,count,center:[(west+east)/2,(south+north)/2],bounds:[west,south,east,north]};

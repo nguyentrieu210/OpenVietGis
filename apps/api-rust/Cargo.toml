@@ -34,7 +34,6 @@ bigdecimal = "0.4"
 chrono.workspace = true
 crc32fast = "1.5"
 ed25519-dalek.workspace = true
-encoding_rs = "=0.8.35"
 futures-util = { version = "0.3", default-features = false }
 hex.workspace = true
 hmac.workspace = true
@@ -51,6 +50,7 @@ roxmltree = "=0.20.0"
 rusqlite.workspace = true
 skrifa = { version = "=0.49.0", default-features = false, features = ["std"] }
 ovg-core.workspace = true
+ovg-formats.workspace = true
 ovg-module-house-numbering = { workspace = true, optional = true }
 ovg-module-sdk.workspace = true
 ovg-native-accelerator-candidates = { path = "../../crates/ovg-native-providers/advanced", optional = true, features = ["mlt-candidate"] }

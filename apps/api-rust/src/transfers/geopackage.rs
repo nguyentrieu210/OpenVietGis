@@ -1,7 +1,7 @@
 //! The E07 GeoPackage reader runs as a separate command without database credentials.
 use super::codec::{
     extent_value, is_feature_id, sanitize_field_id, Field, Finding, MAX_TRANSFER_FEATURES,
-    MAX_TRANSFER_FIELDS, MAX_UPLOAD_BYTES, SUPPORTED_CRS,
+    MAX_TRANSFER_FIELDS, MAX_UPLOAD_BYTES,
 };
 #[cfg(test)]
 use super::inspection_file::BoundedWriter;
@@ -109,12 +109,23 @@ fn epsg(c: &Connection, has_srs: bool, srid: Option<i64>) -> Result<Option<i32>>
     };
     let code = match row {
         Some((org, code)) if org.eq_ignore_ascii_case("EPSG") => Some(code),
-        Some(_) => None,
+        // Custom (e.g. QGIS "USER") VN-2000 definitions are recognised by their parameters;
+        // an unreadable or missing definition stays unsupported.
+        Some(_) => c
+            .query_row(
+                "SELECT definition FROM main.gpkg_spatial_ref_sys WHERE srs_id=?1",
+                [srid],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .ok()
+            .flatten()
+            .and_then(|wkt| super::shapefile::projection(wkt.as_bytes()))
+            .map(i64::from),
         None => srid,
     };
     Ok(code
         .and_then(|s| i32::try_from(s).ok())
-        .filter(|s| SUPPORTED_CRS.contains(s)))
+        .filter(|s| super::codec::supported_crs(*s)))
 }
 
 fn inventory(c: &Connection) -> Result<Vec<Member>> {

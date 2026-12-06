@@ -72,8 +72,42 @@ export interface SavedQuery {
   created_at: string;
 }
 
+/** Every id of the shared vector registry (crates/ovg-processing); the first eight are R008. */
+export type ProcessingAlgorithmId =
+  | "buffer"
+  | "clip"
+  | "dissolve"
+  | "difference"
+  | "intersection"
+  | "union"
+  | "reproject"
+  | "spatial_join"
+  | "symmetric_difference"
+  | "merge_layers"
+  | "centroids"
+  | "convex_hull"
+  | "simplify"
+  | "smooth"
+  | "densify"
+  | "line_intersections"
+  | "count_points_in_polygon"
+  | "nearest_neighbour"
+  | "points_along_lines"
+  | "locate_points_on_lines"
+  | "dbscan"
+  | "kmeans"
+  | "voronoi"
+  | "delaunay"
+  | "distance_matrix"
+  | "hotspot"
+  | "kde_heatmap"
+  | "idw"
+  | "kriging"
+  | "split_by_attribute"
+  | "topology_check";
+
 export interface ProcessingAlgorithm {
-  id: "buffer" | "clip" | "dissolve" | "difference" | "intersection" | "union" | "reproject" | "spatial_join";
+  id: ProcessingAlgorithmId;
   /** Provider and capability tags come from the authenticated project registry; they are not permission grants. */
   provider_id: string;
   provider_name: string;
@@ -87,7 +121,7 @@ export interface ProcessingAlgorithm {
 
 export interface ProcessingJob {
   id: string;
-  algorithm_id: "buffer" | "clip" | "dissolve" | "difference" | "intersection" | "union" | "reproject" | "spatial_join";
+  algorithm_id: ProcessingAlgorithmId;
   operation_id: string;
   status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
   output_name: string;
@@ -599,7 +633,7 @@ export function previewPrintExport(
   orgId: string,
   projectId: string,
   layoutId: string,
-  body: { output_format: "png" | "pdf"; dpi: 150 | 300; atlas?: PrintAtlasRequest },
+  body: { output_format: "png" | "pdf"; dpi: 150 | 300; scale_denominator?: number; atlas?: PrintAtlasRequest },
   csrf: string
 ): Promise<PrintExportPreview> {
   return client.request<PrintExportPreview>(
@@ -613,7 +647,7 @@ export function exportPrintLayout(
   orgId: string,
   projectId: string,
   layoutId: string,
-  body: { output_format: "png" | "pdf"; dpi: 150 | 300; expected_revision_fingerprint: string; atlas?: PrintAtlasRequest },
+  body: { output_format: "png" | "pdf"; dpi: 150 | 300; scale_denominator?: number; expected_revision_fingerprint: string; atlas?: PrintAtlasRequest },
   csrf: string
 ): Promise<PrintExport> {
   return client.request<PrintExport>(
