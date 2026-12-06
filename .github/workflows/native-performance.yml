@@ -76,4 +76,4 @@ jobs:
           toolchain: 1.100.1
       - uses: Swatinem/rust-cache@v2
       - run: cargo +1.100.1 test --locked -p openvietgis-api-rust --features mlt-tiles-candidate --lib map_render
-      - run: cargo +1.100.1 test --locked --manifest-path crates/ovg-native-providers/advanced/Cargo.toml --features mlt-candidate mlt::
+      - run: "cargo +1.100.1 test --locked --manifest-path crates/ovg-native-providers/advanced/Cargo.toml --features mlt-candidate mlt::"
