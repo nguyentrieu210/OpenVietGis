@@ -1301,28 +1301,6 @@ fn analysis_tool(algorithm_id: &str) -> Option<AlgorithmId> {
     })
 }
 
-/// Unary shape tools keep source feature ids and attributes (1:1, single part in and out).
-const fn keeps_source(tool: AlgorithmId) -> bool {
-    use AlgorithmId as A;
-    matches!(
-        tool,
-        A::Centroids
-            | A::ConvexHull
-            | A::Simplify
-            | A::Smooth
-            | A::Densify
-            | A::Voronoi
-            | A::SplitByAttribute
-    )
-}
-
-/// Tools whose rows stand for one input feature publish its fields with an `input_` prefix;
-/// triangles and grid cells aggregate several features and do not.
-const fn publishes_input_fields(tool: AlgorithmId) -> bool {
-    use AlgorithmId as A;
-    !matches!(tool, A::Delaunay | A::KdeHeatmap | A::Idw | A::Kriging)
-}
-
 /// Tool fields published before the prefixed source fields: (field id, name, type).
 const fn analysis_fields(
     tool: AlgorithmId,
@@ -1949,7 +1927,7 @@ async fn analysis_outputs(
             .map(AnalysisRow::from_pg)
             .collect::<Result<_, _>>()?
     };
-    if keeps_source(tool) {
+    if tool.keeps_source() {
         let raw = rows
             .into_iter()
             .map(|row| {
@@ -1959,7 +1937,7 @@ async fn analysis_outputs(
             .collect();
         return Ok((family, input_fields, raw));
     }
-    let input_fields = if publishes_input_fields(tool) {
+    let input_fields = if tool.publishes_input_fields() {
         input_fields
     } else {
         Vec::new()

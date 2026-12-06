@@ -1,13 +1,11 @@
 //! Real PostGIS qualification of the independent-features rebase profile and
-//! the data-branch lifecycle (SPEC 085 §06A/§06B). UNVERIFIED: written without
-//! execution. Requires a disposable migrated (through 0068) edit_4326 fixture
-//! with the standard code/ward/metric_val/active schema and TWO distinct
-//! unrestricted human editors (both eligible for review). It mutates the
-//! fixture; never run it on live or shared data (OVG085_TEST_ISOLATED=1).
-//! Uses the same two-editor fixture as spec085_attribute_rebase. Each test
-//! reads its starting content pin and checks it against the fixture schema.
+//! the data-branch lifecycle (SPEC 085 §06A/§06B). Each test seeds its own tenant,
+//! project, Point layer and two distinct unrestricted editors (common::seed) on a
+//! disposable migrated database; never run it on live or shared data.
+mod common;
+
 use ovg_storage::editing::{CommitRequest, EditError, EditScope, Guard};
-use ovg_storage::{DbPool, DbPoolConfig};
+use ovg_storage::DbPool;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -18,14 +16,6 @@ struct Fixture {
     source: Uuid,
     actors: [(Uuid, Uuid); 2],
     schema: String,
-}
-
-fn env(name: &str) -> String {
-    std::env::var(format!("OVG085_TEST_{name}")).expect("isolated fixture variable is required")
-}
-
-fn id(name: &str) -> Uuid {
-    env(name).parse().unwrap()
 }
 
 fn revision(value: &Value) -> String {
@@ -141,24 +131,19 @@ fn create(fid: &str, lon: f64, lat: f64) -> Value {
 }
 
 async fn fixture() -> Fixture {
-    assert_eq!(env("ISOLATED"), "1", "never run against production data");
-    let a = (id("ACTOR_A"), id("SESSION_A"));
-    let b = (id("ACTOR_B"), id("SESSION_B"));
-    assert_ne!(a.0, b.0, "two distinct authorized editors are required");
+    let s = common::seed().await;
     Fixture {
-        pool: DbPool::connect(&env("RUNTIME_URL"), DbPoolConfig::default())
-            .await
-            .unwrap(),
-        org: id("ORG"),
-        project: id("PROJECT"),
-        source: id("SOURCE"),
-        actors: [a, b],
-        schema: env("SCHEMA"),
+        pool: s.pool,
+        org: s.org,
+        project: s.project,
+        source: s.source,
+        actors: [s.a, s.b],
+        schema: s.schema,
     }
 }
 
 #[tokio::test]
-#[ignore = "requires explicitly authorized disposable migrated PostGIS fixture with two human editors"]
+#[ignore = "requires a disposable migrated PostGIS database (OVG085_TEST_ISOLATED=1, OVG085_TEST_RUNTIME_URL)"]
 async fn independent_features_profile_rebases_only_provably_independent_edits() {
     let f = fixture().await;
     let prefix = format!("f085-{}", Uuid::new_v4().simple());
@@ -291,7 +276,7 @@ async fn independent_features_profile_rebases_only_provably_independent_edits() 
 }
 
 #[tokio::test]
-#[ignore = "requires explicitly authorized disposable migrated PostGIS fixture with two human editors"]
+#[ignore = "requires a disposable migrated PostGIS database (OVG085_TEST_ISOLATED=1, OVG085_TEST_RUNTIME_URL)"]
 async fn branch_review_merge_and_authority_rules() {
     let f = fixture().await;
     let prefix = format!("b085-{}", Uuid::new_v4().simple());

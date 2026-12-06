@@ -14,18 +14,28 @@ async fn grant_rotation_reuse_and_revocation() {
         .await
         .ok()
         .expect("fixture web identity");
+    // The fixture browser session was signed in through upstream issuer "fixture".
     let client = mobile::Client::reviewed(
         "https://gis.example.invalid",
         "mobile",
         "https://mobile.example.invalid/callback",
     )
+    .unwrap()
+    .trusting(["fixture"])
     .unwrap();
     let wrong = mobile::Client::reviewed(
         "https://other.example.invalid",
         "mobile",
         "https://mobile.example.invalid/callback",
     )
+    .unwrap()
+    .trusting(["fixture"])
     .unwrap();
+    // Same API client after cutover: "fixture" is no longer a configured issuer.
+    let retired = client
+        .clone()
+        .trusting(["https://idm.replacement.invalid"])
+        .unwrap();
     let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
     let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
     let redirect = "https://mobile.example.invalid/callback";
@@ -40,15 +50,31 @@ async fn grant_rotation_reuse_and_revocation() {
     )
     .await
     .is_err());
+    // A retired upstream issuer cannot mint a grant.
+    assert!(matches!(
+        mobile::issue_grant(&pool, &h, &retired, redirect, challenge, device).await,
+        Err(mobile::Error::Revoked)
+    ));
     let code = mobile::issue_grant(&pool, &h, &client, redirect, challenge, device)
         .await
         .unwrap();
     assert!(mobile::exchange(&pool, &wrong, &code, redirect, verifier)
         .await
         .is_err());
+    // A code issued before cutover cannot be exchanged after it.
+    assert!(mobile::exchange(&pool, &retired, &code, redirect, verifier)
+        .await
+        .is_err());
+    // A wrong verifier burns the code (one guess for an intercepted code).
     assert!(mobile::exchange(&pool, &client, &code, redirect, "wrong")
         .await
         .is_err());
+    assert!(mobile::exchange(&pool, &client, &code, redirect, verifier)
+        .await
+        .is_err());
+    let code = mobile::issue_grant(&pool, &h, &client, redirect, challenge, device)
+        .await
+        .unwrap();
     let a = mobile::exchange(&pool, &client, &code, redirect, verifier)
         .await
         .unwrap();
@@ -60,6 +86,10 @@ async fn grant_rotation_reuse_and_revocation() {
         .unwrap();
     assert_eq!(actor.user_id, h.user_id());
     assert_eq!(actor.device_id, device);
+    // Issued tokens die with the issuer: neither access nor refresh survives cutover.
+    assert!(mobile::authenticate(&pool, &retired, &a.access)
+        .await
+        .is_err());
     assert!(mobile::authenticate(&pool, &wrong, &a.access)
         .await
         .is_err());
@@ -70,6 +100,11 @@ async fn grant_rotation_reuse_and_revocation() {
     assert!(identity::authenticate_session(&pool, &a.access)
         .await
         .is_err());
+    assert!(matches!(
+        mobile::rotate(&pool, &retired, &a.refresh).await,
+        Err(mobile::Error::Revoked)
+    ));
+    // The failed retired-issuer rotation consumed nothing.
     let b = mobile::rotate(&pool, &client, &a.refresh).await.unwrap();
     assert!(mobile::authenticate(&pool, &client, &a.access)
         .await
@@ -113,5 +148,33 @@ async fn grant_rotation_reuse_and_revocation() {
     assert!(mobile::authenticate(&pool, &client, &d.access)
         .await
         .is_err());
+    // Logout after the access token expired: the refresh token alone revokes.
+    let code = mobile::issue_grant(&pool, &h, &client, redirect, challenge, device)
+        .await
+        .unwrap();
+    let e = mobile::exchange(&pool, &client, &code, redirect, verifier)
+        .await
+        .unwrap();
+    assert!(mobile::revoke_refresh(&pool, &wrong, &e.refresh)
+        .await
+        .is_ok());
+    assert!(mobile::authenticate(&pool, &client, &e.access)
+        .await
+        .is_ok());
+    mobile::revoke_refresh(&pool, &client, &e.refresh)
+        .await
+        .unwrap();
+    assert!(mobile::authenticate(&pool, &client, &e.access)
+        .await
+        .is_err());
+    assert!(mobile::rotate(&pool, &client, &e.refresh).await.is_err());
+    // Repeat and unknown tokens answer the same; malformed input is rejected.
+    mobile::revoke_refresh(&pool, &client, &e.refresh)
+        .await
+        .unwrap();
+    assert!(matches!(
+        mobile::revoke_refresh(&pool, &client, &e.access).await,
+        Err(mobile::Error::Invalid)
+    ));
     assert!(identity::authenticate_session(&pool, browser).await.is_ok());
 }

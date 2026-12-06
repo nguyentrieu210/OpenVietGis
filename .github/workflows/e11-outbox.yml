@@ -5,6 +5,7 @@ concurrency:
 
 
 on:
+  workflow_dispatch:
   push:
     branches: ["main", "064-**"]
     paths:
@@ -49,3 +50,35 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked -p openvietgis-api-rust --features e11-candidate stage_replay_route
       - run: cargo build --locked -p openvietgis-api-rust --bin openvietgis-api-rust --features e11-candidate
+  replay-postgis:
+    # Real PostGIS qualification of the candidate outbox: apply, replay, roll back.
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+      # Job-local synthetic credentials on a disposable compose database.
+      COMPOSE_PROJECT_NAME: openvietgis-e11-replay
+      OPENVIETGIS_ENVIRONMENT: test
+      OPENVIETGIS_TEST_DATABASE_URL: postgresql+psycopg://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_test
+      E11_ISOLATED: "1"
+      E11_RUNTIME_URL: postgres://openvietgis_runtime:openvietgis-runtime-dev@127.0.0.1:54330/openvietgis_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.89.0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p ovg-storage --bin ovg-migrate
+      - run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
+      - run: cargo run --locked -q -p ovg-ops -- run-with-test-database true  # migrate only; no API binary needed
+      - name: Apply candidate outbox, replay, roll back
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql_owner() { docker compose -f infra/dev/compose.yaml exec -T postgres-test psql -v ON_ERROR_STOP=1 -U openvietgis -d openvietgis_test; }
+          psql_owner < infra/rust-platform/e11/outbox.sql
+          cargo test --locked -p ovg-storage --test e11_spatial_replay seeded_replay_is_bounded -- --ignored --nocapture
+          psql_owner < infra/rust-platform/e11/rollback.sql
+          cargo test --locked -p ovg-storage --test e11_spatial_replay seeded_replay_unavailable_after_rollback -- --ignored --nocapture

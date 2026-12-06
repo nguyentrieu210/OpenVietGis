@@ -27,6 +27,9 @@ pub struct Client {
     issuer: String,
     audience: String,
     redirect: String,
+    /// Upstream OIDC issuers the server currently trusts. A native credential is
+    /// valid only while its parent browser session came through one of them.
+    upstream: Vec<String>,
 }
 impl Client {
     /// Derive the managed namespace only from a verified Desktop credential.
@@ -84,7 +87,25 @@ impl Client {
             issuer: issuer.into(),
             audience: audience.into(),
             redirect: redirect.into(),
+            upstream: Vec::new(),
         })
+    }
+    /// The configured sign-in issuers. After an issuer is removed from the server
+    /// configuration (cutover), every grant, exchange, refresh and authentication
+    /// descending from its browser sessions fails closed. Empty trusts nothing.
+    pub fn trusting<I, S>(mut self, issuers: I) -> Result<Self, Error>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let mut upstream: Vec<String> = issuers.into_iter().map(Into::into).collect();
+        upstream.sort();
+        upstream.dedup();
+        if upstream.len() > 32 || upstream.iter().any(|i| i.is_empty() || i.len() > 2048) {
+            return Err(Error::Invalid);
+        }
+        self.upstream = upstream;
+        Ok(self)
     }
 }
 fn digest(s: &str) -> [u8; 32] {
@@ -139,8 +160,8 @@ pub async fn issue_grant(
         return Err(Error::Invalid);
     }
     let code = token("ovg_mc_")?;
-    let result=sqlx::query("INSERT INTO identity.mobile_grants(code_hash,web_session_id,user_id,issuer,audience,redirect_uri,challenge,device_id,expires_at) SELECT $1,s.id,s.user_id,$2,$3,$4,$5,$6,clock_timestamp()+interval '5 minutes' FROM identity.web_sessions s JOIN identity.users u ON u.id=s.user_id JOIN identity.identity_links l ON l.id=s.identity_link_id AND l.user_id=u.id WHERE s.id=$7 AND s.user_id=$8 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.status='active'")
- .bind(digest(&code).as_slice()).bind(&client.issuer).bind(&client.audience).bind(redirect).bind(challenge).bind(device).bind(human.id()).bind(human.user_id()).execute(pool.inner()).await?;
+    let result=sqlx::query("INSERT INTO identity.mobile_grants(code_hash,web_session_id,user_id,issuer,audience,redirect_uri,challenge,device_id,expires_at) SELECT $1,s.id,s.user_id,$2,$3,$4,$5,$6,clock_timestamp()+interval '5 minutes' FROM identity.web_sessions s JOIN identity.users u ON u.id=s.user_id JOIN identity.identity_links l ON l.id=s.identity_link_id AND l.user_id=u.id WHERE s.id=$7 AND s.user_id=$8 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.status='active' AND l.issuer=ANY($9)")
+ .bind(digest(&code).as_slice()).bind(&client.issuer).bind(&client.audience).bind(redirect).bind(challenge).bind(device).bind(human.id()).bind(human.user_id()).bind(&client.upstream).execute(pool.inner()).await?;
     if result.rows_affected() != 1 {
         return Err(Error::Revoked);
     }
@@ -164,9 +185,17 @@ pub async fn exchange(
         return Err(Error::Invalid);
     }
     let mut tx = pool.inner().begin().await?;
-    let row=sqlx::query("SELECT g.web_session_id,g.user_id,g.challenge,g.device_id FROM identity.mobile_grants g JOIN identity.web_sessions s ON s.id=g.web_session_id AND s.user_id=g.user_id JOIN identity.users u ON u.id=g.user_id JOIN identity.identity_links l ON l.id=s.identity_link_id AND l.user_id=u.id WHERE g.code_hash=$1 AND g.issuer=$2 AND g.audience=$3 AND g.redirect_uri=$4 AND g.used_at IS NULL AND g.expires_at>clock_timestamp() AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.status='active' FOR UPDATE OF g")
- .bind(hash.as_slice()).bind(&client.issuer).bind(&client.audience).bind(redirect).fetch_optional(&mut *tx).await?.ok_or(Error::Invalid)?;
+    let row=sqlx::query("SELECT g.web_session_id,g.user_id,g.challenge,g.device_id FROM identity.mobile_grants g JOIN identity.web_sessions s ON s.id=g.web_session_id AND s.user_id=g.user_id JOIN identity.users u ON u.id=g.user_id JOIN identity.identity_links l ON l.id=s.identity_link_id AND l.user_id=u.id WHERE g.code_hash=$1 AND g.issuer=$2 AND g.audience=$3 AND g.redirect_uri=$4 AND g.used_at IS NULL AND g.expires_at>clock_timestamp() AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.status='active' AND l.issuer=ANY($5) FOR UPDATE OF g")
+ .bind(hash.as_slice()).bind(&client.issuer).bind(&client.audience).bind(redirect).bind(&client.upstream).fetch_optional(&mut *tx).await?.ok_or(Error::Invalid)?;
     if !pkce_matches(verifier, row.try_get::<String, _>("challenge")?.as_str()) {
+        // A wrong verifier burns the code: an intercepted code gets one guess.
+        sqlx::query(
+            "UPDATE identity.mobile_grants SET used_at=clock_timestamp() WHERE code_hash=$1",
+        )
+        .bind(hash.as_slice())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         return Err(Error::Invalid);
     }
     let sid = Uuid::new_v4();
@@ -209,7 +238,7 @@ pub async fn rotate(pool: &DbPool, client: &Client, raw: &str) -> Result<Tokens,
         tx.commit().await?;
         return Err(Error::Revoked);
     }
-    let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM identity.mobile_sessions m JOIN identity.web_sessions s ON s.id=m.web_session_id AND s.user_id=m.user_id JOIN identity.users u ON u.id=m.user_id JOIN identity.identity_links l ON l.id=s.identity_link_id AND l.user_id=u.id WHERE m.id=$1 AND m.revoked_at IS NULL AND m.idle_expires_at>clock_timestamp() AND m.absolute_expires_at>clock_timestamp() AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.status='active')").bind(sid).fetch_one(&mut *tx).await?;
+    let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM identity.mobile_sessions m JOIN identity.web_sessions s ON s.id=m.web_session_id AND s.user_id=m.user_id JOIN identity.users u ON u.id=m.user_id JOIN identity.identity_links l ON l.id=s.identity_link_id AND l.user_id=u.id WHERE m.id=$1 AND m.revoked_at IS NULL AND m.idle_expires_at>clock_timestamp() AND m.absolute_expires_at>clock_timestamp() AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.status='active' AND l.issuer=ANY($2))").bind(sid).bind(&client.upstream).fetch_one(&mut *tx).await?;
     if !active {
         return Err(Error::Revoked);
     }
@@ -244,8 +273,8 @@ pub struct MobileActor {
 }
 pub async fn authenticate(pool: &DbPool, client: &Client, raw: &str) -> Result<MobileActor, Error> {
     let hash = parse(raw, "ovg_ma_")?;
-    let row=sqlx::query("SELECT m.id,m.user_id,m.device_id,LEAST(m.access_expires_at,m.idle_expires_at,m.absolute_expires_at,s.expires_at) AS expires_at FROM identity.mobile_sessions m JOIN identity.web_sessions s ON s.id=m.web_session_id AND s.user_id=m.user_id JOIN identity.users u ON u.id=m.user_id JOIN identity.identity_links l ON l.id=s.identity_link_id AND l.user_id=u.id WHERE m.access_hash=$1 AND m.issuer=$2 AND m.audience=$3 AND m.revoked_at IS NULL AND m.access_expires_at>clock_timestamp() AND m.idle_expires_at>clock_timestamp() AND m.absolute_expires_at>clock_timestamp() AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.status='active'")
- .bind(hash.as_slice()).bind(&client.issuer).bind(&client.audience).fetch_optional(pool.inner()).await?.ok_or(Error::Invalid)?;
+    let row=sqlx::query("SELECT m.id,m.user_id,m.device_id,LEAST(m.access_expires_at,m.idle_expires_at,m.absolute_expires_at,s.expires_at) AS expires_at FROM identity.mobile_sessions m JOIN identity.web_sessions s ON s.id=m.web_session_id AND s.user_id=m.user_id JOIN identity.users u ON u.id=m.user_id JOIN identity.identity_links l ON l.id=s.identity_link_id AND l.user_id=u.id WHERE m.access_hash=$1 AND m.issuer=$2 AND m.audience=$3 AND m.revoked_at IS NULL AND m.access_expires_at>clock_timestamp() AND m.idle_expires_at>clock_timestamp() AND m.absolute_expires_at>clock_timestamp() AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.status='active' AND l.issuer=ANY($4)")
+ .bind(hash.as_slice()).bind(&client.issuer).bind(&client.audience).bind(&client.upstream).fetch_optional(pool.inner()).await?.ok_or(Error::Invalid)?;
     Ok(MobileActor {
         session_id: row.try_get("id")?,
         user_id: row.try_get("user_id")?,
@@ -273,6 +302,7 @@ pub(crate) async fn current_in_transaction(
            AND m.revoked_at IS NULL AND m.access_expires_at>clock_timestamp()
            AND m.idle_expires_at>clock_timestamp() AND m.absolute_expires_at>clock_timestamp()
            AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.status='active'
+           AND l.issuer=ANY($6)
          FOR SHARE OF m",
     )
     .bind(session_id)
@@ -280,6 +310,7 @@ pub(crate) async fn current_in_transaction(
     .bind(hash.as_slice())
     .bind(&client.issuer)
     .bind(&client.audience)
+    .bind(&client.upstream)
     .fetch_optional(&mut **tx)
     .await?;
     Ok(row.is_some())
@@ -307,6 +338,7 @@ pub(crate) async fn authority_expiry_in_transaction(
            AND m.revoked_at IS NULL AND m.access_expires_at>clock_timestamp()
            AND m.idle_expires_at>clock_timestamp() AND m.absolute_expires_at>clock_timestamp()
            AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.status='active'
+           AND l.issuer=ANY($6)
          FOR SHARE OF m,s",
     )
     .bind(session_id)
@@ -314,6 +346,7 @@ pub(crate) async fn authority_expiry_in_transaction(
     .bind(hash.as_slice())
     .bind(&client.issuer)
     .bind(&client.audience)
+    .bind(&client.upstream)
     .fetch_optional(&mut **tx)
     .await
     .map_err(Error::from)
@@ -321,6 +354,20 @@ pub(crate) async fn authority_expiry_in_transaction(
 
 pub async fn revoke(pool: &DbPool, actor: &MobileActor) -> Result<(), Error> {
     sqlx::query("UPDATE identity.mobile_sessions SET revoked_at=clock_timestamp() WHERE id=$1 AND user_id=$2").bind(actor.session_id).bind(actor.user_id).execute(pool.inner()).await?;
+    Ok(())
+}
+/// Revoke by refresh token (RFC 7009 style) so logout still ends the server
+/// session after the 10-minute access token expired. Holding the refresh token
+/// is the authority; an unknown or already revoked token is not an error, so
+/// the answer reveals nothing. Works for a retired issuer's session too.
+pub async fn revoke_refresh(pool: &DbPool, client: &Client, raw: &str) -> Result<(), Error> {
+    let hash = parse(raw, "ovg_mr_")?;
+    sqlx::query("UPDATE identity.mobile_sessions m SET revoked_at=clock_timestamp() FROM identity.mobile_refresh r WHERE r.hash=$1 AND r.session_id=m.id AND m.issuer=$2 AND m.audience=$3 AND m.revoked_at IS NULL")
+        .bind(hash.as_slice())
+        .bind(&client.issuer)
+        .bind(&client.audience)
+        .execute(pool.inner())
+        .await?;
     Ok(())
 }
 #[cfg(test)]
@@ -352,5 +399,33 @@ mod tests {
             "https://evil.example.invalid/callback?bad=1"
         )
         .is_err());
+        let client = Client::reviewed(
+            "https://gis.example.invalid",
+            "mobile",
+            "https://gis.example.invalid/mobile/callback",
+        )
+        .unwrap();
+        assert!(client.upstream.is_empty(), "nothing is trusted by default");
+        let trusted = client
+            .clone()
+            .trusting([
+                "https://idm.example/b",
+                "https://idm.example/a",
+                "https://idm.example/a",
+            ])
+            .unwrap();
+        assert_eq!(
+            trusted.upstream,
+            ["https://idm.example/a", "https://idm.example/b"]
+        );
+        assert!(client.clone().trusting([""]).is_err());
+        assert!(client
+            .trusting(
+                vec!["https://x".to_owned(); 33]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, s)| format!("{s}{i}"))
+            )
+            .is_err());
     }
 }
