@@ -34,11 +34,11 @@ pub async fn desktop_photo_report(
         let guard = acquire(handle, id, JobKind::Report)?;
         let cancel = &guard.0.cancel;
         let stopped = || cancel.load(Ordering::Acquire) || h.generation(handle).is_err();
-        // SPEC 100: one report states one georeference.
-        if optimized_id.is_some() && (alignment_id.is_some() || product_id.is_some()) {
+        // SPEC 100: one report states one georeference; a product must come from it.
+        if optimized_id.is_some() && alignment_id.is_some() {
             return Err("PHOTO_REPORT_SOURCE_CONFLICT");
         }
-        if product_id.is_some() && alignment_id.is_none() {
+        if product_id.is_some() && alignment_id.is_none() && optimized_id.is_none() {
             return Err("PHOTO_ALIGNMENT_REQUIRED");
         }
         let sparse = sparse_receipt(&project, sparse_id)?;
@@ -158,8 +158,18 @@ pub async fn desktop_photo_report(
         let (mut dsm, mut overview) = (None, None);
         if let Some(pid) = product_id {
             let (proot, p) = product(&project, pid)?;
-            if p.alignment_id != alignment_id || p.model_sha256 != sparse.model_sha256 {
+            if p.alignment_id != alignment_id
+                || p.optimized_id != optimized_id
+                || p.model_sha256 != sparse.model_sha256
+            {
                 return Err("PHOTO_MODEL_MISMATCH");
+            }
+            // The run must still be the one the dense job recorded.
+            if let Some(oid) = optimized_id {
+                let o = georef::optimized_run(&project, oid)?;
+                if p.georef_sha256.as_ref() != Some(&o.georef_sha256) {
+                    return Err("PHOTO_MODEL_MISMATCH");
+                }
             }
             let g = grid(&p.grid);
             m.products = Some(rm::dense_products(

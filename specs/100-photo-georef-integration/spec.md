@@ -1,6 +1,6 @@
 # SPEC 100 — Photogrammetry: use the "Tối ưu camera" result downstream (Desktop)
 **Parent roadmap:** R008 Processing & Jobs, R009 Cartography & Output. Links SPEC 096 (georeferencing) to SPEC 097 (products) and SPEC 099 (report).
-**Status:** Slice 1 (report) merged in #209. Slice 2 (products) is in progress; see [plan.md](plan.md) for its steps and PRs.
+**Status:** Slice 1 (report) merged in #209. Slice 2 (products) 2a–2c merged (#211, #212, #214, #217); 2d (Desktop UI) is in progress. See [plan.md](plan.md) for its steps and PRs.
 
 ## Problem
 SPEC 096 writes an optimized model per run under `photogrammetry-optimized/<run>/`: COLMAP text in a local east/north/up (ENU) frame, `report.json` (`georef::Report`), `georef.json` (frame, output CRS, height kind, geoid SHA-256) and `request.json`. Nothing downstream reads it yet:
@@ -12,7 +12,7 @@ SPEC 096 writes an optimized model per run under `photogrammetry-optimized/<run>
 2. **Products from an optimized run (slice 2).** The dense job runs on the optimized cameras. Products convert every point from the run's ENU frame to the output CRS (VN-2000 zone or WGS 84 / UTM, ellipsoidal or orthometric through the recorded geoid grid).
 
 ## Functional requirements — slice 1: report
-- **FR-001** `desktop_photo_report` takes an optional `optimized_id`; the model records it as `optimized_id`, and the PDF title page and calibration caption name the run. It is exclusive with `alignment_id` and `product_id` (`PHOTO_REPORT_SOURCE_CONFLICT`), because one report states one georeference.
+- **FR-001** `desktop_photo_report` takes an optional `optimized_id`; the model records it as `optimized_id`, and the PDF title page and calibration caption name the run. It is exclusive with `alignment_id` (`PHOTO_REPORT_SOURCE_CONFLICT`), because one report states one georeference. A `product_id` is accepted with it only when that product's dense receipt records the same run and its `georef.json` SHA-256 still matches (`PHOTO_MODEL_MISMATCH`).
 - **FR-002** The run must be a completed run of the selected sparse model: `receipt.json` job id equals the folder name, its `sparse_id` and `model_sha256` match the sparse receipt, otherwise `PHOTO_MODEL_MISMATCH`. Reads are size-capped and do not follow links, like the other photo receipts.
 - **FR-003** Control section from `georef::Report`:
   - marks from `request.json`, with σ the larger of σXY and σZ. Targets are converted to the output CRS and height kind, the same as the CRS section, using the run's geoid grid when the height kinds differ;
@@ -26,9 +26,9 @@ SPEC 096 writes an optimized model per run under `photogrammetry-optimized/<run>
   - The 3D total is shown only when every compared camera had a height prior.
   - The run records no per-camera list, so the report says so instead of drawing an empty figure.
 - **FR-008** Processing parameters: prior source, free intrinsics, tie σ, iterations and the GCP and output CRS, as recorded in `request.json`.
-- **FR-009** UI: the report panel lists the optimized runs of the current sparse model; choosing one sends `optimizedId` and no alignment or product.
+- **FR-009** UI: the report panel lists the optimized runs of the current sparse model; choosing one sends `optimizedId` and no alignment. The selected product is sent only when it was made from the chosen source.
 
-## Functional requirements — slice 2: products (not started)
+## Functional requirements — slice 2: products
 - **FR-010** A dense job can take an optimized run instead of a GCP alignment.
   - It takes exactly one of the two; otherwise it fails with `PHOTO_DENSE_SOURCE_CONFLICT`.
   - It densifies the flight's undistorted images with the run's cameras and converts the cloud point by point into the output CRS (FR-011).
@@ -48,6 +48,10 @@ SPEC 096 writes an optimized model per run under `photogrammetry-optimized/<run>
   - the vertical datum, which carries the height kind and the geoid SHA-256.
 
   The report shows them in step 2d.
+- **FR-013** (2d) Desktop UI:
+  - "Tạo bề mặt" offers the selected GCP alignment and every "Tối ưu camera" run of the current sparse model as the dense source, each labelled with its output EPSG and height kind; a run sends `optimizedId` and no alignment.
+  - The product list and the product run state the georeference: the run id or "Căn chỉnh GCP", the EPSG and the height kind with the geoid SHA-256 prefix.
+  - The native codes of slice 2 have Vietnamese explanations.
 
 ## Success criteria
 - **SC-001** A unit test builds the report sections from a synthetic `georef::Report` and request, and checks every mapped value against the input by hand: residuals, RMSE, CRS, calibration and camera-prior RMSE.

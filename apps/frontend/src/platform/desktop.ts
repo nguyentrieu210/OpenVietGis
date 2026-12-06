@@ -120,7 +120,8 @@ export const desktop={
   photoTerrainScene:async(handle:string,productId:string)=>{const b=await host().core.invoke<ArrayBuffer|number[]>("desktop_photo_terrain_scene",{handle,productId});return b instanceof ArrayBuffer?b:Uint8Array.from(b).buffer;},
   photoCloudPreview:(handle:string,productId:string)=>host().core.invoke<PhotoCloudPreview>("desktop_photo_cloud_preview",{handle,productId}),
   photoAlignments:(handle:string)=>host().core.invoke<PhotoAlignmentReceipt[]>("desktop_photo_alignments",{handle}),
-  photoDense:(handle:string,id:string,alignmentId:string,grid:PhotoDenseGrid)=>host().core.invoke<PhotoRenderReceipt>("desktop_photo_dense",{handle,id,alignmentId,grid}),
+  // SPEC 100: exactly one of alignmentId (GCP) and optimizedId ("Tối ưu camera" run).
+  photoDense:(handle:string,id:string,alignmentId:string|null,optimizedId:string|null,grid:PhotoDenseGrid)=>host().core.invoke<PhotoRenderReceipt>("desktop_photo_dense",{handle,id,alignmentId,optimizedId,grid}),
   photoDenseStatus:(handle:string,id:string)=>host().core.invoke<PhotoSparseProgress|null>("desktop_photo_dense_status",{handle,id}),
   photoSparseList:(handle:string)=>host().core.invoke<PhotoSparseReceipt[]>("desktop_photo_sparse_list",{handle}),
   photoAlign:(handle:string,id:string,sparseId:string)=>host().core.invoke<PhotoAlignmentReceipt|null>("desktop_photo_align",{handle,id,sparseId}),

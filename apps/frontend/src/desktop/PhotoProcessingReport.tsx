@@ -110,8 +110,11 @@ export default function PhotoProcessingReport({handle,sparse,alignment,product,b
  const chosen=runs.some(r=>r.job_id===optimized)?optimized:"";
  const dialog=useRef<HTMLDialogElement>(null),title=useId();
  const build=(pdf:boolean)=>{setNotice("");return run(pdf?"Xuất báo cáo xử lý (PDF)":"Lập báo cáo xử lý",async id=>{
-  const m=chosen?await desktop.photoReport(handle,id,sparse.job_id,null,null,chosen,pdf)
-   :await desktop.photoReport(handle,id,sparse.job_id,alignment?.job_id??null,product?.job_id??null,null,pdf);
+  // A product joins the report only when it was made from the same georeference.
+  const same=chosen?product?.optimized_id===chosen:!!alignment&&product?.alignment_id===alignment.job_id;
+  const pid=same?product!.job_id:null;
+  const m=chosen?await desktop.photoReport(handle,id,sparse.job_id,null,pid,chosen,pdf)
+   :await desktop.photoReport(handle,id,sparse.job_id,alignment?.job_id??null,pid,null,pdf);
   if(!m)return;
   setModel(m);
   if(pdf)setNotice("Đã lưu báo cáo xử lý PDF.");else dialog.current?.showModal();
