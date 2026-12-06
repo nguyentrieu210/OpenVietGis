@@ -78,3 +78,16 @@ Blocked with evidence; no allow-list or guard was relaxed.
 The self-seeding entry point `atomic_attribute_rebase_seeded_two_editors_and_tenant_denial` removes the fixture-id requirement. On a disposable migrated PostGIS it logs in owner A, creates the tenant, project and an E03-shaped Point layer, admits a distinct human B as project editor through the real invitation path, asserts a non-member gets 404 on edit scope, then runs the shared rebase cases. `rauthy-migration-trial.yml` runs it with the `spec085-rebase-candidate` API editing tests.
 
 Evidence: run 47658930331 at `0f00be33`: 1 passed, plus three PASS lines (stale rejection, field/feature merge, receipt replay, changed payload, history gap, atomic failed batch; concurrent same-revision commits; intervening geometry/delete conflicts), and 3 api-rust editing tests passed. This closes the "distinct-editor test remains unexecuted" limitation above for the Web storage path only. `spec085_features_branches.rs`, HTTP transport, native replay per host and the native-profile decisions in the blocked section remain open; the candidate stays disabled by default.
+
+## Feature-branch and HTTP execution (2026-12-06)
+
+`spec085_features_branches.rs` and `apps/api-rust/tests/spec085_rebase_http.rs` now seed their own fixture through `crates/ovg-storage/tests/common/mod.rs`, the same path as the seeded rebase test above. `rauthy-migration-trial.yml` runs both on its disposable PostGIS.
+
+Evidence: run 47666226053 at `29f5666e` passed `independent_features_profile_rebases_only_provably_independent_edits`, `branch_review_merge_and_authority_rules` and `http_rebase_profiles_two_editors_csrf_and_tenant_scope`, together with the seeded attribute rebase test (three PASS lines) and 3 api-rust editing tests. The HTTP test drives the real router with session cookies and CSRF:
+- strict commit on a stale base: 409 `STALE_CONTENT_REVISION`;
+- `rebase_policy: "independent-features-v1"` by the second editor: 201 on the first editor's revision, and a replay returns the original receipt;
+- an edit touching the moved geometry: 409 `FEATURE_REBASE_CONFLICT`;
+- an unknown or boolean policy, or a policy with `prevent_overlap`: 422; a missing CSRF token: 403;
+- another organization: 404; the head is unchanged after every refusal.
+
+This closes the Web storage and HTTP items. Still open: native replay per host (Desktop/Mobile commit bodies use `deny_unknown_fields` and carry no `rebase_policy`) and the owner decisions in the blocked section. The candidate stays disabled by default.

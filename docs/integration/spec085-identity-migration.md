@@ -71,3 +71,20 @@ Not verified:
 - Real Kanidm or Keycloak exports, and any HTTPS host or gateway.
 - Desktop/Mobile clients, offline lease transition, Google/Microsoft providers, production counts.
 - Python login through the HTTP callback; only the service is unit-tested.
+
+## Qualification on disposable infrastructure — 2026-12-06
+
+GitHub Actions only; real Rauthy and a disposable PostGIS, no shared or live data, no flags enabled by default.
+
+| Run | SHA | Result |
+|---|---|---|
+| 47667607857 `rauthy-migration-trial.yml` | `bfbf1a9a` | Rauthy rehearsal passed; native Desktop/Mobile trial 71 checks against the real API binary; `spec085_identity_migration` 5 and `spec085_logout_all` 1 passed (serial); `spec085_native_identity_schema`, migration runner and RLS inventory passed |
+| 47667611000 `spec073-wave4-identity.yml` | `bfbf1a9a` | mobile identity unit, contract baseline, HTTP and PostgreSQL tests with 0077 applied passed |
+| 47667622833 `spec074-wave4-managed.yml` | `bfbf1a9a` | managed host on Windows, Ubuntu, macOS, including the refresh-token revoke tests |
+| 47667619223 `spec073-wave4-sdk.yml` | `bfbf1a9a` | Dart SDK, including revoke by refresh token |
+| 47667615167 `spec073-wave1-flutter.yml` | `bfbf1a9a` | 46 Flutter tests, including one in-place refresh for concurrent reads and a refused refresh ending and revoking the session |
+| 47667627140 `rust-platform.yml` | `bfbf1a9a` | format, clippy `-D warnings`, tests, architecture isolation and cargo audit |
+
+The native trial covers PKCE (a wrong verifier burns the code), browser-origin and audience refusal, grant replay, issuer/audience binding, refresh rotation and reuse detection, access and idle expiry, revoke by access token and by refresh token, cross-tenant 404s, a retired issuer failing closed for every native operation, and logout everywhere. The schema test covers refusal of unknown shapes, rules, extra triggers, row security and relaxed NOT NULL, adoption of both candidate shapes with grant normalization, the fresh shape, parent lifecycle, downgrade and re-upgrade.
+
+Not verified: an HTTPS host or gateway; packaged Desktop or Mobile on a device (OS keystore, verified App Links/AASA); Google/Microsoft, passkey or MFA through Rauthy; live account migration or cutover; production counts. Browser sessions are still not pinned to configured issuers (see the limitation above).
