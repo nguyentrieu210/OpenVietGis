@@ -831,25 +831,38 @@ mod tests {
 
     #[test]
     fn formats_like_chrono() {
-        for (nanos, secs, micros, auto) in FRACTIONS {
-            let t = at(1_765_031_394, nanos);
-            assert_eq!(t.to_rfc3339_opts(SecondsFormat::Secs, true), secs);
-            assert_eq!(t.to_rfc3339_opts(SecondsFormat::Micros, true), micros);
-            assert_eq!(t.to_rfc3339_opts(SecondsFormat::AutoSi, true), auto);
-            assert_eq!(serde_json::to_string(&t).unwrap(), format!("\"{auto}\""));
-            assert_eq!(format!("{t:?}"), auto);
-            assert_eq!(t.to_rfc3339(), auto.replace('Z', "+00:00"));
-        }
+        // chrono's text is the year's date-time, then a fraction that depends only on
+        // the nanoseconds and the format, then the offset; check every combination.
+        const BASE: &str = "2025-12-06T14:29:54";
+        let fraction = |s: &'static str| &s[BASE.len()..s.len() - 1];
         for (secs, auto, plain) in YEARS {
-            let t = at(secs, 123_000_000);
-            assert_eq!(t.to_rfc3339_opts(SecondsFormat::AutoSi, true), auto);
-            assert_eq!(t.to_rfc3339_opts(SecondsFormat::Secs, false), plain);
-            // shortcut on from_str: signed years do not parse back.
-            if !auto.starts_with(['+', '-']) {
-                assert_eq!(
-                    serde_json::from_str::<Timestamp>(&format!("\"{auto}\"")).unwrap(),
-                    t
-                );
+            let date_time = auto.strip_suffix(".123Z").unwrap();
+            assert_eq!(plain, format!("{date_time}+00:00"));
+            for (nanos, f_secs, f_micros, f_auto) in FRACTIONS {
+                let t = at(secs, nanos);
+                for (format, expected) in [
+                    (SecondsFormat::Secs, f_secs),
+                    (SecondsFormat::Micros, f_micros),
+                    (SecondsFormat::AutoSi, f_auto),
+                ] {
+                    let expected = format!("{date_time}{}", fraction(expected));
+                    assert_eq!(t.to_rfc3339_opts(format, true), format!("{expected}Z"));
+                    assert_eq!(
+                        t.to_rfc3339_opts(format, false),
+                        format!("{expected}+00:00")
+                    );
+                }
+                let auto = format!("{date_time}{}Z", fraction(f_auto));
+                assert_eq!(serde_json::to_string(&t).unwrap(), format!("\"{auto}\""));
+                assert_eq!(format!("{t:?}"), auto);
+                assert_eq!(t.to_rfc3339(), auto.replace('Z', "+00:00"));
+                // shortcut on from_str: signed years do not parse back.
+                if !auto.starts_with(['+', '-']) {
+                    assert_eq!(
+                        serde_json::from_str::<Timestamp>(&format!("\"{auto}\"")).unwrap(),
+                        t
+                    );
+                }
             }
         }
         for (secs, nanos, digits, kept) in TRUNC {
@@ -875,7 +888,7 @@ mod tests {
         );
     }
 
-    /// chrono accepts these; we do not (see the shortcut on `from_str`).
+    /// chrono 0.4 accepted these; we do not (see the shortcut on `from_str`).
     const ONLY_CHRONO_RELAXED: &[&str] = &[
         "2026-12-6T15:49:54Z",
         "2026-12-06T5:49:54Z",
