@@ -1,7 +1,10 @@
 //! Real PostGIS qualification of the opt-in attribute rebase profile.
 //! Requires a disposable migrated E03 edit_4326 fixture (not a live project)
 //! with the standard code/ward/metric_val/active schema and two editors.
+use ovg_storage::catalog::{ManualFieldInput, ProjectRead};
 use ovg_storage::editing::{CommitRequest, EditError, EditScope, Guard};
+use ovg_storage::identity::{complete_oidc_login, ExternalIdentityClaims};
+use ovg_storage::tenancy::{InvitationInput, InvitationProof, InvitationResult, TenantTx};
 use ovg_storage::{DbPool, DbPoolConfig};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -153,6 +156,151 @@ async fn atomic_attribute_rebase_two_drafts_and_tenant_denial() {
         }
     }
     println!("PASS distinct foreign tenant denied");
+    run_rebase_cases(&fixture).await;
+}
+
+/// Human web login through the canonical OIDC path; returns (user, session).
+async fn login(pool: &DbPool, issuer: &str, subject: &str) -> (Uuid, Uuid) {
+    let claims = ExternalIdentityClaims {
+        issuer: issuer.into(),
+        subject: subject.into(),
+        display_name: format!("SPEC085 {subject}"),
+        email: None,
+        email_verified: false,
+    };
+    let Ok(login) = complete_oidc_login(pool, &claims, 3600, true).await else {
+        panic!("login failed");
+    };
+    (login.user_id, login.session_id)
+}
+
+/// Self-seeding variant: owner A creates the tenant, project and E03-shaped Point layer, then
+/// invites a second, distinct human B as project editor through the real invitation path; a
+/// third user with no membership must be denied. Needs only the disposable runtime URL.
+#[tokio::test]
+#[ignore = "requires a disposable migrated PostGIS database (OVG085_TEST_ISOLATED=1, OVG085_TEST_RUNTIME_URL)"]
+async fn atomic_attribute_rebase_seeded_two_editors_and_tenant_denial() {
+    assert_eq!(env("ISOLATED"), "1", "never run against production data");
+    let pool = DbPool::connect(&env("RUNTIME_URL"), DbPoolConfig::default())
+        .await
+        .unwrap();
+    let tag = Uuid::new_v4().simple().to_string()[..12].to_owned();
+    let issuer = format!("https://idm.spec085-rebase.test/{tag}");
+    let (actor_a, session_a) = login(&pool, &issuer, "editor-a").await;
+    let (actor_b, session_b) = login(&pool, &issuer, "editor-b").await;
+    let (outsider, outsider_session) = login(&pool, &issuer, "outsider").await;
+
+    let mut tx = TenantTx::begin(&pool, actor_a, session_a, "SPEC085 A")
+        .await
+        .unwrap();
+    let (org, _) = tx
+        .create_organization("SPEC085 rebase", &format!("r085-{tag}"))
+        .await
+        .unwrap();
+    let project = tx
+        .create_project(org.id, None, "Rebase", &format!("rebase-{tag}"))
+        .await
+        .unwrap();
+    let invitation = InvitationInput::parse(
+        json!({
+            "target": {"kind": "user", "user_id": actor_b},
+            "organization_role": "member",
+            "resource_grant": {"scope_kind": "project", "workspace_id": null, "project_id": project.id, "role": "editor"},
+            "expires_at": (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
+        })
+        .to_string()
+        .as_bytes(),
+    )
+    .unwrap();
+    let issued = tx.issue_invitation(org.id, invitation).await.unwrap();
+    tx.commit().await.unwrap();
+    let proof = InvitationProof::parse(
+        json!({"organization_id": org.id, "invitation_id": issued["id"], "secret": issued["secret"]})
+            .to_string()
+            .as_bytes(),
+    )
+    .unwrap();
+    let mut tx = TenantTx::begin(&pool, actor_b, session_b, "SPEC085 B")
+        .await
+        .unwrap();
+    assert!(matches!(
+        tx.accept_invitation(&proof, session_b).await.unwrap(),
+        InvitationResult::Accepted(_)
+    ));
+    tx.commit().await.unwrap();
+
+    let mut read = ProjectRead::begin_edit(&pool, org.id, project.id, actor_a, session_a)
+        .await
+        .unwrap();
+    let field = |id: &str, field_type: &str| ManualFieldInput {
+        field_id: id.into(),
+        name: id.into(),
+        field_type: field_type.into(),
+        nullable: true,
+    };
+    let created = read
+        .create_manual_layer(
+            Uuid::new_v4(),
+            "Rebase points",
+            "Point",
+            &[
+                field("code", "text"),
+                field("ward", "text"),
+                field("metric_val", "integer"),
+                field("active", "boolean"),
+            ],
+            "SPEC085",
+        )
+        .await
+        .unwrap();
+    read.commit().await.unwrap();
+    let source: Uuid = created["source_id"].as_str().unwrap().parse().unwrap();
+
+    let denied = EditScope::begin(
+        &pool,
+        org.id,
+        project.id,
+        outsider,
+        outsider_session,
+        Guard::ScopedAllowed,
+    )
+    .await;
+    match denied {
+        Err(EditError::Detail(404, _)) => {}
+        Err(other) => panic!("unexpected foreign-tenant response: {other:?}"),
+        Ok(scope) => {
+            scope.rollback().await.unwrap();
+            panic!("non-member unexpectedly acquired edit scope");
+        }
+    }
+    let mut scope = EditScope::begin(
+        &pool,
+        org.id,
+        project.id,
+        actor_a,
+        session_a,
+        Guard::ScopedAllowed,
+    )
+    .await
+    .unwrap();
+    let probe = [format!("r085-{tag}-probe")];
+    let schema = scope.feature_versions(source, &probe).await.unwrap()["schema_revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    scope.rollback().await.unwrap();
+    assert_ne!(actor_a, actor_b);
+    let fixture = Fixture {
+        pool,
+        org: org.id,
+        project: project.id,
+        source,
+        actor_a,
+        session_a,
+        actor_b,
+        session_b,
+        schema,
+    };
     run_rebase_cases(&fixture).await;
 }
 

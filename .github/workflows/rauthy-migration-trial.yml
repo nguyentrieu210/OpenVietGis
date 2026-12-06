@@ -14,6 +14,8 @@ on:
       - "infra/dev/rauthy/**"
       - "apps/api-rust/src/identity/**"
       - "crates/ovg-storage/src/identity*"
+      - "crates/ovg-storage/src/editing/rebase.rs"
+      - "crates/ovg-storage/tests/spec085_attribute_rebase.rs"
       - ".github/workflows/rauthy-migration-trial.yml"
 
 permissions:
@@ -58,6 +60,9 @@ jobs:
           OVG085_TEST_RUNTIME_URL: postgres://openvietgis_runtime:openvietgis-runtime-dev@127.0.0.1:54330/openvietgis_test
         run: |
           cargo test --locked -p ovg-storage --test spec085_identity_migration --test spec085_logout_all -- --ignored
+          # Self-seeding two-editor rebase qualification (spec085-rebase-candidate storage path).
+          cargo test --locked -p ovg-storage --test spec085_attribute_rebase seeded -- --ignored --nocapture
+          cargo test --locked -p openvietgis-api-rust --lib --features spec085-rebase-candidate editing::tests
           for suite in spec085_migration_runner spec085_rls_inventory; do
             docker compose -f infra/dev/compose.yaml exec -T postgres-test createdb -U openvietgis "$suite"
             docker compose -f infra/dev/compose.yaml exec -T postgres-test psql -v ON_ERROR_STOP=1 -U openvietgis -d "$suite" -c "CREATE EXTENSION postgis"
