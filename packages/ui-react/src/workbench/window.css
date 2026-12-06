@@ -1,34 +1,50 @@
-/* Blocking modal above chat (3800), workspace switcher (4500) and opacity popover (4600), below global confirmation (5000). */
-.qgis-studio .live-shade:not(.partner-docked){padding:12px;z-index:4800;overscroll-behavior:contain}
-.qgis-studio .live-shade:not(.partner-docked)>.live-modal{max-height:calc(100dvh - 24px);min-width:0;display:flex;flex-direction:column;overflow:hidden;outline:none}
-.qgis-studio .live-shade:not(.partner-docked)>.live-modal>header{flex:none;position:relative;min-height:36px}
+/* Blocking modal (--ovg-z-modal) above chat (3800), floating tool windows and the workspace switcher (4500), below global confirmation (--ovg-z-confirm). */
+.qgis-studio .live-shade[data-surface=modal]{padding:12px;z-index:var(--ovg-z-modal);overscroll-behavior:contain}
+.qgis-studio .live-shade[data-surface=modal]>.live-modal{max-height:calc(100dvh - 24px);min-width:0;display:flex;flex-direction:column;overflow:hidden;outline:none}
+.qgis-studio .live-shade[data-surface=modal]>.live-modal>header{flex:none;position:relative;min-height:36px}
 .qgis-studio .live-modal>header>div{flex:1;min-width:0}
 .qgis-studio .live-modal>header h2{overflow-wrap:anywhere}
-.qgis-studio .live-shade:not(.partner-docked)>.live-modal>.live-modal-body{min-height:0;overflow:auto;overscroll-behavior:contain;gap:10px}
+.qgis-studio .live-shade[data-surface=modal]>.live-modal>.live-modal-body{min-height:0;overflow:auto;overscroll-behavior:contain;gap:10px}
 .qgis-studio :is(.live-modal,.core-workbench,.ovg-dialog) :is(button,input,select,textarea,a):focus-visible{outline:2px solid var(--ovg-ui-focus);outline-offset:2px}
 
 /* Shared dialog contract, after legacy defaults. Specialized workbenches can
    declare a wider size; ordinary content is not allowed to impose a min width. */
-.live-shade:not(.partner-docked)>.live-modal.ovg-dialog-shell{box-sizing:border-box;position:relative;width:min(var(--ovg-dialog-w,var(--ovg-dialog-default-w,640px)),calc(100vw - 24px));max-width:calc(100vw - 24px);min-width:0;max-height:calc(100dvh - 24px);display:flex;flex-direction:column;overflow:hidden}
-.live-shade:not(.partner-docked)>.ovg-dialog-shell>header{flex:none;min-width:0;display:flex;align-items:center;gap:5px}
+.live-shade[data-surface=modal]>.live-modal.ovg-dialog-shell{box-sizing:border-box;position:relative;width:min(var(--ovg-dialog-w,var(--ovg-dialog-default-w,640px)),calc(100vw - 24px));max-width:calc(100vw - 24px);min-width:0;max-height:calc(100dvh - 24px);display:flex;flex-direction:column;overflow:hidden}
+.live-shade[data-surface=modal]>.ovg-dialog-shell>header{flex:none;min-width:0;display:flex;align-items:center;gap:5px}
 .ovg-dialog-shell>header>button{flex:none}
-.live-shade:not(.partner-docked)>.ovg-dialog-shell>.live-modal-body{min-width:0;min-height:0;max-width:100%;flex:1;overflow-y:auto;overflow-x:auto;overscroll-behavior:contain}
+.live-shade[data-surface=modal]>.ovg-dialog-shell>.live-modal-body{min-width:0;min-height:0;max-width:100%;flex:1;overflow-y:auto;overflow-x:auto;overscroll-behavior:contain}
 .ovg-dialog-shell>.live-modal-body>*{min-width:0;max-width:100%}
 .ovg-dialog-shell :is(fieldset,form,label,input,select,textarea){min-width:0;max-width:100%}
 .ovg-dialog-shell :is(p,dd,small,legend,h3,h4){overflow-wrap:anywhere}
 .ovg-dialog-shell .ovg-dialog-footer{flex:none;border-top:1px solid var(--ovg-ui-line);padding:8px 12px;justify-content:flex-end;background:var(--ovg-ui-panel)}
-.live-shade:not(.partner-docked)>.ovg-dialog-shell.ovg-resizable-modal{height:min(var(--ovg-dialog-h,640px),calc(100dvh - 24px));min-height:0}
-.live-shade:not(.partner-docked)>.ovg-dialog-shell.ovg-dialog-maximized{width:calc(100vw - 24px)!important;height:calc(100dvh - 24px)!important;max-width:none;max-height:none}
+.live-shade[data-surface=modal]>.ovg-dialog-shell.ovg-resizable-modal{height:min(var(--ovg-dialog-h,640px),calc(100dvh - 24px));min-height:0}
+.live-shade[data-surface=modal]>.ovg-dialog-shell.ovg-dialog-maximized{width:calc(100vw - 24px)!important;height:calc(100dvh - 24px)!important;max-width:none;max-height:none}
 .ovg-dialog-shell>.ovg-splitter-x{right:0;width:8px;z-index:9}.ovg-dialog-shell>.ovg-splitter-y{bottom:0;height:8px;z-index:9}
-@media(max-width:600px){.live-shade:not(.partner-docked)>.live-modal.ovg-dialog-shell{width:calc(100vw - 12px);max-width:calc(100vw - 12px);max-height:calc(100dvh - 12px)}}
+@media(max-width:600px){.live-shade[data-surface=modal]>.live-modal.ovg-dialog-shell{width:calc(100vw - 12px);max-width:calc(100vw - 12px);max-height:calc(100dvh - 12px)}}
 
-.qgis-studio .live-shade:not(.partner-docked)>.live-modal.ovg-dialog-shell[data-dialog-size]:not([data-dialog-size=md]){width:min(var(--ovg-dialog-w,var(--ovg-dialog-default-w)),calc(100vw - 24px));max-width:calc(100vw - 24px)}
-.qgis-studio .live-shade:not(.partner-docked)>.live-modal.ovg-dialog-shell.ovg-dialog-maximized{width:calc(100vw - 24px)!important;height:calc(100dvh - 24px)!important}
+.qgis-studio .live-shade[data-surface=modal]>.live-modal.ovg-dialog-shell[data-dialog-size]:not([data-dialog-size=md]){width:min(var(--ovg-dialog-w,var(--ovg-dialog-default-w)),calc(100vw - 24px));max-width:calc(100vw - 24px)}
+.qgis-studio .live-shade[data-surface=modal]>.live-modal.ovg-dialog-shell.ovg-dialog-maximized{width:calc(100vw - 24px)!important;height:calc(100dvh - 24px)!important}
 
 
 /* Shared dialog density, not a feature-specific override. */
-.qgis-studio .live-shade:not(.partner-docked)>.ovg-dialog-shell:not(:has(.layer-properties))>.live-modal-body {
+.qgis-studio .live-shade[data-surface=modal]>.ovg-dialog-shell:not(:has(.layer-properties))>.live-modal-body {
  padding:var(--ovg-ui-inset);gap:var(--ovg-ui-section-gap);box-sizing:border-box;
 }
 .qgis-studio .ovg-dialog-shell>header{padding:9px var(--ovg-ui-inset);gap:8px}
 .qgis-studio .ovg-dialog-shell .ovg-dialog-footer{padding:10px var(--ovg-ui-inset);gap:8px}
+
+/* Modeless tool window (surface "modeless"): no backdrop, no focus trap; the map and workbench stay usable.
+   It floats at the right of the workbench under the header, cascades when several are open, stacks by
+   activation inside the floating band (z set by the surface registry) and moves by its title bar. */
+.ovg-modeless-host{position:fixed;top:calc(var(--ovg-modeless-top,96px) + var(--ovg-surface-offset,0px));right:calc(12px + var(--ovg-surface-offset,0px));z-index:var(--ovg-z-floating);display:flex;max-width:calc(100vw - 24px);max-height:calc(100dvh - var(--ovg-modeless-top,96px) - 12px);pointer-events:none}
+.ovg-modeless-host>.ovg-dialog-shell{pointer-events:auto;box-sizing:border-box;display:flex;flex-direction:column;min-width:0;min-height:0;width:min(var(--ovg-dialog-w,var(--ovg-dialog-default-w,480px)),calc(100vw - 24px));max-height:inherit;overflow:hidden;outline:none;position:relative;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:6px;box-shadow:var(--ovg-wb-shadow)}
+.ovg-modeless-host>.ovg-dialog-shell.ovg-resizable-modal{height:min(var(--ovg-dialog-h,560px),calc(100dvh - var(--ovg-modeless-top,96px) - 12px))}
+.ovg-modeless-host>.ovg-dialog-shell>header{flex:none;display:flex;align-items:center;gap:6px;min-height:34px;padding:6px 8px 6px var(--ovg-ui-inset,12px);border-bottom:1px solid var(--ovg-ui-line);background:var(--ovg-wb-chrome);cursor:move;user-select:none;touch-action:none}
+.ovg-modeless-host>.ovg-dialog-shell>header h2{margin:0;font-size:13px;font-weight:600;color:var(--ovg-ui-ink)}
+.ovg-modeless-host>.ovg-dialog-shell>.live-modal-body{flex:1;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:var(--ovg-ui-inset,12px)}
+/* The active window reads as the one keyboard input goes to: accent title rule, stronger shadow. */
+.ovg-modeless-host[data-surface-active]>.ovg-dialog-shell{border-color:var(--ovg-wb-selected-line);box-shadow:0 6px 18px var(--ovg-wb-shadow-ink)}
+.ovg-modeless-host[data-surface-active]>.ovg-dialog-shell>header{box-shadow:inset 0 2px 0 var(--ovg-ui-primary)}
+.ovg-modeless-host>.ovg-dialog-shell:focus-visible{outline:2px solid var(--ovg-ui-focus);outline-offset:1px}
+/* Arco portals popups at z-index 1000, under every workbench window: lift them to the popup band. */
+.arco-trigger{z-index:var(--ovg-z-popover)}

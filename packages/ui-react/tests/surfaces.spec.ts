@@ -1,0 +1,49 @@
+import {test,expect,type Locator} from '@playwright/test';
+
+const z=(l:Locator)=>l.evaluate(e=>Number(getComputedStyle(e).zIndex));
+
+test('modeless windows keep the map usable, close on Escape only while focused and return focus',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?windows');
+ const open=page.getByRole('button',{name:'Mở thuộc tính'});await open.click();
+ const win=page.getByRole('dialog',{name:'Thuộc tính lớp'});
+ await expect(win).toHaveAttribute('aria-modal','false');await expect(win).toBeFocused();
+ const host=page.locator('[data-surface-id="demo.properties"]');
+ await expect(host).toHaveAttribute('data-surface','modeless');await expect(page.locator('.live-shade')).toHaveCount(0);
+ // No backdrop, no trap: the map behind stays clickable and the window stays open.
+ await page.getByRole('button',{name:'Chọn đối tượng'}).click();
+ await expect(page.getByTestId('map-hits')).toHaveText('1');await expect(win).toBeVisible();
+ // Escape outside the window is not the window's key.
+ await page.keyboard.press('Escape');await expect(win).toBeVisible();
+ // Typing in the window, then Escape closes it and focus returns to its opener.
+ await win.getByLabel('Tên lớp').fill('Nhà');await page.keyboard.press('Escape');
+ await expect(win).toBeHidden();await expect(open).toBeFocused();
+});
+
+test('modeless windows cascade, stack by activation and move by the title bar',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?windows');
+ await page.getByRole('button',{name:'Mở thuộc tính'}).click();await page.getByRole('button',{name:'Mở thống kê'}).click();
+ const a=page.locator('[data-surface-id="demo.properties"]'),b=page.locator('[data-surface-id="demo.statistics"]');
+ const boxA=(await a.boundingBox())!,boxB=(await b.boundingBox())!;expect(boxB.y).toBeGreaterThan(boxA.y);
+ await expect(b).toHaveAttribute('data-surface-active','');expect(await z(b)).toBeGreaterThan(await z(a));
+ await a.locator('header h2').click(); // the cascaded window covers A's body; its title bar stays reachable
+ await expect(a).toHaveAttribute('data-surface-active','');expect(await z(a)).toBeGreaterThan(await z(b));
+ // Bounded band: activation never escalates past the floating band.
+ expect(await z(a)).toBeLessThan(await page.evaluate(()=>Number(getComputedStyle(document.documentElement).getPropertyValue('--ovg-z-modal'))));
+ const bar=a.locator('header'),start=(await bar.boundingBox())!;
+ await page.mouse.move(start.x+40,start.y+12);await page.mouse.down();await page.mouse.move(start.x-160,start.y+92,{steps:6});await page.mouse.up();
+ const moved=(await a.boundingBox())!;expect(moved.x).toBeLessThan(boxA.x-150);expect(moved.y).toBeGreaterThan(boxA.y+70);
+});
+
+test('a confirmation opened from a modeless window blocks, owns Escape and gives focus back',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?windows');
+ await page.getByRole('button',{name:'Mở thuộc tính'}).click();
+ const win=page.getByRole('dialog',{name:'Thuộc tính lớp'}),remove=win.getByRole('button',{name:'Xóa lớp'});await remove.click();
+ const confirm=page.getByRole('dialog',{name:'Xác nhận xóa lớp'});
+ await expect(confirm).toHaveAttribute('aria-modal','true');await expect(confirm).toBeFocused();
+ await expect(page.locator('.live-shade[data-surface=modal]')).toBeVisible();
+ // The backdrop covers the map: a click there does not reach it.
+ await page.mouse.click(60,700);await expect(page.getByTestId('map-hits')).toHaveText('0');
+ // Escape closes only the confirmation; the modeless window and its opener keep focus.
+ await page.keyboard.press('Escape');await expect(confirm).toBeHidden();await expect(win).toBeVisible();await expect(remove).toBeFocused();
+ await page.keyboard.press('Escape');await expect(win).toBeHidden();
+});

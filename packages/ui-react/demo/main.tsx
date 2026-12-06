@@ -11,6 +11,7 @@ import * as Compat from '../src/compat';
 const PlatformDemo=lazy(()=>import('./platform-demo').then(m=>({default:m.PlatformDemo})));
 const GisDemo=lazy(()=>import('./gis-demo').then(m=>({default:m.GisDemo})));
 const FrameDemo=lazy(()=>import('./frame-demo').then(m=>({default:m.FrameDemo})));
+const WindowsDemo=lazy(()=>import('./windows-demo').then(m=>({default:m.WindowsDemo})));
 const WorkbenchDemo=lazy(()=>import('./workbench-demo').then(m=>({default:m.WorkbenchDemo})));
 function App(){
  const [open,setOpen]=useState(false),[checked,setChecked]=useState(false),[enabled,setEnabled]=useState(false),[tab,setTab]=useState('a'),[action,setAction]=useState('none');
@@ -34,4 +35,4 @@ function HostedDialogDemo(){
  const [open,setOpen]=useState(false),[confirm,setConfirm]=useState(false),[dock,setDock]=useState(false),[block,setBlock]=useState(false);
  return <main><Button onClick={()=>setOpen(true)}>Open hosted</Button><Button onClick={()=>setDock(v=>!v)}>Toggle dock</Button>{dock&&<HostedDialog title="Docked tools" modal={false} onRequestClose={()=>setDock(false)}><Button>Tool</Button></HostedDialog>}{open&&<HostedDialog title="Hosted project" onRequestClose={()=>setOpen(false)} escapeBlocked={()=>block}><Input aria-label="Project name"/><Button onClick={()=>setBlock(v=>!v)}>Toggle resize</Button><Button onClick={()=>setConfirm(true)}>Confirm</Button></HostedDialog>}{confirm&&<HostedDialog as="div" title="Confirm project" onRequestClose={()=>setConfirm(false)}><Button onClick={()=>setConfirm(false)}>Cancel</Button></HostedDialog>}</main>
 }
-createRoot(document.getElementById('root')!).render(<Suspense fallback={<p>Loading…</p>}>{location.search.includes('frame')?<FrameDemo/>:location.search.includes('hosted')?<HostedDialogDemo/>:location.search.includes('compat')?<CompatDemo/>:location.search.includes('platform')?<PlatformDemo/>:location.search.includes('gis')?<GisDemo/>:location.search.includes('workbench')?<WorkbenchDemo/>:<App/>}</Suspense>);
+createRoot(document.getElementById('root')!).render(<Suspense fallback={<p>Loading…</p>}>{location.search.includes('windows')?<WindowsDemo/>:location.search.includes('frame')?<FrameDemo/>:location.search.includes('hosted')?<HostedDialogDemo/>:location.search.includes('compat')?<CompatDemo/>:location.search.includes('platform')?<PlatformDemo/>:location.search.includes('gis')?<GisDemo/>:location.search.includes('workbench')?<WorkbenchDemo/>:<App/>}</Suspense>);

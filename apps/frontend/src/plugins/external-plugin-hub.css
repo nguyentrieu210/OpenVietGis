@@ -1,6 +1,4 @@
-.live-shade.partner-docked{background:transparent;pointer-events:none;display:flex;justify-content:flex-end;align-items:flex-start;padding:112px 12px 10px 0}
-.live-shade.partner-docked>.live-modal{pointer-events:auto;width:min(460px,calc(100vw - 24px));max-height:calc(100dvh - 125px);resize:both;min-width:280px}
-.partner-docked .partner-frame iframe{height:300px;max-height:40vh}
+.ovg-modeless-host .partner-frame iframe{height:300px;max-height:40vh}
 .partner-contributions{padding:8px;background:var(--ovg-wb-chrome);color:var(--ovg-ui-ink);font-size:13px}
 .partner-contributions p{margin:6px 0}.partner-tool{border-color:var(--ovg-ui-line)!important}
 .partner-hub{border-top:1px solid var(--line);padding-top:14px;margin-top:14px}

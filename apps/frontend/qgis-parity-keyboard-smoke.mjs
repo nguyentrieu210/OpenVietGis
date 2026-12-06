@@ -557,7 +557,7 @@ try{
   const h0=(await browserPanel.boundingBox()).height;await drag(browserHandle,0,40);
   const h1=(await browserPanel.boundingBox()).height;assert.ok(h1>=h0+30,"browser height must grow");
   await first.dblclick();const props=page.getByRole("dialog",{name:/Thuộc tính lớp/});await props.waitFor();
-  const dialogH=page.getByRole("separator",{name:"Chiều cao cửa sổ thuộc tính"}),dialogW=page.getByRole("separator",{name:"Chiều rộng cửa sổ thuộc tính"});
+  const dialogH=props.getByRole("separator",{name:"Chiều cao cửa sổ"}),dialogW=props.getByRole("separator",{name:"Chiều rộng cửa sổ"});
   const box0=await props.boundingBox();await drag(dialogW,-45,0);await drag(dialogH,0,-40);
   const box1=await props.boundingBox();assert.ok(box1.width<box0.width-40&&box1.height<box0.height-40,"dialog resize both axes");
   await props.getByRole("tab",{name:"Nhãn",exact:true}).click();
