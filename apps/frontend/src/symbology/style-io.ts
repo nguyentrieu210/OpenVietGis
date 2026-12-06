@@ -28,7 +28,7 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 const hex = (x: string | null | undefined, fallback: string) => (x && /^#[0-9a-f]{6}$/i.test(x.trim()) ? x.trim().toLowerCase() : fallback);
 const num = (x: string | null | undefined, fallback: number) => { const n = x==null||!x.trim()?NaN:Number(x); return Number.isFinite(n) ? n : fallback; };
 
-// GeoServer/QGIS shape:// marks for hatching; dots are a small circle graphic fill.
+// SLD vendor shape:// well-known marks (also read by QGIS) for hatching; dots are a small circle graphic fill.
 const SLD_HATCH:Record<string,string>={horizontal:"shape://horline",vertical:"shape://vertline","diagonal-up":"shape://slash","diagonal-down":"shape://backslash",cross:"shape://plus","diagonal-cross":"shape://times"};
 // Standard SLD well-known names; OVG-only marks fall back to the nearest one plus a vendor option that OVG reads back.
 const SLD_MARK:Record<string,string>={circle:"circle",square:"square",triangle:"triangle",star:"star",cross:"cross",x:"x",diamond:"square","survey-control":"triangle","boundary-mark":"square"};

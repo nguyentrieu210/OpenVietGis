@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::{next_offset, open, parse_bbox, respond, swap_axes, Crs, Fail, Layer, Params};
-use super::{Service, CRS84, MAX_OFFSET, MAX_PAGE, TOKEN_PARAM};
+use super::{Service, CRS84, MAX_OFFSET, MAX_PAGE};
 use crate::AppState;
 
 const JSON: &str = "application/json";
@@ -284,7 +284,7 @@ fn known_only(params: &Params, known: &[&str]) -> Result<(), Fail> {
         .0
         .iter()
         .map(|(key, _)| key.as_str())
-        .find(|key| !known.contains(key) && !matches!(*key, TOKEN_PARAM | "f"))
+        .find(|key| !known.contains(key) && *key != "f")
     {
         None => Ok(()),
         Some(key) => Err(Fail::Bad(
