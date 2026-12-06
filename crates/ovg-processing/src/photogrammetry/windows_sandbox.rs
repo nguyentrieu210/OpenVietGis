@@ -333,6 +333,9 @@ impl Container {
                 return Err(Error::Invalid);
             }
             this.read_files.push(file.clone());
+            // shortcut: a hard link shares the original's DACL, so this read grant lands on the
+            // user's photo and is revoked only in Drop; a crash leaves an ACE for this run's dead
+            // SID. Upgrade to a journal swept at the next start before enabling this by default.
             change_acl_exact(&file, this.sid, true, false)?;
         }
         Ok(this)

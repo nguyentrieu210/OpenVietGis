@@ -155,6 +155,9 @@ fn dataset_view(project:&std::path::Path)->Result<Option<DatasetView>,&'static s
 pub async fn desktop_photo_dataset(window:WebviewWindow,host:State<'_,Host>,handle:Uuid)->Reply<Option<DatasetView>>{
  crate::run(window,host.inner().clone(),move|h|dataset_view(&h.photo_project_dir(handle)?)).await
 }
+/// Memory left to Windows and the app while COLMAP runs.
+#[cfg(all(windows,feature="photo-windows-cpu-preview"))]
+const WINDOWS_HOST_RESERVE:u64=768<<20;
 #[cfg(all(windows,feature="photo-windows-cpu-preview"))]
 fn windows_quality(quality:Option<&str>)->Result<ovg_processing::photogrammetry::colmap::QualityProfile,&'static str>{
  ovg_processing::photogrammetry::colmap::quality_profile(quality.unwrap_or("quick")).ok_or("PHOTO_INVALID_QUALITY")
@@ -180,9 +183,9 @@ fn windows_resource_status(project:&std::path::Path,dataset:Option<&Dataset>,pro
   }
  }){Some("PHOTO_SOURCE_UNAVAILABLE")}
  else if required_disk_bytes.is_some_and(|n|free_disk_bytes<n){Some("PHOTO_INSUFFICIENT_DISK")}
- else if available_memory_bytes<profile.min_ram{Some("PHOTO_INSUFFICIENT_MEMORY")}
+ else if available_memory_bytes<profile.min_ram.saturating_add(WINDOWS_HOST_RESERVE){Some("PHOTO_INSUFFICIENT_MEMORY")}
  else{None};
- Ok(PhotoReadiness{available_memory_bytes,free_disk_bytes,required_memory_bytes:profile.min_ram,required_disk_bytes,can_align:reason.is_none(),reason,quality:profile.id,max_image_side:profile.max_image_side,keypoints:profile.keypoints,threads,gps_neighbors:profile.gps_neighbors})
+ Ok(PhotoReadiness{available_memory_bytes,free_disk_bytes,required_memory_bytes:profile.min_ram.saturating_add(WINDOWS_HOST_RESERVE),required_disk_bytes,can_align:reason.is_none(),reason,quality:profile.id,max_image_side:profile.max_image_side,keypoints:profile.keypoints,threads,gps_neighbors:profile.gps_neighbors})
 }
 #[tauri::command]
 pub async fn desktop_photo_readiness(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,quality:Option<String>)->Reply<Option<PhotoReadiness>>{
@@ -228,7 +231,11 @@ pub async fn desktop_photo_stage(window:WebviewWindow,host:State<'_,Host>,handle
  if inventory.bytes>MAX_DATASET{return Err("PHOTO_DATASET_LIMIT");}
  #[cfg(all(windows,feature="photo-windows-cpu-preview"))]
  if inventory.count>250{return Err("PHOTO_WINDOWS_PREVIEW_LIMIT");}
- let referenced=cfg!(all(windows,feature="photo-windows-cpu-preview"));
+ let temp=tempfile::Builder::new().prefix(".photo-stage-").tempdir_in(&project).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ // The no-copy view hard-links each photo into the project at alignment; photos on another
+ // drive or a non-NTFS volume are copied instead, as on every other build.
+ let referenced=cfg!(all(windows,feature="photo-windows-cpu-preview"))&&paths.iter().enumerate().all(|(i,p)|{
+  let probe=temp.path().join(format!(".link-probe-{i}"));let ok=fs::hard_link(p,&probe).is_ok();let _=fs::remove_file(&probe);ok});
  #[cfg(windows)]{
   use ovg_processing::photogrammetry::windows_sandbox::{available_disk,DISK_RESERVE};
   let needed=if referenced{16<<20}else{inventory.bytes.saturating_add(DISK_RESERVE)};
@@ -238,7 +245,6 @@ pub async fn desktop_photo_stage(window:WebviewWindow,host:State<'_,Host>,handle
  job.total_files.store(u64::from(inventory.count),Ordering::Release);
  job.total_bytes.store(inventory.bytes,Ordering::Release);
  job.phase.store(1,Ordering::Release);
- let temp=tempfile::Builder::new().prefix(".photo-stage-").tempdir_in(&project).map_err(|_|"STORAGE_UNAVAILABLE")?;
  let stage=temp.path().join("input");
  let p=ingest::Policy{max_files:4096,max_file_bytes:256*1024*1024,max_total_bytes:MAX_DATASET,
  header:images::Limits{max_header_bytes:1024*1024,max_side:32768,max_pixels:80_000_000}};
@@ -293,16 +299,16 @@ fn preview_directories(runs:&std::path::Path)->Result<Vec<(Uuid,PathBuf)>,&'stat
   if name.to_str()!=Some(id.to_string().as_str())||!e.file_type().map_err(|_|"STORAGE_UNAVAILABLE")?.is_dir(){return Err("INVALID_PREVIEW_ROOT")}
   // Only published results occupy retention slots; orphan staging never does.
   let receipt=e.path().join("preview.json");
-  match fs::symlink_metadata(&receipt){
-   Ok(m)if m.file_type().is_file()&&m.len()>0&&m.len()<=4096=>{},
+  let published=match fs::symlink_metadata(&receipt){
+   Ok(m)if m.file_type().is_file()&&m.len()>0&&m.len()<=4096=>m.modified().ok(),
    _=>return Err("INVALID_PREVIEW"),
-  }
-  out.push((id,e.path()));
+  };
+  out.push((published,id,e.path()));
   if out.len()>MAX_PREVIEW_RESULTS{return Err("PREVIEW_CATALOG_LIMIT")}
  }
- // Stable output order; frontend can paginate without losing selection.
- out.sort_by_key(|(id,_)|*id);
- Ok(out)
+ // Publication order (receipts are written once), ties by id: stable for pagination.
+ out.sort_by_key(|(t,id,_)|(*t,*id));
+ Ok(out.into_iter().map(|(_,id,p)|(id,p)).collect())
 }
 fn ensure_preview_capacity(runs:&std::path::Path)->Result<(),&'static str>{
  if preview_directories(runs)?.len()>=MAX_PREVIEW_RESULTS{return Err("PREVIEW_LIMIT")}
@@ -443,7 +449,7 @@ pub async fn desktop_photo_export_quick(window:WebviewWindow,host:State<'_,Host>
  let Some(folder)=app.dialog().file().blocking_pick_folder()else{return Ok(None)};
  let parent=folder.into_path().map_err(|_|"INVALID_EXPORT")?.canonicalize().map_err(|_|"INVALID_EXPORT")?;
  let dest=parent.join(format!("OpenVietGIS-Quick-{}",preview_id));
- if parent.starts_with(&project)||dest.exists(){return Err("INVALID_EXPORT")}
+ if parent.starts_with(project.canonicalize().map_err(|_|"INVALID_EXPORT")?)||dest.exists(){return Err("INVALID_EXPORT")}
  let tmp=tempfile::Builder::new().prefix(".quick-export-").tempdir_in(&parent).map_err(|_|"STORAGE_UNAVAILABLE")?;
  for (name,hash) in [("Quick-Orthomosaic.tif",&r.ortho_sha256),("Quick-DEM.tif",&r.dem_sha256)]{
  if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED")}
@@ -705,13 +711,15 @@ fn windows_preview_sparse(h:&Host,handle:Uuid,id:Uuid,ordered:bool,quality:Optio
  let profile=windows_quality(quality)?;
  let status=windows_resource_status(&project,Some(&dataset),&profile)?;
  if let Some(reason)=status.reason{return Err(reason)}
- let memory=status.available_memory_bytes.saturating_sub(768<<20).min(profile.min_ram.saturating_add(1<<30));
+ let memory=status.available_memory_bytes.saturating_sub(WINDOWS_HOST_RESERVE).min(profile.min_ram.saturating_add(1<<30));
  let pack=windows_cpu_preview::verify_pack()?;
  let runs=project.join("photogrammetry-reconstruction");
  fs::create_dir_all(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?;
  let meta=fs::symlink_metadata(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?;
  if !meta.is_dir()||meta.file_attributes()&0x400!=0{return Err("INVALID_PHOTO_ROOT")}
- if fs::read_dir(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?.take(4).count()>=4{return Err("PHOTO_RECONSTRUCTION_LIMIT")}
+ let published=fs::read_dir(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?.filter_map(Result::ok)
+  .filter(|e|e.file_name().to_str().is_some_and(|n|Uuid::parse_str(n).is_ok())).take(4).count();
+ if published>=4{return Err("PHOTO_RECONSTRUCTION_LIMIT")}
  let dest=runs.join(id.to_string());if fs::symlink_metadata(&dest).is_ok(){return Err("PHOTO_JOB_EXISTS")}
  let tmp=tempfile::Builder::new().prefix(".cpu-preview-").tempdir_in(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?;
  let input=project.join("photogrammetry-input");

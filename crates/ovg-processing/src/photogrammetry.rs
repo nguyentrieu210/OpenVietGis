@@ -102,10 +102,10 @@ pub mod preview;
 pub mod product_crs;
 pub mod products;
 pub mod quality;
-pub mod report_model;
-pub mod report_pdf;
 #[cfg(windows)]
 pub mod quick_ortho;
+pub mod report_model;
+pub mod report_pdf;
 pub mod scheduler;
 pub mod schur;
 pub mod seam;

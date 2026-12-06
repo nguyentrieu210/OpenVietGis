@@ -75,7 +75,7 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect,expanded=f
   <summary>Quy trình xử lý ảnh Flycam</summary>
   <section className="studio-photo-import">
    <h3>1. Thêm ảnh vào dự án</h3>
-   <p>{referenceMode===true?"Chọn JPEG một lần. Chỉ lưu tham chiếu và thông tin ảnh trong dự án. Không sao chép ảnh lúc thêm ảnh, không tải lên mạng, không sửa ảnh gốc.":referenceMode===false?"Chọn JPEG một lần. Ảnh được kiểm tra, sao chép và lưu tự động. Không tải lên mạng, không sửa ảnh gốc.":"Đang xác định chế độ lưu trữ ảnh."}</p>
+   <p>{referenceMode===true?"Chọn JPEG một lần. Chỉ lưu tham chiếu và thông tin ảnh trong dự án. Không sao chép ảnh lúc thêm ảnh, không tải lên mạng, không sửa nội dung ảnh gốc; khi căn chỉnh, ảnh gốc được tạm cấp quyền đọc cho COLMAP chạy cách ly.":referenceMode===false?"Chọn JPEG một lần. Ảnh được kiểm tra, sao chép và lưu tự động. Không tải lên mạng, không sửa ảnh gốc.":"Đang xác định chế độ lưu trữ ảnh."}</p>
    {loading?<p role="status">Đang mở dữ liệu ảnh dự án…</p>:dataset?<p role="status" className="studio-photo-success"><strong>{dataset.referenced?"Đã liên kết ":"Đã lưu "}{dataset.count.toLocaleString("vi-VN")} ảnh</strong> · {(dataset.bytes/1024**2).toFixed(1)} MiB ảnh gốc. {dataset.referenced?"Giữ nguyên vị trí ảnh gốc để xử lý.":"Bộ ảnh sẵn sàng cho bước 2."}</p>:<Button disabled={busy||pipelineBusy||referenceMode===null} onClick={()=>void stage()}>{busy&&!rendering?"Đang nhập ảnh…":"Thêm ảnh flycam"}</Button>}
    {!dataset&&!busy&&!loading&&<p className="studio-photo-muted">Chọn 20–30 ảnh liền nhau để thử nhanh; có thể nhập nhiều hơn nếu đủ tài nguyên.</p>}
    {busy&&!rendering&&<div className="studio-photo-progress" role="status">
