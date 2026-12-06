@@ -118,6 +118,29 @@ async fn grant_rotation_reuse_and_revocation() {
         .unwrap();
     // Rotation sets the new deadline on the database clock too.
     assert!(fresh(rotated.expires_in), "{:?}", rotated.expires_in);
+    // Lease issuers read the same time left inside their own transaction.
+    let mut tx = pool.inner().begin().await.unwrap();
+    let left = mobile::authority_remaining_in_transaction(
+        &mut tx,
+        &client,
+        &b.access,
+        rotated.user_id,
+        rotated.session_id,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(left, Some(l) if fresh(l)), "{left:?}");
+    let other = mobile::authority_remaining_in_transaction(
+        &mut tx,
+        &client,
+        &b.access,
+        rotated.user_id,
+        Uuid::new_v4(),
+    )
+    .await
+    .unwrap();
+    assert!(other.is_none(), "{other:?}");
+    tx.rollback().await.unwrap();
     assert!(matches!(
         mobile::rotate(&pool, &client, &a.refresh).await,
         Err(mobile::Error::Revoked)

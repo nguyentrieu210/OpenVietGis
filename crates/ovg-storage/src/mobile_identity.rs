@@ -321,7 +321,7 @@ pub(crate) async fn current_in_transaction(
 /// database clock, under the tenant transaction. This
 /// explicit native issuer path also locks the upstream human session, so an
 /// issuer cannot race logout while signing a new lease.
-pub(crate) async fn authority_remaining_in_transaction(
+pub async fn authority_remaining_in_transaction(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     client: &Client,
     raw: &str,

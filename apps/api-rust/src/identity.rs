@@ -11,8 +11,8 @@ use base64::{
     Engine,
 };
 use hmac::{Hmac, Mac};
-use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use ovg_storage::identity::{
     self, ExternalIdentityClaims, IdentityLink, OidcIdentityError, OrganizationMembership,
     OrganizationProfile, SessionAuthenticationError, UserProfile, VerifiedSession,
@@ -1059,9 +1059,15 @@ async fn complete_login(
 
 /// End of a signed offline lease issued at `now_ms`: five minutes at most and
 /// never past the time left on its authority. `None` when none is left.
-fn lease_end_ms(now_ms: i64, left: Duration) -> Option<i64> {
+#[cfg(any(
+    test,
+    feature = "desktop-auth-candidate",
+    feature = "mobile-auth-candidate"
+))]
+fn lease_end_ms(now_ms: i64, left: ovg_core::timestamp::Duration) -> Option<i64> {
+    let cap = ovg_core::timestamp::Duration::minutes(5);
     // At most five minutes, so the cast cannot overflow.
-    let end = now_ms + left.min(Duration::minutes(5)).whole_milliseconds() as i64;
+    let end = now_ms + left.min(cap).whole_milliseconds() as i64;
     (end > now_ms).then_some(end)
 }
 
@@ -1103,6 +1109,7 @@ mod tests {
 
     #[test]
     fn offline_lease_never_outlives_its_authority() {
+        use ovg_core::timestamp::Duration;
         let now = 1_765_000_000_000;
         assert_eq!(lease_end_ms(now, Duration::seconds(20)), Some(now + 20_000));
         assert_eq!(lease_end_ms(now, Duration::hours(1)), Some(now + 300_000));
