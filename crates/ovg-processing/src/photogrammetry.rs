@@ -35,6 +35,7 @@ pub mod distributed_wire;
 pub mod exif;
 pub mod export_worker;
 pub mod flight;
+pub mod frame_cloud;
 pub mod fused_ply;
 pub mod gaussian;
 pub mod gaussian_codec;
