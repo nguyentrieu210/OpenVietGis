@@ -2490,10 +2490,16 @@ fn run_all_benchmarks(
                 layer_field("vn2000_5899_1k", "content_revision")?,
                 layer_field("vn2000_5899_1k", "schema_revision")?
         ))?;
-        let code = jstr(&synthetic.json()?, &["code"])?;
-        if synthetic.status != 422 || code != "TRANSFORMATION_OUT_OF_AREA" {
+        // SPEC 086: synthetic rows get the national EPSG:6960 route, never regional evidence.
+        let body = synthetic.json()?;
+        let operation = jget(&body, &["context", "transformation", "operation_id"])
+            .as_str()
+            .or_else(|| jget(&body, &["code"]).as_str())
+            .unwrap_or_default()
+            .to_owned();
+        if synthetic.status != 200 || operation != "epsg-6960-national" {
             return Err(format!(
-                "synthetic VN-2000 reprojection expected 422 TRANSFORMATION_OUT_OF_AREA, got {} {code}",
+                "synthetic VN-2000 reprojection expected 200 with national epsg-6960-national, got {} {operation}",
                 synthetic.status
             ));
         }
@@ -2501,7 +2507,7 @@ fn run_all_benchmarks(
             "synthetic_vn2000_transform_probe".to_owned(),
             J::obj(vec![
                 ("status_code", J::i(i64::from(synthetic.status))),
-                ("code", J::s(&code)),
+                ("operation_id", J::s(&operation)),
                 (
                     "feature_count",
                     jget(layers, &["vn2000_5899_1k", "feature_count"]).clone(),
@@ -2650,10 +2656,10 @@ fn render_markdown_report(report: &J) -> String {
     }
     if let Some(probe) = pf.get("synthetic_vn2000_transform_probe") {
         lines.push(format!(
-            "- **Synthetic VN-2000 policy check**: {} seeded rows, HTTP `{}`, error `{}`.",
+            "- **Synthetic VN-2000 policy check**: {} seeded rows, HTTP `{}`, operation `{}` (national EPSG:6960, no regional evidence).",
             jrepr(jget(probe, &["feature_count"])),
             jrepr(jget(probe, &["status_code"])),
-            jrepr(jget(probe, &["code"]))
+            jrepr(jget(probe, &["operation_id"]))
         ));
     }
     if let Some(probe) = pf.get("hvs_vn2000_transform_probe") {

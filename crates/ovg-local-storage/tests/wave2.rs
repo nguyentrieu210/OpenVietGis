@@ -24,6 +24,23 @@ fn import_is_atomic_and_roundtrip_preserves_fields(){
  drop(db);std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
+fn csv_vn2000_zone_rows_store_national_epsg_6960_wgs84(){
+ let dir=tmp();let db=LocalStore::open(&dir.join("local.gpkg"),64*1024*1024).unwrap();
+ // Expected: PostGIS EPSG:6960 pipeline outputs in crates/ovg-spatial/tests/fixtures/vn2000_postgis_differential.json.
+ assert_eq!(db.import_csv(b"x,y,name\n491651.494,2258639.31,namdinh\n","x","y",9212,b',').unwrap(),1);
+ assert_eq!(db.import_csv(b"x,y,name\n548149.084,1775050.94,danang\n","x","y",5899,b',').unwrap(),1);
+ assert!(db.import_csv(b"x,y\n491651.494,9258639.31\n","x","y",9212,b',').is_err());
+ assert!(db.import_csv(b"x,y\n500000,1200000\n","x","y",32650,b',').is_err());
+ let out:Value=serde_json::from_str(&db.export_geojson().unwrap()).unwrap();
+ for (name,lon,lat) in [("namdinh",106.17187428093455,20.419008019951377),("danang",108.20182126886334,16.0489763454226)]{
+  let f=out["features"].as_array().unwrap().iter().find(|f|f["properties"]["name"]==name).unwrap();
+  let c=&f["geometry"]["coordinates"];
+  let metres=((c[0].as_f64().unwrap()-lon)*111_320.0*lat.to_radians().cos()).hypot((c[1].as_f64().unwrap()-lat)*110_574.0);
+  assert!(metres<=0.01,"{name}: {metres}");
+ }
+ drop(db);std::fs::remove_dir_all(dir).unwrap();
+}
+#[test]
 fn mbtiles_xyz_tms_and_missing_tile(){
  let dir=tmp();let path=dir.join("tiles.mbtiles");
  let db=Connection::open(&path).unwrap();

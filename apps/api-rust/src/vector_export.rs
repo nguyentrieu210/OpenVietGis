@@ -329,7 +329,7 @@ mod tests {
             .iter()
             .map(|m| json!({"field_id":m["field_id"],"nullable":true,"type":m["type"]}))
             .collect();
-        for srid in [4326i32, 3857, 4756, 5899] {
+        for srid in [4326i32, 3857, 4756, 5899, 9212, 32648] {
             for (family, coords, hash, bounds) in &cases {
                 let properties = json!({"f0":"Mốc A","f1":3,"f2":"9.012345678901234567","f3":true,"f4":"2026-11-30T00:00:00Z","f5":null});
                 let mut snapshot = json!({"fields":fields,"geometry_family":family,"aoi_bbox":{"min_x":0,"min_y":0,"max_x":10,"max_y":10},
@@ -380,7 +380,7 @@ mod tests {
                 let crs:String=db.query_row("SELECT group_concat(line,'') FROM (SELECT srs_id||' '||srs_name||' '||definition||char(10) AS line FROM gpkg_spatial_ref_sys WHERE organization='EPSG' ORDER BY srs_id)",[],|r|r.get(0)).unwrap();
                 assert_eq!(
                     hex::encode(Sha256::digest(crs.as_bytes())),
-                    "330147c30e30c2a0644291897d0b7725dd7753e3e9dd8524dba8ad91c827e4aa"
+                    "1bd856c94960a3a9e69198bc3eb0caf95072194ae6a5f1fe96122df0e4a95a5a"
                 );
                 let mut decoded = Vec::new();
                 field_snapshot::write_verified(&path, &digest, &mut decoded).unwrap();

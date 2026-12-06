@@ -145,16 +145,21 @@ fn index_rejects_zero_denominator_and_hillshade_masks_neighbours() {
     assert_eq!(v["stats"]["valid"], 2);
     assert_eq!(v["stats"]["nodata"], 4);
     assert_eq!(pixels(&out), vec![0.6f32 as f64, ND, ND, ND, ND, 0.]);
-    let mut values = vec![5.; 25];
-    values[12] = ND;
-    fixture(&dem, 3857, geo, (5, 5), &[values], &[], None);
+    // Horn uses the full 3x3 window: border cells and the window around the hole are NoData.
+    let mut values = vec![5.; 49];
+    values[24] = ND;
+    fixture(&dem, 3857, geo, (7, 7), &[values], &[], None);
     let out = d.path().join("shade.tif");
     let v = invoke(&dem, None, "hillshade", 1, 2, &out, true);
-    assert_eq!(v["stats"]["valid"], 20);
-    let expected = (255. * 45f64.to_radians().cos()) as f32 as f64;
+    assert_eq!(v["stats"]["valid"], 16);
+    let expected = (255. * 45f64.to_radians().sin()) as f32 as f64;
     assert!(pixels(&out).iter().all(|v| *v == ND || *v == expected));
-    for i in [7, 11, 12, 13, 17] {
-        assert_eq!(pixels(&out)[i], ND)
+    let shade = pixels(&out);
+    for (i, v) in shade.iter().enumerate() {
+        let (row, col) = (i / 7, i % 7);
+        let edge = row == 0 || col == 0 || row == 6 || col == 6;
+        let near_hole = (2..=4).contains(&row) && (2..=4).contains(&col);
+        assert_eq!(*v == ND, edge || near_hole, "cell {i}");
     }
 }
 

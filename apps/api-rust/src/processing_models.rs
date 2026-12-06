@@ -50,14 +50,6 @@ struct InputRef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Algorithm {
-    Buffer,
-    Clip,
-    Dissolve,
-    Difference,
-    Intersection,
-    Union,
-    Reproject,
-    SpatialJoin,
     Band,
     Ndvi,
     Ndwi,
@@ -70,37 +62,23 @@ enum Algorithm {
     Change,
     Rgb,
     Calculator,
+    /// Every shared vector registry id ("buffer", "clip", ... "kmeans"), same wire string.
+    #[serde(untagged)]
+    Vector(VectorAlgorithm),
 }
 
 impl Algorithm {
     const fn vector(self) -> bool {
-        matches!(
-            self,
-            Self::Buffer
-                | Self::Clip
-                | Self::Dissolve
-                | Self::Difference
-                | Self::Intersection
-                | Self::Union
-                | Self::Reproject
-                | Self::SpatialJoin
-        )
+        matches!(self, Self::Vector(_))
     }
 
     const fn always_two_inputs(self) -> bool {
+        if let Self::Vector(algorithm) = self {
+            return algorithm.requires_overlay();
+        }
         matches!(
             self,
-            Self::Clip
-                | Self::Difference
-                | Self::Intersection
-                | Self::Union
-                | Self::SpatialJoin
-                | Self::Ndvi
-                | Self::Ndwi
-                | Self::Ndbi
-                | Self::Mosaic
-                | Self::Change
-                | Self::Rgb
+            Self::Ndvi | Self::Ndwi | Self::Ndbi | Self::Mosaic | Self::Change | Self::Rgb
         )
     }
 }
@@ -407,18 +385,7 @@ fn validate_node(node: &mut Node) -> Result<(), ()> {
         return Err(());
     }
 
-    if node.algorithm.vector() {
-        let algorithm = match node.algorithm {
-            Algorithm::Buffer => VectorAlgorithm::Buffer,
-            Algorithm::Clip => VectorAlgorithm::Clip,
-            Algorithm::Dissolve => VectorAlgorithm::Dissolve,
-            Algorithm::Difference => VectorAlgorithm::Difference,
-            Algorithm::Intersection => VectorAlgorithm::Intersection,
-            Algorithm::Union => VectorAlgorithm::Union,
-            Algorithm::Reproject => VectorAlgorithm::Reproject,
-            Algorithm::SpatialJoin => VectorAlgorithm::SpatialJoin,
-            _ => unreachable!(),
-        };
+    if let Algorithm::Vector(algorithm) = node.algorithm {
         let normalized =
             validate_algorithm_parameters(algorithm, &node.parameters).map_err(|_| ())?;
         node.parameters = normalized.as_object().cloned().ok_or(())?;
@@ -624,5 +591,35 @@ mod tests {
             let mut graph: Graph = serde_json::from_value(value).unwrap();
             assert!(validate_graph(&mut graph).is_err());
         }
+    }
+
+    #[test]
+    fn accepts_every_shared_vector_tool_with_its_registry_ports() {
+        let mut graph: Graph = serde_json::from_value(json!({
+            "nodes": [
+                {"id": uuid(1), "algorithm":"dbscan","name":"Clusters",
+                 "a":{"type":"layer","id":uuid(10)}, "parameters":{"eps":25}},
+                {"id": uuid(2), "algorithm":"nearest_neighbour","name":"Nearest",
+                 "a":{"type":"step","id":uuid(1)}, "b":{"type":"layer","id":uuid(11)}}
+            ]
+        }))
+        .unwrap();
+        validate_graph(&mut graph).unwrap();
+        assert_eq!(graph.nodes[0].parameters["min_points"], 5);
+        let wire = serde_json::to_value(&graph.nodes[1]).unwrap();
+        assert_eq!(wire["algorithm"], "nearest_neighbour");
+        assert_eq!(
+            serde_json::to_value(Algorithm::Ndvi).unwrap(),
+            json!("ndvi")
+        );
+        for missing_overlay in ["line_intersections", "merge_layers"] {
+            let mut graph: Graph = serde_json::from_value(json!({
+                "nodes": [{"id": uuid(1), "algorithm": missing_overlay, "name":"X",
+                           "a":{"type":"layer","id":uuid(10)}}]
+            }))
+            .unwrap();
+            assert!(validate_graph(&mut graph).is_err(), "{missing_overlay}");
+        }
+        assert!(serde_json::from_value::<Algorithm>(json!("sql")).is_err());
     }
 }

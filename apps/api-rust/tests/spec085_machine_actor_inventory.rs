@@ -59,6 +59,10 @@ const MACHINE_ALLOWED: &[&str] = &[
     // map_viewport.py
     "map_render.rs:viewport",
     "map_render.rs:display_extent",
+    // SPEC 090 (Rust-only, no FastAPI route): OGC API Features, WFS and WMS exist for desktop GIS
+    // and other agencies' service credentials. The extractor only picks the credential (header,
+    // else `access_token`); `read_as(Unrestricted)` applies the same grants, ceiling and RLS.
+    "ogc/mod.rs:ogc_actor",
     // queries.py
     "queries.rs:execute_query",
     "queries.rs:create_saved_query",

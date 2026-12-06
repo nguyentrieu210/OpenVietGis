@@ -13,7 +13,7 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 
 export { Map, Marker, LngLat, LngLatBounds, NavigationControl, ScaleControl, AttributionControl };
 export type {
-  ErrorEvent, FillLayerSpecification, GeoJSONSource, LayerSpecification, SymbolLayerSpecification,
+  ErrorEvent, FillLayerSpecification, GeoJSONSource, LayerSpecification, MapGeoJSONFeature, SymbolLayerSpecification,
   LngLatBoundsLike, LngLatLike, MapMouseEvent, StyleSpecification,
 } from "maplibre-gl";
 
