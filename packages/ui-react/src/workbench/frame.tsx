@@ -10,9 +10,10 @@ export type WorkbenchFrameProps={
 /** Shared shell; no GIS state, router, API or renderer ownership. */
 export function WorkbenchFrame({as:Root="div",className,brand,project,tools,storage,actions,children,adaptive=false,compactHeader=false,rail,railFallback,railHostRef,toolsLabel="Công cụ"}:WorkbenchFrameProps){
  const [toolsOpen,setToolsOpen]=useState(false),headerRef=useRef<HTMLElement>(null);
- // Light dismiss: a tap on the map or a panel closes the phone tools row so it never stays over the
- // map; taps inside the header or in a dialog/menu it opened (command palette, popovers) keep it.
- useEffect(()=>{if(!toolsOpen)return;const away=(e:PointerEvent)=>{const t=e.target as Element|null;if(!t||headerRef.current?.contains(t)||t.closest('[role=dialog],[role=menu],[role=listbox],.arco-trigger'))return;setToolsOpen(false)};document.addEventListener('pointerdown',away);return()=>document.removeEventListener('pointerdown',away)},[toolsOpen]);
+ // Light dismiss: a tap on the map or a panel, or a command run from the row (shared ovg:menu-command
+ // protocol, e.g. via the command palette), closes the phone tools row so it never stays over the map;
+ // taps inside the header or in a dialog/menu it opened (command palette, popovers) keep it.
+ useEffect(()=>{if(!toolsOpen)return;const close=()=>setToolsOpen(false);const away=(e:PointerEvent)=>{const t=e.target as Element|null;if(!t||headerRef.current?.contains(t)||t.closest('[role=dialog],[role=menu],[role=listbox],.arco-trigger'))return;close()};document.addEventListener('pointerdown',away);window.addEventListener('ovg:menu-command',close);return()=>{document.removeEventListener('pointerdown',away);window.removeEventListener('ovg:menu-command',close)}},[toolsOpen]);
  // Phone width (CSS-gated): the same tool nodes open under a disclosure instead of wrapping the header; nothing is duplicated or remounted.
  const collapsible=adaptive&&compactHeader&&tools!=null;
  const toggle=collapsible?<WorkbenchHeaderAction className="ovg-header-tools-toggle" label={toolsLabel} icon={<IconMore/>} aria-expanded={toolsOpen} aria-controls="ovg-workspace-topbar" onClick={()=>setToolsOpen(v=>!v)}/>:null;
