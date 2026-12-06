@@ -331,4 +331,3 @@ export function ProcessingWorkbenchPanel({organizationId, projectId, algorithm: 
     </div>
   );
 }
-
