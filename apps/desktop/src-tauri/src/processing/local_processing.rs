@@ -114,6 +114,10 @@ pub fn execute(req: &Request, left: &[Input], right: &[Input], cancel: &AtomicBo
     if req.operation != AlgorithmId::Dissolve && req.field.is_some() {
         return Err("UNEXPECTED_FIELD");
     }
+    // Single-input algorithms: a stray set B would reach the metric buffer still in degrees.
+    if matches!(req.operation, AlgorithmId::Buffer | AlgorithmId::Dissolve) && !req.right.is_empty() {
+        return Err("UNEXPECTED_OVERLAY");
+    }
     let params = match req.operation {
         AlgorithmId::Reproject => return Err("CANONICAL_WGS84_STORAGE"),
         op if !LOCAL.contains(&op) => return Err("DESKTOP_PARAMETERS_UNSUPPORTED"),
@@ -235,6 +239,9 @@ mod tests {
         let mut r = req(AlgorithmId::Clip);
         r.distance = Some(1.);
         assert_eq!(execute(&r, &a, &a, &c).unwrap_err(), "UNEXPECTED_DISTANCE");
+        let mut overlay = req(AlgorithmId::Dissolve);
+        overlay.right = vec![FeatureRef { layer: "root".into(), feature: Uuid::new_v4() }];
+        assert_eq!(execute(&overlay, &a, &a, &c).unwrap_err(), "UNEXPECTED_OVERLAY");
         assert!(execute(&req(AlgorithmId::Clip), &a, &[], &c).is_err());
         assert_eq!(execute(&req(AlgorithmId::Kmeans), &a, &[], &c).unwrap_err(), "DESKTOP_PARAMETERS_UNSUPPORTED");
         c.store(true, Ordering::Release);
