@@ -145,6 +145,12 @@ try{
   await expect(layerFilter).toBeFocused();
   await expect(second).toBeVisible();
  }
+ if(!sessionScopeOnly){
+  // Redo once reused the Reload glyph; identical icons make different commands indistinguishable.
+  const sharedGlyphs=await page.evaluate(()=>{const by=new Map();for(const b of document.querySelectorAll(".qgis-toolrow .qgis-icon-button")){const svg=b.querySelector("svg")?.innerHTML??"";by.set(svg,[...(by.get(svg)??[]),b.getAttribute("aria-label")])}return [...by.values()].filter(v=>v.length>1)});
+  assert.deepEqual(sharedGlyphs,[],"each toolbar command needs its own glyph");
+  console.log("PASS toolbar commands have distinct glyphs");
+ }
  async function focusCommandLine(){
   const canvas=page.locator(".qgis-map-region canvas.maplibregl-canvas").first();
   await canvas.focus();
