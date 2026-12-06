@@ -135,15 +135,33 @@ impl Store{
   let mut previous=start;let mut seen=std::collections::HashSet::new();let mut count=0;
   for c in d.changes{
    if c.cursor<previous||c.cursor<=start||c.cursor>d.next_cursor||!rev(&c.content_revision)||!seen.insert((c.cursor,c.layer_id)){return Err(Error::Invalid);}previous=c.cursor;
-   let layer=c.layer_id.to_string();let source:Option<String>=tx.query_row("SELECT source FROM layers WHERE layer=?1",[&layer],|r|r.get(0)).optional()?;
-   if source.as_deref()!=Some(c.source_id.to_string().as_str()){return Err(Error::Reset);}
+   let layer=c.layer_id.to_string();let source=c.source_id.to_string();
+   let pinned:Option<(String,String)>=tx.query_row("SELECT source,content FROM layers WHERE layer=?1",[&layer],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+   // The server streams every project source. A layer outside this signed snapshot is not ours to track, unless
+   // its source feeds a pinned layer (queued intents there would keep a stale base): that, or a pinned layer that
+   // moved to another source, still requires a reset.
+   let reset=match &pinned{
+    Some((pinned_source,_))=>*pinned_source!=source,
+    None=>tx.query_row("SELECT EXISTS(SELECT 1 FROM layers WHERE source=?1)",[&source],|r|r.get::<_,bool>(0))?,
+   };
+   if reset{return Err(Error::Reset);}
+   // Bounded and validated even when skipped: a page is accepted whole or not at all.
    count+=c.upserts.len()+c.removals.len();if count>5000{return Err(Error::Limit);}
    let mut ids=std::collections::HashSet::new();
-   for f in c.upserts{if !f.valid()||!ids.insert(f.feature_id.clone()){return Err(Error::Invalid);}
-    tx.execute("INSERT INTO features VALUES(?1,?2,?3) ON CONFLICT(layer,id) DO UPDATE SET body=excluded.body",params![layer,f.feature_id,serde_json::to_vec(&f).map_err(|_|Error::Invalid)?])?;}
-   for id in c.removals{if !feature_id(&id)||!ids.insert(id.clone()){return Err(Error::Invalid);}tx.execute("DELETE FROM features WHERE layer=?1 AND id=?2",params![layer,id])?;}
+   for f in &c.upserts{if !f.valid()||!ids.insert(f.feature_id.clone()){return Err(Error::Invalid);}}
+   for id in &c.removals{if !feature_id(id)||!ids.insert(id.clone()){return Err(Error::Invalid);}}
+   let Some((_,old))=pinned else{continue};
+   for f in c.upserts{tx.execute("INSERT INTO features VALUES(?1,?2,?3) ON CONFLICT(layer,id) DO UPDATE SET body=excluded.body",params![layer,f.feature_id,serde_json::to_vec(&f).map_err(|_|Error::Invalid)?])?;}
+   for id in c.removals{tx.execute("DELETE FROM features WHERE layer=?1 AND id=?2",params![layer,id])?;}
+   // Ours only if this group is exactly one changeset that we hold an accepted receipt for, written on the
+   // revision we had pinned. Anything else (coalesced, missing ID, unreceipted) is treated as foreign.
+   let own=c.coalesced_changesets==Some(1)&&match c.changeset_id{
+    Some(id)=>tx.query_row("SELECT EXISTS(SELECT 1 FROM outbox WHERE source=?1 AND state='acknowledged' AND json_extract(CAST(receipt AS TEXT),'$.changeset_id')=?2 AND json_extract(CAST(receipt AS TEXT),'$.resulting_content_revision')=?3 AND json_extract(CAST(payload AS TEXT),'$.base_content_revision')=?4)",params![source,id.to_string(),c.content_revision,old],|r|r.get(0))?,
+    None=>false,
+   };
    tx.execute("UPDATE layers SET content=?1 WHERE layer=?2",params![c.content_revision,layer])?;
-   tx.execute("UPDATE outbox SET state='conflict' WHERE source=?1 AND state='queued'",[c.source_id.to_string()])?;
+   if own{rebase_queue(&tx,&source,&old,&c.content_revision)?;}
+   else{tx.execute("UPDATE outbox SET state='conflict' WHERE source=?1 AND state='queued'",[&source])?;}
   }
   if d.next_cursor>start{tx.execute("INSERT INTO delta_pages VALUES(?1,?2,?3)",params![start,d.next_cursor,hash(bytes).as_slice()])?;}
   tx.execute("UPDATE meta SET cursor=?1 WHERE id=1",[d.next_cursor])?;tx.commit()?;Ok(())
@@ -459,6 +477,22 @@ impl Store{
   }
   tx.execute("UPDATE outbox SET state='sending' WHERE id=?1",[id])?;tx.commit()?;Ok(data)
  }
+ /// Explicit retry of an uncertain intent: the exact stored bytes under the SAME operation ID. The server replays
+ /// an identical (operation, digest, actor) commit instead of applying it twice. No local base check: if the first
+ /// attempt landed, the replica may already contain it, and only the server can tell.
+ pub fn begin_resend(&mut self,clock:&Clock,id:&str)->Result<Vec<u8>,Error>{
+  self.guard(clock,Action::Edit)?;let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
+  let data:Vec<u8>=tx.query_row("SELECT payload FROM outbox WHERE id=?1 AND state='unknown'",[id],|r|r.get(0)).optional()?.ok_or(Error::Conflict)?;
+  let commit:Commit=serde_json::from_slice(&data).map_err(|_|Error::Invalid)?;
+  commit.validate()?;
+  if commit.session_id!=self.scope.session{return Err(Error::Scope);}
+  // Same gates as begin_send, minus the base check: never while history on this source is uncertain or the cache
+  // waits for a fresh snapshot. Neither refusal changes the intent's state.
+  if historical_uncertainty(&tx,&commit.source_id.to_string())?{return Err(Error::Unknown);}
+  let ready:bool=tx.query_row("SELECT ready FROM meta WHERE id=1",[],|r|r.get(0))?;
+  if !ready{return Err(Error::Reset);}
+  tx.execute("UPDATE outbox SET state='sending' WHERE id=?1",[id])?;tx.commit()?;Ok(data)
+ }
  /// Bounded queue status for a conflict-resolution UI. No raw edit body,
  /// geometry, credentials, or receipt contents leave the encrypted store.
  pub fn outbox_status(&mut self,clock:&Clock,after:Option<&str>,limit:usize)->Result<Vec<serde_json::Value>,Error>{
@@ -602,6 +636,24 @@ fn enqueue_row(tx:&rusqlite::Transaction<'_>,commit:&Commit,data:&[u8])->Result<
  let old:Option<Vec<u8>>=tx.query_row("SELECT digest FROM outbox WHERE id=?1",[&commit.operation_id],|r|r.get(0)).optional()?;
  if let Some(h)=old{if h==hash(data){return Ok(());}return Err(Error::Conflict);}
  tx.execute("INSERT INTO outbox VALUES(?1,?2,?3,?4,'queued',NULL)",params![commit.operation_id,commit.source_id.to_string(),data,hash(data).as_slice()])?;
+ Ok(())
+}
+/// Our own changeset alone moved `source` from `old` to `new`: carry never-sent intents written on `old` forward.
+/// Intents on any other base are flagged exactly like after a foreign change; those already on `new` stay.
+fn rebase_queue(tx:&rusqlite::Transaction<'_>,source:&str,old:&str,new:&str)->Result<(),Error>{
+ let rows={
+  let mut stmt=tx.prepare("SELECT id,payload FROM outbox WHERE source=?1 AND state='queued'")?;
+  let rows=stmt.query_map([source],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?)))?.collect::<Result<Vec<_>,_>>()?;
+  rows
+ };
+ for (id,payload) in rows{
+  let mut commit:Commit=serde_json::from_slice(&payload).map_err(|_|Error::Invalid)?;
+  if commit.base_content_revision==new{continue;}
+  if commit.base_content_revision!=old{tx.execute("UPDATE outbox SET state='conflict' WHERE id=?1",[&id])?;continue;}
+  commit.base_content_revision=new.to_owned();
+  let data=serde_json::to_vec(&commit).map_err(|_|Error::Invalid)?;
+  tx.execute("UPDATE outbox SET payload=?1,digest=?2 WHERE id=?3",params![data,hash(&data).as_slice(),id])?;
+ }
  Ok(())
 }
 

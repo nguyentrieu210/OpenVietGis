@@ -340,6 +340,10 @@
     "0075_processing_analysis_2": {
       "up_sha256": "99aaa5fe44016cc56222a85cb48d22da3ad32fa76e7c6f7953d9d3ac929f7218",
       "down_sha256": "7c70820764aa2e526f62e08575362033be12977d8fa10e5bca179acd7b387f4c"
+    },
+    "0076_ogc_publications": {
+      "up_sha256": "be4d4dbae51d1a84703d11df5f69366b065150f3f772922c34115e329aa0e15f",
+      "down_sha256": "f6a0c4a34e66d50d35e49b89111477a34ff955a996b83f2929825c7e59073c58"
     }
   }
 }

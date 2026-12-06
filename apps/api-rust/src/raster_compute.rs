@@ -33,6 +33,10 @@ const MIB: usize = 1024 * 1024;
 const MAX_INPUT: usize = 64 * MIB;
 const MAX_COMBINED: usize = 96 * MIB;
 const MAX_OUTPUT: usize = 128 * MIB;
+/// Worker tile cap: a 20 million pixel raster needs about 400-600 tiles to its native zoom.
+const MAX_TILES: usize = 1024;
+/// Point clouds and vector features for interpolate/rasterize travel in `params`.
+const MAX_PARAMS: usize = 12 * MIB;
 static GATE: Semaphore = Semaphore::const_new(1);
 
 pub(crate) fn router() -> Router<AppState> {
@@ -331,6 +335,21 @@ impl<'a> Form<'a> {
         Ok(value)
     }
 
+    /// Optional `params` JSON object, at most `limit` bytes; the worker validates its values.
+    fn params(&self, limit: usize) -> Result<Option<Value>> {
+        self.text("params")?
+            .map(|s| {
+                if s.len() > limit {
+                    return Err(too_large("Raster parameters too large"));
+                }
+                serde_json::from_str::<Value>(s)
+                    .ok()
+                    .filter(Value::is_object)
+                    .ok_or_else(|| invalid("Invalid raster parameters"))
+            })
+            .transpose()
+    }
+
     fn id(&self, name: &str) -> Result<Option<Uuid>> {
         self.text(name)?
             .map(|s| Uuid::parse_str(s).map_err(|_| ComputeError::InvalidRequest))
@@ -366,6 +385,16 @@ fn parse_method(method: &str) -> Result<RasterMethod> {
         "aspect" => RasterMethod::Aspect,
         "mosaic" => RasterMethod::Mosaic,
         "resample" => RasterMethod::Resample,
+        "curvature" => RasterMethod::Curvature,
+        "reproject" => RasterMethod::Reproject,
+        "viewshed" => RasterMethod::Viewshed,
+        "flow_direction" => RasterMethod::FlowDirection,
+        "flow_accumulation" => RasterMethod::FlowAccumulation,
+        "watershed" => RasterMethod::Watershed,
+        "cut_fill" => RasterMethod::CutFill,
+        "interpolate" => RasterMethod::Interpolate,
+        "rasterize" => RasterMethod::Rasterize,
+        "reclassify" => RasterMethod::Reclassify,
         _ => return Err(ComputeError::InvalidRequest),
     })
 }
@@ -491,7 +520,8 @@ async fn georeference(
             .required("epsg")?
             .parse()
             .map_err(|_| ComputeError::InvalidRequest)?;
-        if !matches!(epsg, 4326 | 3857)
+        // The worker checks that the EPSG code is a projected or geographic CRS.
+        if epsg <= 0
             || !points
                 .as_array()
                 .is_some_and(|p| (3..=32).contains(&p.len()))
@@ -502,7 +532,11 @@ async fn georeference(
         if !matches!(warp, "none" | "nearest" | "bilinear") {
             return Err(invalid("Unsupported georeference resampling"));
         }
-        json!({"mode":mode,"source_sha256":digest,"points":points,"epsg":epsg,"warp":warp})
+        let model = form.text("model")?.unwrap_or("affine");
+        if !matches!(model, "affine" | "poly2" | "poly3" | "tps") {
+            return Err(invalid("Unsupported georeference model"));
+        }
+        json!({"mode":mode,"source_sha256":digest,"points":points,"epsg":epsg,"warp":warp,"model":model})
     } else {
         json!({"mode":mode})
     };
@@ -660,6 +694,7 @@ fn parse_store_intent(form: &Form<'_>) -> Result<()> {
         third_id: form.id("third_id")?.is_some(),
         formula: formula.is_some(),
         clip_geojson: clip.is_some(),
+        params: form.params(MAX_PARAMS)?.is_some(),
         factor,
         resampling: resampling.is_some(),
         sentinel_scene: scene.is_some(),
@@ -674,7 +709,7 @@ fn parse_store_intent(form: &Form<'_>) -> Result<()> {
 async fn read_tiles(scratch: &Scratch, manifest: Value, cog_len: usize) -> Result<Vec<RasterTile>> {
     let entries = manifest
         .as_array()
-        .filter(|v| (1..=192).contains(&v.len()))
+        .filter(|v| (1..=MAX_TILES).contains(&v.len()))
         .ok_or_else(|| invalid("Invalid raster tile manifest"))?;
     let mut seen = HashSet::new();
     let mut tiles = Vec::with_capacity(entries.len());
@@ -771,12 +806,14 @@ async fn store(
     let resampling = form.text("resampling")?;
     let scene = form.text("sentinel_scene")?;
     let baseline = form.text("sentinel_baseline")?;
+    let params = form.params(MAX_PARAMS)?;
     let config = scratch.path("config.json");
     tokio::fs::write(
         &config,
         json!({
             "formula": formula, "clip": clip, "third": staged[2], "band_c": c,
             "factor": factor, "resampling": resampling, "sentinel_baseline": baseline,
+            "params": params,
         })
         .to_string(),
     )
@@ -794,6 +831,7 @@ async fn store(
             scratch.0.as_os_str(),
             config.as_os_str(),
         ],
+        // Covers the worker's 55-60 s CPU limit; past 192 tiles it stops tiling at 50 s to fit.
         65,
         4 * MIB,
     )
@@ -873,11 +911,24 @@ async fn report(
     let band = form.band("band", 1)?;
     let zones = form.text("zones_json")?;
     let interval = form.text("interval")?;
-    if !matches!(method, "zonal" | "contour")
-        || zones.is_some() != (method == "zonal")
+    // Profile, streams and polygonize take an optional JSON `params` object.
+    let params = form.params(MIB)?;
+    let flag = match method {
+        "zonal" => "--zonal",
+        "contour" => "--contour",
+        "profile" => "--profile",
+        "streams" => "--streams",
+        "polygonize" => "--polygonize",
+        _ => return Err(invalid("Unsupported raster report")),
+    };
+    if zones.is_some() != (method == "zonal")
         || interval.is_some() != (method == "contour")
+        || (params.is_some() && matches!(method, "zonal" | "contour"))
+        || (params.is_none() && method == "profile")
     {
-        return Err(invalid("Provide zones or contour interval"));
+        return Err(invalid(
+            "Provide zones, contour interval or report parameters",
+        ));
     }
     let zones = zones
         .map(|s| {
@@ -926,14 +977,14 @@ async fn report(
         let config = scratch.path("config.json");
         tokio::fs::write(
             &config,
-            json!({"zones": zones, "interval": null}).to_string(),
+            json!({"zones": zones, "interval": null, "params": params}).to_string(),
         )
         .await
         .map_err(|_| invalid("Raster workspace unavailable"))?;
         native_worker_with_timeout(
             &scratch,
             &[
-                OsStr::new("--zonal"),
+                OsStr::new(flag),
                 source.as_os_str(),
                 OsStr::new(&band.to_string()),
                 config.as_os_str(),
@@ -1046,5 +1097,24 @@ mod tests {
         assert!(sentinel_valid("S2A_MSIL2A_20260101", "05.09"));
         assert!(!sentinel_valid("S2A_MSIL2A_../", "05.09"));
         assert!(!sentinel_valid("S2A_MSIL2A_20260101", "5.9"));
+    }
+
+    #[test]
+    fn params_must_be_a_bounded_json_object() {
+        let parse = |body: &'static str| match Form::parse(
+            "application/x-www-form-urlencoded",
+            body.as_bytes(),
+        ) {
+            Ok(form) => form.params(16).map_err(|_| ()),
+            Err(_) => Err(()),
+        };
+        assert_eq!(parse("method=band").unwrap(), None);
+        assert_eq!(
+            parse("params=%7B%22epsg%22%3A3405%7D").unwrap(),
+            Some(json!({"epsg": 3405}))
+        );
+        assert!(parse("params=%5B1%5D").is_err());
+        assert!(parse("params=not-json").is_err());
+        assert!(parse("params=%7B%22level%22%3A%2212345678901%22%7D").is_err());
     }
 }

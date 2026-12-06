@@ -1,7 +1,9 @@
 import type {ProcessingCapability, ProcessingRef, ProcessingRequest, ProcessingOp} from "../platform/desktop";
 
-const requiresRight = new Set<ProcessingOp>(["clip", "intersect", "union", "spatial_join"]);
-const forbidsRight = new Set<ProcessingOp>(["buffer", "dissolve"]);
+const requiresRight = new Set<ProcessingOp>(["clip", "intersect", "intersection", "difference", "union", "spatial_join"]);
+const forbidsRight = new Set<ProcessingOp>(["buffer", "dissolve", "reproject"]);
+/** Per-side bound when the host does not advertise one (advanced store profile). */
+export const DEFAULT_MAX_FEATURES = 16;
 
 export function validProcessingDistance(value: string): number | null {
   if (!value.trim()) return null;
@@ -15,6 +17,7 @@ export function processingRequest(
   right: ProcessingRef[],
   name: string,
   distance: string,
+  field = "",
 ): ProcessingRequest {
   return {
     operation,
@@ -22,7 +25,18 @@ export function processingRequest(
     right,
     distance: operation === "buffer" ? validProcessingDistance(distance) : null,
     name: name.trim(),
+    ...(operation === "dissolve" && field.trim() ? {field: field.trim()} : {}),
   };
+}
+
+export function maxProcessingFeatures(capability?: ProcessingCapability): number {
+  const n = capability?.max_features;
+  return typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : DEFAULT_MAX_FEATURES;
+}
+
+/** Only hosts that advertise the registry `group_by_field` parameter accept a dissolve field. */
+export function supportsGroupField(capability?: ProcessingCapability): boolean {
+  return capability?.id === "dissolve" && !!capability.parameters_schema && "group_by_field" in capability.parameters_schema;
 }
 
 function hasRepeatedFeatures(rows: ProcessingRef[]): boolean {
@@ -36,8 +50,9 @@ export function validateProcessingRequest(request: ProcessingRequest, capability
   if (!request.name || new TextEncoder().encode(request.name).byteLength > 256) {
     return "Tên lớp kết quả phải có từ 1 đến 256 ký tự.";
   }
-  if (!request.left.length || request.left.length > 16 || request.right.length > 16) {
-    return "Chọn từ 1 đến 16 đối tượng A và tối đa 16 đối tượng B.";
+  const max = maxProcessingFeatures(capability);
+  if (!request.left.length || request.left.length > max || request.right.length > max) {
+    return `Chọn từ 1 đến ${max} đối tượng A và tối đa ${max} đối tượng B.`;
   }
   if (hasRepeatedFeatures(request.left) || hasRepeatedFeatures(request.right)) {
     return "Danh sách đầu vào có đối tượng bị lặp.";
@@ -55,7 +70,20 @@ export function validateProcessingRequest(request: ProcessingRequest, capability
   if (request.operation !== "buffer" && request.distance !== null) {
     return "Thuật toán này không nhận khoảng đệm.";
   }
+  if (request.field !== undefined && !supportsGroupField(capability)) {
+    return "Thuật toán này không nhận trường nhóm.";
+  }
   return null;
+}
+
+/** Adds rows to a processing set without duplicates and within the host bound. */
+export function addProcessingRefs(current: ProcessingRef[], rows: ProcessingRef[], max: number): ProcessingRef[] {
+  const out = [...current];
+  for (const row of rows) {
+    if (out.length >= max) break;
+    if (!out.some(item => item.layer === row.layer && item.feature === row.feature)) out.push(row);
+  }
+  return out;
 }
 
 export function processingSignature(handle: string, revision: string, request: ProcessingRequest): string {

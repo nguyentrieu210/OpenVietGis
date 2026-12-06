@@ -153,8 +153,10 @@ pub fn desktop_managed_begin_login(
     let mut mode=state.login_recovery.lock().map_err(|_|"MANAGED_AUTH_LOCKED")?;
     mode.take();state.authorization.cancel();
     let sha=pin().ok_or("NATIVE_MANAGED_NOT_QUALIFIED")?;
-    Bridge::verify_profile(&sidecar_path(&window)?,sha,&profile).map_err(str::to_owned)?;
-    let target = state.authorization.begin(&profile.origin, uuid::Uuid::new_v4())
+    // A fresh login of an enrolled workspace keeps its sealed device ID: the server allowlist is per device.
+    let device=if recovery{Bridge::enrolled_device(&sidecar_path(&window)?,sha,&profile).map_err(str::to_owned)?}
+        else{Bridge::verify_profile(&sidecar_path(&window)?,sha,&profile).map_err(str::to_owned)?;uuid::Uuid::new_v4()};
+    let target = state.authorization.begin(&profile.origin, device)
         .map_err(str::to_owned)?;
     if let Err(error) = launch_authorization_browser(&profile,target.as_str()) {
         state.authorization.cancel();

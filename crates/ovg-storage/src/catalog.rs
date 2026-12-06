@@ -22,7 +22,7 @@ mod fixtures;
 mod map_write;
 pub(crate) mod regional_crs;
 mod write;
-pub use features::FeatureRequest;
+pub use features::{FeatureRequest, FeatureWindow};
 pub use map_write::MapSaveIntent;
 pub use write::{GeometryPreviewInput, ManualFieldInput, DETAIL_CODE};
 
@@ -390,12 +390,16 @@ impl<'a> ProjectRead<'a> {
                    AND (c.expires_at IS NULL OR c.expires_at > clock_timestamp())
                    AND sp.status = 'active' AND sp.revoked_at IS NULL
                    AND g.revoked_at IS NULL AND g.role IN ({roles})
-                   AND (c.permission_ceiling IS NULL OR $6 = ANY(c.permission_ceiling))
+                   AND (c.permission_ceiling IS NULL OR $6 = ANY(c.permission_ceiling)
+                        OR ($7 AND cardinality(c.permission_ceiling) = 0))
                    AND (g.scope_kind = 'organization'
                         OR (g.scope_kind = 'workspace' AND g.workspace_id = $3)
                         OR (g.scope_kind = 'project' AND g.project_id = $4))
              )"
         );
+        // SPEC 090: an OGC-only credential (empty ceiling, accepted only by
+        // `authenticate_ogc_service`) reads through its grant; it never edits or manages.
+        let ogc_read = auth.ogc_only() && !edit;
         let allowed = sqlx::query_scalar::<_, bool>(&permission_sql)
             .bind(organization_id)
             .bind(auth.principal_id())
@@ -403,6 +407,7 @@ impl<'a> ProjectRead<'a> {
             .bind(project_id)
             .bind(auth.credential_id())
             .bind(permission)
+            .bind(ogc_read)
             .fetch_one(&mut **tx.tx_mut())
             .await
             .map_err(db_error)?;

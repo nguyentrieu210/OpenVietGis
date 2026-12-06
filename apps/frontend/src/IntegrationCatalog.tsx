@@ -23,6 +23,7 @@ import {
   type IntegrationSyncPreviewResponse,
   type IntegrationSyncPushResponse
 } from "@openvietgis/client-sdk";
+import { OgcPublishing } from "./OgcPublishing";
 import { QgisBindingManager } from "./QgisBindingManager";
 import { zipFiles } from "./transfer/zip";
 import {verifyExport,verifySyncPreview,verifySyncPush,safeTransferName} from "./transfer/transfer-verification";
@@ -45,7 +46,7 @@ const CONNECTOR_HELP: Record<string, string> = {
   arcgis: "Kết nối ArcGIS chuyên dụng (đang phát triển).",
   mapinfo: "Trao đổi dữ liệu MapInfo TAB/MIF/MID (đang phát triển).",
   cadastral_vn: "Liên thông gCadas, FAMIS, TMV.Map (đang phát triển).",
-  ogc_publisher: "Xuất bản dịch vụ OGC (đang phát triển).",
+  ogc_publisher: "Xuất bản lớp của dự án qua WMS, WFS và OGC API - Features (thẻ Xuất bản OGC).",
   google_earth: "Xuất/nhập Google Earth KML/KMZ (đang phát triển).",
   excel: "Liên thông bảng tính Excel / CSV (đang phát triển).",
   survey_3d: "Dữ liệu đo đạc RTK, UAV, BIM & 3D (đang phát triển)."
@@ -467,6 +468,7 @@ export function IntegrationCatalog({
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("ready");
   const [activeTask, setActiveTask] = useState<IntegrationTask | null>(null);
+  const [showOgc, setShowOgc] = useState(false);
 
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [profiles, setProfiles] = useState<
@@ -513,6 +515,7 @@ export function IntegrationCatalog({
     setLoading(true);
     setExpandedKey(null);
     setActiveTask(null);
+    setShowOgc(false);
     setQuery("");
     setCategoryFilter("ready");
     setProfiles({});
@@ -890,7 +893,7 @@ export function IntegrationCatalog({
                   return (order[a.key] ?? 9) - (order[b.key] ?? 9);
                 })
                 .map((adapter) => {
-                  const active = expandedKey === adapter.key;
+                  const active = expandedKey === adapter.key && !showOgc;
                   return (
                     <button
                       key={adapter.key}
@@ -899,6 +902,7 @@ export function IntegrationCatalog({
                       aria-selected={active}
                       className={"integration-logo-tab" + (active ? " is-active" : "")}
                       onClick={() => {
+                        setShowOgc(false);
                         if (expandedKey !== adapter.key) {
                           inspectAdapterProfile(adapter);
                         }
@@ -911,8 +915,17 @@ export function IntegrationCatalog({
                 })}
               <button
                 type="button"
-                className={"integration-logo-tab is-more" + (!expandedKey ? " is-active" : "")}
-                onClick={() => { setExpandedKey(null); setActiveTask(null); resetSyncPanelState(); }}
+                role="tab"
+                aria-selected={showOgc}
+                className={"integration-logo-tab" + (showOgc ? " is-active" : "")}
+                onClick={() => setShowOgc(true)}
+              >
+                <span>Xuất bản OGC</span>
+              </button>
+              <button
+                type="button"
+                className={"integration-logo-tab is-more" + (!expandedKey && !showOgc ? " is-active" : "")}
+                onClick={() => { setShowOgc(false); setExpandedKey(null); setActiveTask(null); resetSyncPanelState(); }}
               >
                 <span>Tất cả ({catalog.adapters.length})</span>
               </button>
@@ -927,7 +940,9 @@ export function IntegrationCatalog({
           </p>
         )}
 
-        {catalog && (
+        {showOgc && <OgcPublishing client={client} org={org} projectId={projectId} />}
+
+        {catalog && !showOgc && (
           <>
             {!expandedKey && (
               <div className="integration-compact-toolbar">
