@@ -25,10 +25,14 @@ pub fn definition(code:u32)->Option<(&'static str,&'static str)>{
 /// caller pipelines, no fallback. The first vertex outside the route area refuses
 /// the whole geometry with the route's error code.
 pub fn transform_wkb(wkb:&[u8],source:u32,target:u32)->Result<Vec<u8>,Error>{
+ ovg_spatial::encode_wkb(&national(&parse(wkb)?,source,target)?,None).map_err(|_|Error::InvalidBatch)
+}
+fn parse(wkb:&[u8])->Result<geo::Geometry<f64>,Error>{
+ Ok(ovg_spatial::parse_xy_wkb(wkb,&ovg_spatial::ValidationLimits::default()).map_err(|_|Error::InvalidBatch)?.geometry)
+}
+fn national(g:&geo::Geometry<f64>,source:u32,target:u32)->Result<geo::Geometry<f64>,Error>{
  use geo::MapCoords;
- let g=ovg_spatial::parse_xy_wkb(wkb,&ovg_spatial::ValidationLimits::default()).map_err(|_|Error::InvalidBatch)?.geometry;
- let mapped=g.try_map_coords(|c|ovg_spatial::transform_national(source,target,Coord2D::new(c.x,c.y)).map(|p|geo::Coord{x:p.x,y:p.y}).map_err(|e|Error::Spatial(e.code().to_owned())))?;
- ovg_spatial::encode_wkb(&mapped,None).map_err(|_|Error::InvalidBatch)
+ g.try_map_coords(|c|ovg_spatial::transform_national(source,target,Coord2D::new(c.x,c.y)).map(|p|geo::Coord{x:p.x,y:p.y}).map_err(|e|Error::Spatial(e.code().to_owned())))
 }
 /// Map geometry (WGS 84) into layer CRS `target` for an edit. A vertex equal, to 1e-9°, to
 /// the WGS 84 image of a vertex of `stored` (the current geometry, in `target`) keeps the
@@ -50,6 +54,15 @@ pub fn edit_to_layer_crs(wkb:&[u8],target:u32,stored:Option<&[u8]>)->Result<Vec<
   None=>ovg_spatial::transform_national(4326,target,Coord2D::new(c.x,c.y)).map(|p|geo::Coord{x:p.x,y:p.y}).map_err(|e|Error::Spatial(e.code().to_owned())),
  })?;
  ovg_spatial::encode_wkb(&mapped,None).map_err(|_|Error::InvalidBatch)
+}
+/// Reproject one stored geometry (SPEC 101 FR-003): `transform_wkb`, and a geometry that was
+/// valid must stay valid. Already-invalid input is carried over unchanged in shape, as QGIS does.
+pub fn reproject_wkb(wkb:&[u8],source:u32,target:u32)->Result<Vec<u8>,Error>{
+ use geo::algorithm::Validation;
+ let g=parse(wkb)?;
+ let out=national(&g,source,target)?;
+ if g.is_valid()&&!out.is_valid(){return Err(Error::Spatial("GEOMETRY_BECAME_INVALID".into()));}
+ ovg_spatial::encode_wkb(&out,None).map_err(|_|Error::InvalidBatch)
 }
 pub fn vn2000_native(source:u32,target:u32,x:f64,y:f64)->Result<[f64;2],Error>{
  let p=project_native_vn2000(source,target,Coord2D::new(x,y)).map_err(|e|Error::Spatial(e.to_string()))?;Ok([p.x,p.y])
@@ -81,5 +94,24 @@ mod native_catalog_tests{
   assert!((back[0]-106.92).abs()<1e-8&&(back[1]-14.26).abs()<1e-8);
   assert!(vn2000_native(4326,9212,106.92,14.26).is_err());
   assert!(vn2000_native(4756,9212,105.,11.5).is_err());
+ }
+ #[test]
+ fn layer_crs_geometry_uses_the_national_route_and_keeps_untouched_vertices(){
+  let xy=|w:&[u8]|->Vec<f64>{parse(w).unwrap().coords_iter().flat_map(|c|[c.x,c.y]).collect()};
+  use geo::CoordsIter;
+  let parcel=crate::edit::draft("polygon",&[105.85,21.03,105.851,21.03,105.851,21.031,105.85,21.031]).unwrap();
+  let native=reproject_wkb(&parcel,4326,5897).unwrap();
+  let back=xy(&transform_wkb(&native,5897,4326).unwrap());
+  assert!(back.iter().zip(xy(&parcel)).all(|(a,b)|(a-b).abs()<1e-9));
+  // One vertex outside the EPSG:6960 area refuses the whole geometry.
+  let far=crate::edit::draft("polygon",&[105.85,21.03,120.0,21.03,105.851,21.031]).unwrap();
+  assert!(matches!(reproject_wkb(&far,4326,5897),Err(Error::Spatial(c)) if c=="TRANSFORMATION_OUT_OF_AREA"));
+  // Moving one vertex on the map keeps the other stored coordinates bit for bit.
+  let mut moved=back.clone();moved[2]+=0.0001;
+  let edited=xy(&edit_to_layer_crs(&crate::edit::draft("polygon",&moved[..8]).unwrap(),5897,Some(&native)).unwrap());
+  let stored=xy(&native);
+  for i in [0,1,4,5,6,7,8,9]{assert_eq!(edited[i].to_bits(),stored[i].to_bits(),"{i}")}
+  assert_ne!(edited[2],stored[2]);
+  assert_eq!(route_provenance(4326,5897).unwrap()["operation_id"],"epsg-6960-national");
  }
 }
