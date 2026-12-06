@@ -9,7 +9,7 @@ import type {GeographicCamera} from "./renderer3d";
 export type {GeographicCamera,GeographicTarget} from "./renderer3d";
 export type NamedModel=Readonly<{id:string;placement:PlacedModel}>;
 export type SharedVector={id:string;geometry:import("geojson").Geometry;color:string};
-export type CloudPoint={longitude:number;latitude:number;height:number;intensity:number;rgb?:readonly [number,number,number]};
+export type CloudPoint={longitude:number;latitude:number;height:number;intensity:number;classification?:number;returnNumber?:number;rgb?:readonly [number,number,number]};
 export type SelectableFootprintEngine=RendererEngine&{replaceVectors?(rows:readonly SharedVector[],selected:string):void;setMeshFrame?(index:number):void;replacePointCloud?(points:readonly CloudPoint[]):void;replaceModels?(models:readonly NamedModel[]):void;onCameraSettled?(handler:(camera:GeographicCamera)=>void):()=>void};
 export async function prepareFootprint3d(host:HTMLElement,view:FootprintView,camera:GeographicCamera,signal:AbortSignal,onPick:(featureId:string)=>void,extras?:{terrain?:TerrainGrid;model?:PlacedModel;models?:readonly NamedModel[];onModelPick?:(id:string)=>void}):Promise<SelectableFootprintEngine>{
  if(signal.aborted)throw new DOMException("Aborted","AbortError");

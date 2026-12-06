@@ -261,8 +261,46 @@ fn param(flat: &str, name: &str) -> Option<f64> {
     rest.split(']').next()?.trim().parse().ok()
 }
 
+/// Transverse Mercator `.prj` without an EPSG authority (ESRI, MapInfo or a QGIS
+/// custom CRS): match datum, central meridian and scale to an exchange CRS zone.
+fn transverse_mercator_code(flat: &str) -> Option<i32> {
+    let vn2000 = [
+        "VIETNAM_2000",
+        "VN_2000",
+        "VN-2000",
+        "VN2000",
+        "TOWGS84[-191.904",
+    ]
+    .iter()
+    .any(|s| flat.contains(s));
+    let wgs84 = ["DATUM[\"WGS_1984\"", "DATUM[\"D_WGS_1984\""]
+        .iter()
+        .any(|s| flat.contains(s));
+    let tm = flat.contains("TRANSVERSE_MERCATOR") || flat.contains("GAUSS_KRUGER");
+    let zero = |name| param(flat, name).unwrap_or(0.0).abs() < 1e-9;
+    if !tm
+        || vn2000 == wgs84
+        || (param(flat, "FALSE_EASTING")? - 500_000.0).abs() > 1e-6
+        || !zero("FALSE_NORTHING")
+        || !zero("LATITUDE_OF_ORIGIN")
+    {
+        return None;
+    }
+    let meridian = param(flat, "CENTRAL_MERIDIAN")?;
+    let scale = param(flat, "SCALE_FACTOR")?;
+    ovg_core::crs::exchange_crs_codes()
+        .into_iter()
+        .filter(|code| ovg_core::crs::is_native_vn2000(*code) == vn2000)
+        .find(|code| {
+            ovg_core::crs::transverse_mercator(*code)
+                .is_some_and(|(m, k)| (m - meridian).abs() < 1e-7 && (k - scale).abs() < 1e-9)
+        })
+        .and_then(|code| i32::try_from(code).ok())
+}
+
 /// EPSG code declared by a `.prj`: an outer EPSG authority, or a recognised WGS 84,
-/// Web Mercator or VN-2000 definition (any registered VN-2000 TM-3/UTM zone).
+/// Web Mercator, VN-2000 or Transverse Mercator exchange CRS (VN-2000 TM-3/UTM,
+/// WGS 84 UTM 48N/49N) definition. Hosts filter the code to the CRS they support.
 pub fn prj_epsg(raw: &[u8]) -> Option<i32> {
     let decoded = String::from_utf8_lossy(raw);
     let text = decoded.trim();
@@ -300,7 +338,7 @@ pub fn prj_epsg(raw: &[u8]) -> Option<i32> {
         {
             return Some(4326);
         }
-        if upper.contains("VIETNAM_2000") {
+        if upper.contains("VIETNAM_2000") || upper.replace(' ', "").contains("TOWGS84[-191.904") {
             return Some(4756);
         }
     }
@@ -308,23 +346,7 @@ pub fn prj_epsg(raw: &[u8]) -> Option<i32> {
         if upper.contains("PSEUDO-MERCATOR") || upper.contains("MERCATOR_AUXILIARY_SPHERE") {
             return Some(3857);
         }
-        let flat = upper.replace(' ', "");
-        if ["VIETNAM_2000", "VN-2000", "VN_2000"]
-            .iter()
-            .any(|s| flat.contains(s))
-        {
-            let key = |s: &str| {
-                ["CENTRAL_MERIDIAN", "SCALE_FACTOR", "FALSE_EASTING"].map(|p| param(s, p))
-            };
-            let want = key(&flat);
-            if want.iter().all(Option::is_some) {
-                return crs_definitions()
-                    .find(|(code, _, wkt)| {
-                        *code != 4756 && key(&wkt.to_ascii_uppercase().replace(' ', "")) == want
-                    })
-                    .map(|(code, _, _)| code);
-            }
-        }
+        return transverse_mercator_code(&upper.replace(' ', ""));
     }
     None
 }

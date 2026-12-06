@@ -1,7 +1,10 @@
 export type Capabilities = {protocol_version:number; standalone:boolean; managed:boolean; cloud:boolean; local_tiles:boolean; transform:boolean;local_edit:boolean;viewport:boolean;raster_archive:boolean;native_window:boolean;photo_sparse?:boolean;photo_dense?:boolean;photo_sparse_import?:boolean};
 export type ViewState={lon:number;lat:number;zoom:number;bearing:number;pitch:number};
 export type LayerStyle={color:string;opacity:number;size?:number;stroke?:string};
-export type ProjectState={version:1;revision:number;view:ViewState;active:string;layers:{id:string;visible:boolean;style:LayerStyle}[]};
+/** `view` is the Web `LayerView` style document (SPEC 088); old project files have none. */
+export type ProjectLayer={id:string;visible:boolean;style:LayerStyle;view?:Record<string,unknown>};
+export type Bookmark={name:string;view:ViewState};
+export type ProjectState={version:1;revision:number;view:ViewState;active:string;layers:ProjectLayer[];bookmarks?:Bookmark[]};
 export type AttributeField={name:string;kind:"text"|"integer"|"number"|"boolean";required:boolean;max_length:number|null;min:number|null;max:number|null};
 export type LayerInfo={id:string;name:string;source_epsg:number|null;source_table:string|null};
 export type Project = {id:string};
@@ -126,6 +129,10 @@ export const desktop={
   listLayers:(handle:string)=>host().core.invoke<LayerInfo[]>("desktop_list_layers",{handle}),
   createLayer:(handle:string,name:string,grant:string|null=null,table:string|null=null,preserveSchema?:boolean)=>host().core.invoke<LayerInfo>("desktop_create_layer",{handle,name,grant,table,...(preserveSchema===undefined?{}:{preserveSchema})}),
   openLayer:(handle:string,layer:string)=>host().core.invoke<Opened>("desktop_open_layer",{handle,layer}),
+  renameLayer:(handle:string,layer:string,name:string)=>host().core.invoke<LayerInfo>("desktop_rename_layer",{handle,layer,name}),
+  /** Moves a closed layer aside; `restoreDeletedLayer` brings back the latest one. */
+  deleteLayer:(handle:string,layer:string,confirmed:boolean)=>host().core.invoke<void>("desktop_delete_layer",{handle,layer,confirmed}),
+  restoreDeletedLayer:(handle:string)=>host().core.invoke<LayerInfo|null>("desktop_restore_deleted_layer",{handle}),
   list:()=>host().core.invoke<Project[]>("desktop_list"),
   exportUnifiedCandidate:(handle:string)=>host().core.invoke<{layer:string;live:number;tombstones:number;journal:number;history:number;sha256:string}[]|null>("desktop_export_unified_candidate",{handle}),
   backupProject:(handle:string)=>host().core.invoke<boolean>("desktop_backup_project",{handle}),
@@ -140,8 +147,9 @@ export const desktop={
   },
   poll:(handle:string,id:string)=>host().core.invoke<Poll>("desktop_poll",{handle,id}),
   cancel:(handle:string,id:string)=>host().core.invoke<void>("desktop_cancel",{handle,id}),
-  viewport:async(handle:string,bbox:[number,number,number,number]):Promise<Viewport>=>{
-    const raw=await host().core.invoke<ArrayBuffer|number[]>("desktop_viewport",{handle,bbox});
+  /** `fields` (≤16) names scalar attributes styling and labels need; omitted, features carry no properties. */
+  viewport:async(handle:string,bbox:[number,number,number,number],fields:string[]=[]):Promise<Viewport>=>{
+    const raw=await host().core.invoke<ArrayBuffer|number[]>("desktop_viewport",{handle,bbox,...(fields.length?{fields}:{})});
     const bytes=raw instanceof ArrayBuffer?new Uint8Array(raw):new Uint8Array(raw);
     if(bytes.byteLength>2*1024*1024)throw new Error("RESOURCE_LIMIT");
     const v=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)) as Viewport;
@@ -154,6 +162,12 @@ export const desktop={
   reshape:(handle:string,id:string,revision:string,geometry:unknown)=>host().core.invoke<void>("desktop_reshape",{handle,id,revision,geometry}),
   updateFeature:(handle:string,id:string,revision:string,geometry:unknown,attributes:Attributes)=>host().core.invoke<void>("desktop_update_feature",{handle,id,revision,geometry,attributes}),
   updateAttributes:(handle:string,id:string,revision:string,attributes:Attributes)=>host().core.invoke<void>("desktop_update_attributes",{handle,id,revision,attributes}),
+  /** Field calculator and join writes: ≤2000 rows, checked against their revisions first; each 32-row chunk is one undo step. */
+  updateAttributesBatch:(handle:string,rows:{id:string;revision:string;attributes:Attributes}[])=>host().core.invoke<number>("desktop_update_attributes_batch",{handle,rows}),
+  /** Splits a line at inner vertex `index`; returns the new feature ID. */
+  splitFeature:(handle:string,id:string,revision:string,index:number)=>host().core.invoke<string>("desktop_split_feature",{handle,id,revision,index}),
+  /** Joins line `b` onto line `a` at a shared endpoint; `a` survives and attributes must be equal. */
+  mergeFeatures:(handle:string,a:string,aRevision:string,b:string,bRevision:string)=>host().core.invoke<void>("desktop_merge_features",{handle,a,aRevision,b,bRevision}),
   history:(handle:string,redo:boolean)=>host().core.invoke<boolean>("desktop_history",{handle,redo}),
   checkpoint:(handle:string)=>host().core.invoke<void>("desktop_checkpoint",{handle}),
   generation:(handle:string)=>host().core.invoke<string>("desktop_generation",{handle}),
@@ -162,6 +176,9 @@ export const desktop={
   importGPKG:(handle:string)=>host().core.invoke<number|null>("desktop_import_gpkg",{handle}),
   importCSV:(handle:string,options:{x:string;y:string;epsg:number;delimiter:","|";"|"tab"})=>host().core.invoke<number|null>("desktop_import_csv",{handle,options}),
   compactLayer:(handle:string)=>host().core.invoke<boolean>("desktop_compact_layer",{handle}),
+  // Shared registry algorithms on open GeoPackage project layers; handle is the project root.
+  processingRegistry:()=>host().core.invoke<ProcessingCapability[]>("desktop_processing_registry"),
+  process:(handle:string,request:ProcessingRequest,publish:boolean,requestId:string)=>host().core.invoke<Omit<ProcessingResult,"revision">>("desktop_process",{handle,request,publish,requestId}),
   importGeoJSON:(handle:string)=>host().core.invoke<number|null>("desktop_import_geojson",{handle}),
   exportFile:(handle:string,format:"geojson"|"gpkg"|"gpkg_layer")=>host().core.invoke<boolean>("desktop_export",{handle,format}),
   exportLayoutPdf:(handle:string,layers:[string,string][],jpeg:number[])=>host().core.invoke<boolean>("desktop_export_layout_pdf",{handle,layers,jpeg}),
@@ -218,9 +235,9 @@ export const nativeProviders={
  rasterPreview:(handle:string,band:number)=>host().core.invoke<{width:number;height:number;bands:number;epsg:number|null;geotransform:number[];sample_width:number;sample_height:number;values:(number|null)[];display_samples?:(number|null)[];display_compute?:string}|null>("native_raster_preview",{handle,band})
 };
 export type ProcessingRef={layer:string;feature:string};
-export type ProcessingOp="buffer"|"clip"|"union"|"intersect"|"dissolve"|"spatial_join";
-export type ProcessingRequest={operation:ProcessingOp;left:ProcessingRef[];right:ProcessingRef[];distance:number|null;name:string};
-export type ProcessingCapability={id:string;enabled:boolean;input?:string;coordinate_model?:string;reason?:string};
+export type ProcessingOp="buffer"|"clip"|"union"|"intersect"|"dissolve"|"spatial_join"|"difference"|"intersection"|"reproject";
+export type ProcessingRequest={operation:ProcessingOp;left:ProcessingRef[];right:ProcessingRef[];distance:number|null;name:string;field?:string};
+export type ProcessingCapability={id:string;enabled:boolean;name?:string;input?:string;coordinate_model?:string;reason?:string;max_features?:number;parameters_schema?:Record<string,unknown>};
 export type ProcessingResult={revision:string;count:number;layer?:string;data?:GeoJSON.FeatureCollection};
 export const unified={
  exportLayoutPdf:(handle:string,expected:string,jpeg:number[])=>host().core.invoke<boolean>("unified_export_layout_pdf",{handle,expected,jpeg}),
@@ -268,6 +285,8 @@ export type UnifiedAssetKind="cad"|"las"|"laz"|"copc"|"glb"|"mbtiles"|"tiff"|"ti
 export type UnifiedAsset={id:string;kind:UnifiedAssetKind;count:number;epsg:number|null;metadata:{width:number;height:number;bands:number;epsg:number|null;geotransform:number[];tileset?:unknown;copc_scene?:CopcSceneMetadata}|null};
 export type AssetRead={chunk?:number;bbox?:[number,number,number,number];bounds?:[number,number,number,number,number,number];level?:number;tile?:[number,number,number];band?:number;pixel?:[number,number,number,number];shape?:[number,number]};
 export type PersistentAsset={id:string;kind:UnifiedAssetKind|"cad-native-dwg"|"cad-native-dxf";epsg:number|null;bytes:number;sha256:string};
+export type PointGroundRequest={gsd:number;tolerance:number;object:number;dtm:boolean;las:boolean};
+export type PointGroundReceipt={points:number;ground:number|null;width:number;height:number;accepted:number;rejected:number;unsupported:number};
 export const unifiedAssets={
  copcView:async(handle:string,id:string,expected:string,copcView:CopcSceneRequest,signal:AbortSignal)=>{
   signal.throwIfAborted();const requestId=crypto.randomUUID();
@@ -277,7 +296,7 @@ export const unifiedAssets={
    const raw=await host().core.invoke<ArrayBuffer|number[]>("unified_scene_asset",{handle,id,expected,chunk:0,requestId,bounds:null,level:null,copcView});
    signal.throwIfAborted();
    const length=raw instanceof ArrayBuffer?raw.byteLength:raw.length;
-   if(length>56+16384*32)throw Error("RESOURCE_LIMIT");
+   if(length>56+16384*36)throw Error("RESOURCE_LIMIT");
    return raw instanceof ArrayBuffer?raw:Uint8Array.from(raw).buffer;
   }finally{signal.removeEventListener("abort",cancel)}
  },
@@ -288,6 +307,13 @@ export const unifiedAssets={
   try{const raw=await host().core.invoke<ArrayBuffer|number[]>("unified_scene_asset",{handle,id,expected,chunk,requestId,bounds:spatial?.bounds??null,level:spatial?.level??null});if(signal.aborted)throw new DOMException("Aborted","AbortError");const b=raw instanceof ArrayBuffer?raw:Uint8Array.from(raw).buffer;if(b.byteLength>4*1024*1024)throw Error("RESOURCE_LIMIT");return b}finally{signal.removeEventListener("abort",cancel)}
  },
 
+ /** PMF ground classification of a projected LAS/LAZ asset; native save dialogs pick the outputs. Null when a dialog is cancelled. */
+ pointGround:async(handle:string,id:string,expected:string,request:PointGroundRequest,signal:AbortSignal)=>{
+  signal.throwIfAborted();const requestId=crypto.randomUUID();
+  const cancel=()=>{void host().core.invoke<void>("desktop_cancel_resource",{requestId}).catch(()=>{})};
+  signal.addEventListener("abort",cancel,{once:true});
+  try{return await host().core.invoke<PointGroundReceipt|null>("unified_point_ground",{handle,id,expected,requestId,request})}finally{signal.removeEventListener("abort",cancel)}
+ },
  renderRaster:async(handle:string,id:string,expected:string,z:number,x:number,y:number,band:number|null,stretch:[number,number]|null,signal:AbortSignal)=>{
   if(signal.aborted)throw new DOMException("Aborted","AbortError");const requestId=crypto.randomUUID();
   const cancel=()=>{void host().core.invoke<void>("desktop_cancel_resource",{requestId}).catch(()=>{})};
@@ -432,8 +458,9 @@ export type ManagedCommand=
  |{kind:"recovery_draft_get"}|{kind:"recovery_draft_begin";operation:string;expected:number}
  |{kind:"recovery_draft_save";expected:number;raw:string}
  |{kind:"recovery_draft_recheck"|"recovery_draft_discard"|"recovery_draft_submit";expected:number}
- |{kind:"outbox";after:string|null;limit:number}|{kind:"inspect"|"state"|"discard"|"send"|"recover";operation:string}
+ |{kind:"outbox";after:string|null;limit:number}|{kind:"inspect"|"state"|"discard"|"send"|"recover"|"resend";operation:string}
  |{kind:"queue";intent:ManagedIntent}|{kind:"replace_conflict";operation:string;replacement:ManagedIntent}
+ |{kind:"sync_tick"}|{kind:"sync_step";allow_upload:boolean}|{kind:"configure_sync";enabled:boolean;allow_upload:boolean}
  |{kind:"pull"|"close"|"lock"};
 export const managedCandidate={
  status:()=>host().core.invoke<ManagedCandidateStatus>("desktop_managed_candidate_status"),

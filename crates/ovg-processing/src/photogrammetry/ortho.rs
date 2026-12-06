@@ -9,14 +9,7 @@ pub struct Camera {
     pub cx: f64,
     pub cy: f64,
 }
-#[derive(Debug, Clone, Copy)]
-pub struct Grid {
-    pub origin_x: f64,
-    pub origin_y: f64,
-    pub gsd: f64,
-    pub width: u32,
-    pub height: u32,
-}
+pub use ovg_terrain::Grid;
 pub struct Image<'a> {
     pub camera: Camera,
     pub width: u32,

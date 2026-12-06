@@ -19,6 +19,7 @@ pub mod migrations;
 pub mod mobile_identity;
 mod native_projection;
 pub mod navigation_bookmarks;
+pub mod ogc;
 pub mod pool;
 pub mod processing_jobs;
 pub mod processing_models;

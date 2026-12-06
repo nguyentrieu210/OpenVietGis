@@ -1,6 +1,6 @@
 use super::codec::{
-    extent_value, is_feature_id, normalize_encoding, Field, Finding, MAX_TRANSFER_FEATURES,
-    SUPPORTED_CRS,
+    extent_value, is_feature_id, normalize_encoding, supported_crs, Field, Finding,
+    MAX_TRANSFER_FEATURES,
 };
 use super::inspection_file::{Error, InputError, Request};
 use serde_json::{json, Map, Value};
@@ -14,8 +14,9 @@ pub(crate) use geometry::{header as shape_header, next_record};
 #[cfg(test)]
 mod tests;
 
-fn projection(raw: &[u8]) -> Option<i32> {
-    ovg_formats::shp::prj_epsg(raw).filter(|n| SUPPORTED_CRS.contains(n))
+/// `.prj` EPSG code restricted to the supported import CRS (also used for GeoPackage custom SRS).
+pub(super) fn projection(raw: &[u8]) -> Option<i32> {
+    ovg_formats::shp::prj_epsg(raw).filter(|n| supported_crs(*n))
 }
 
 struct Member<'a> {

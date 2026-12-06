@@ -22,16 +22,25 @@ export const DISPLAY_CRS: DisplayCrs[] = [
   { id: "EPSG:3406", name: "VN-2000 / UTM múi 49N", group: "VN-2000", kind: "tm", lon0: 111, k0: 0.9996, vn2000: true, epsg: 3406 },
   ...VN_ZONES.map(([lon0, where]) => ({ id: "VN2000-TM3-" + lon0, name: "VN-2000 / TM-3 kinh tuyến trục " + dms(lon0) + " · " + where, group: "VN-2000 TM-3 (bản đồ địa chính)", kind: "tm" as const, lon0, k0: 0.9999, vn2000: true, epsg: TM3_EPSG[lon0] })),
 ];
+/** SPEC 086: import source / export output CRS (mirrors ovg_core::crs::exchange_crs_codes).
+ *  WGS 84 UTM 48N/49N is exchange-only: layers are never stored in it. */
+const exchange = (c: DisplayCrs) => ({ code: c.epsg!, label: c.name, storage: c.group !== "UTM" });
+export const EXCHANGE_CRS: { code: number; label: string; storage: boolean }[] = [
+  ...DISPLAY_CRS.slice(0, 2).map(exchange),
+  { code: 4756, label: "VN-2000 (kinh độ, vĩ độ)", storage: true },
+  ...DISPLAY_CRS.slice(2).map(exchange),
+];
 
 const rad = Math.PI / 180;
-// WGS 84 → VN-2000 geodetic: inverse of the VN-2000 → WGS 84 Bursa-Wolf parameters (small-angle).
+// WGS 84 → VN-2000 geodetic: inverse of EPSG:6960 (coordinate-frame Helmert, small-angle).
 const TOWGS = { dx: -191.90441429, dy: -39.30318279, dz: -111.45032835, rx: -0.00928836 / 3600 * rad, ry: 0.01975479 / 3600 * rad, rz: -0.00427372 / 3600 * rad, s: 0.252906278e-6 };
 function toVn2000(lon: number, lat: number): [number, number] {
   const p = lat * rad, l = lon * rad, N = A / Math.sqrt(1 - E2 * Math.sin(p) ** 2);
   const X = N * Math.cos(p) * Math.cos(l), Y = N * Math.cos(p) * Math.sin(l), Z = N * (1 - E2) * Math.sin(p);
   const { dx, dy, dz, rx, ry, rz, s } = TOWGS, k = 1 / (1 + s);
   const x = X - dx, y = Y - dy, z = Z - dz;
-  const Xv = k * (x + rz * y - ry * z), Yv = k * (-rz * x + y + rx * z), Zv = k * (ry * x - rx * y + z);
+  // Forward is T + (1+s)·R·v with the coordinate-frame R; the inverse applies Rᵀ.
+  const Xv = k * (x - rz * y + ry * z), Yv = k * (rz * x + y - rx * z), Zv = k * (-ry * x + rx * y + z);
   const pr = Math.hypot(Xv, Yv); let lat2 = Math.atan2(Zv, pr * (1 - E2));
   for (let i = 0; i < 5; i++) { const n = A / Math.sqrt(1 - E2 * Math.sin(lat2) ** 2); lat2 = Math.atan2(Zv + E2 * n * Math.sin(lat2), pr); }
   return [Math.atan2(Yv, Xv) / rad, lat2 / rad];

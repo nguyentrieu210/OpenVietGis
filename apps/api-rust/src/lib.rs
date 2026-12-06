@@ -40,6 +40,7 @@ pub(crate) mod map_render;
 pub mod metrics;
 pub mod middleware;
 pub(crate) mod navigation;
+pub(crate) mod ogc;
 mod oidc_worker;
 pub(crate) mod ops;
 pub(crate) mod org_chat;
@@ -128,7 +129,17 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/api/v1", routes::api_v1_router())
         .fallback(routes::fallback_not_found)
         .layer(cors)
-        .layer(TraceLayer::new_for_http())
+        // Same span as tower-http's DefaultMakeSpan, but the URI is redacted.
+        .layer(
+            TraceLayer::new_for_http().make_span_with(|request: &axum::extract::Request| {
+                tracing::debug_span!(
+                    "request",
+                    method = %request.method(),
+                    uri = %middleware::loggable_uri(request.uri()),
+                    version = ?request.version(),
+                )
+            }),
+        )
         .layer(axum_mw::from_fn_with_state(
             state.clone(),
             middleware::request_id_and_metrics,

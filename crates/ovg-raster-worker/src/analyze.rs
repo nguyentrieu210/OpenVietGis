@@ -1,7 +1,9 @@
 //! Bounded uploaded GeoTIFF analysis. Mirrors the existing E09 wire
 //! contract without executing the Python raster worker. All inputs are local
 //! staged TIFFs; CRS/grid validation precedes any calculation or output.
-use super::{band_is_complex, epsg_reference as reference, open_tiff, preview::percentile, Result};
+use super::{
+    band_is_complex, crs, epsg_reference as reference, open_tiff, preview::percentile, Result,
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use gdal::{
     raster::{Buffer, ColorInterpretation, RasterCreationOptions},
@@ -9,16 +11,110 @@ use gdal::{
     Dataset, DriverManager,
 };
 use serde_json::{json, Value};
-use std::{ffi::CString, path::Path, ptr};
+use std::{ffi::CString, ops::RangeInclusive, path::Path, ptr};
 
 const PIXELS: usize = 2_000_000;
 const NODATA: f32 = -9999.;
 const PREVIEW_SIDE: usize = 512;
 
 mod persistent;
+mod terrain;
+mod vector;
 mod zonal;
 pub(super) use persistent::store;
 pub(super) use zonal::zonal;
+
+/// Number `key` of `params` within `range`, or `default` when absent or null.
+fn param(
+    params: &Value,
+    key: &str,
+    range: RangeInclusive<f64>,
+    default: Option<f64>,
+) -> Result<f64> {
+    match params.get(key).filter(|v| !v.is_null()) {
+        None => default.ok_or_else(|| format!("Parameter {key} is required").into()),
+        Some(v) => v.as_f64().filter(|v| range.contains(v)).ok_or_else(|| {
+            format!(
+                "Parameter {key} must be between {} and {}",
+                range.start(),
+                range.end()
+            )
+            .into()
+        }),
+    }
+}
+
+/// A WGS84 `[longitude, latitude]` JSON pair.
+fn lonlat(value: &Value) -> Option<[f64; 2]> {
+    let a = value.as_array().filter(|a| a.len() == 2)?;
+    let p = [a[0].as_f64()?, a[1].as_f64()?];
+    (p[0].abs() <= 180. && p[1].abs() <= 90.).then_some(p)
+}
+
+/// Number of coordinate positions in a GeoJSON `coordinates` value.
+fn positions(value: &Value) -> usize {
+    match value.as_array() {
+        Some(a) if a.first().is_some_and(Value::is_number) => 1,
+        Some(a) => a.iter().map(positions).sum(),
+        None => 0,
+    }
+}
+
+/// Round every number to 7 decimals (1 cm in degrees) to bound GeoJSON size.
+fn round_coords(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(round_coords),
+        Value::Object(map) => map.values_mut().for_each(round_coords),
+        Value::Number(n) => {
+            if let Some(v) = n.as_f64().map(|v| (v * 1e7).round() / 1e7) {
+                *value = json!(v);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Single-band Float32 MEM raster; NaN and other non-finite values become NoData.
+fn grid_input(
+    srs: SpatialRef,
+    epsg: i32,
+    geo: [f64; 6],
+    size: (usize, usize),
+    values: Vec<f32>,
+) -> Result<Input> {
+    let mut ds = DriverManager::get_driver_by_name("MEM")?
+        .create_with_band_type::<f32, _>("", size.0, size.1, 1)?;
+    ds.set_geo_transform(&geo)?;
+    ds.set_spatial_ref(&srs)?;
+    {
+        let mut band = ds.rasterband(1)?;
+        band.set_no_data_value(Some(NODATA as f64))?;
+        let data = values
+            .into_iter()
+            .map(|v| if v.is_finite() { v } else { NODATA })
+            .collect();
+        band.write((0, 0), size, &mut Buffer::new(size, data))?;
+    }
+    Ok(Input { ds, geo, srs, epsg })
+}
+
+/// Profile, stream or polygon report on a stored raster band; `config` holds `params`.
+pub(super) fn report(flag: &str, source: &Path, index: usize, config: &Path) -> Result<Value> {
+    let input = Input::open_with_limits(source, 64 * 1024 * 1024, 20_000_000, "20,000,000")?;
+    let meta = std::fs::symlink_metadata(config)?;
+    if !meta.is_file() || meta.len() > 1024 * 1024 {
+        return Err("Invalid report parameters".into());
+    }
+    let config: Value =
+        serde_json::from_slice(&std::fs::read(config)?).map_err(|_| "Invalid report parameters")?;
+    let params = &config["params"];
+    match flag {
+        "--profile" => terrain::profile(&input, index, params),
+        "--streams" => terrain::streams(&input, index, params),
+        "--polygonize" => vector::polygonize(&input, index),
+        _ => Err("Unsupported operation".into()),
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Method {
@@ -79,16 +175,7 @@ impl Input {
                     && a[4] == 0.
             })
             .ok_or("North-up GeoTIFF with valid affine georeferencing required")?;
-        let mut srs = ds.spatial_ref().map_err(|_| "CRS is missing")?;
-        srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
-        let _ = srs.auto_identify_epsg();
-        let epsg = srs.auth_code().unwrap_or(0);
-        if !matches!(epsg,4326|3857|32601..=32660|32701..=32760) {
-            return Err("Only WGS84 geographic, Web Mercator and WGS84 UTM are supported".into());
-        }
-        if srs != reference(epsg as u32)? {
-            return Err("CRS definition does not match its EPSG code".into());
-        }
+        let (srs, epsg) = crs(&ds)?;
         Ok(Self { ds, geo, srs, epsg })
     }
 
@@ -145,43 +232,29 @@ impl Input {
     }
 }
 
-fn hillshade(input: &Input, x: &[f64], valid: &mut Vec<bool>) -> Result<Vec<f64>> {
-    let (w, h) = input.ds.raster_size();
-    if input.epsg == 4326 || (input.srs.linear_units() - 1.).abs() > 1e-9 || w.min(h) < 3 {
-        return Err("Hillshade requires a projected DEM in metres, at least 3×3".into());
-    }
-    let previous = valid.clone();
-    let mut result = Vec::with_capacity(x.len());
-    let zenith = 45f64.to_radians();
-    let azimuth = 315f64.to_radians();
-    for row in 0..h {
-        for col in 0..w {
-            let i = row * w + col;
-            let left = if col > 0 { i - 1 } else { i };
-            let right = if col + 1 < w { i + 1 } else { i };
-            let top = if row > 0 { i - w } else { i };
-            let bottom = if row + 1 < h { i + w } else { i };
-            valid[i] = previous[i]
-                && previous[left]
-                && previous[right]
-                && previous[top]
-                && previous[bottom];
-            let dx = (x[right] - x[left]) / (input.geo[1] * (right - left) as f64);
-            let dy = (x[bottom] - x[top]) / (input.geo[5].abs() * ((bottom - top) / w) as f64);
-            let slope = dx.hypot(dy).atan();
-            let aspect = (-dx).atan2(dy);
-            let shade = 255.
-                * (zenith.cos() * slope.cos()
-                    + zenith.sin() * slope.sin() * (azimuth - aspect).cos());
-            // Preserve non-finite results for the common validity gate.
-            result.push(if shade.is_finite() {
-                shade.max(0.)
+/// Horn hillshade preview (sun 315°, 45°) of the whole band; invalid cells become false.
+fn hillshade(input: &Input, x: &[f64], valid: &mut [bool]) -> Result<Vec<f64>> {
+    let cell = terrain::metric_cell(
+        input,
+        "Hillshade requires a projected DEM in metres, at least 3×3",
+    )?;
+    let z: Vec<f32> = x
+        .iter()
+        .zip(valid.iter())
+        .map(|(&v, &ok)| {
+            if ok && v.abs() <= f32::MAX as f64 {
+                v as f32
             } else {
-                shade
-            });
-        }
+                f32::NAN
+            }
+        })
+        .collect();
+    let w = input.ds.raster_size().0;
+    let shade = terrain::derivative("hillshade", &z, w, cell, (315., 45.))?;
+    for (ok, v) in valid.iter_mut().zip(&shade) {
+        *ok &= v.is_finite();
     }
-    Ok(result)
+    Ok(shade.into_iter().map(f64::from).collect())
 }
 
 fn calculation(

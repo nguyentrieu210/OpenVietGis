@@ -920,6 +920,7 @@ async fn run_import(
         "source_crs": source_crs,
         "stored_crs": target,
         "transformation_operation_id": transform.as_ref().map(|t| t.operation_id),
+        "transformation": transform.as_ref().map(|t| t.provenance.clone()),
         "encoding": inspection.resolved_encoding,
     });
     let field_rows = Value::Array(
@@ -1345,6 +1346,7 @@ async fn run_export(
             "source_crs": stored,
             "output_crs": output_crs,
             "transformation_operation_id": preview.operation_id,
+            "transformation": transform.as_ref().map(|t| t.provenance.clone()),
             "expected_feature_count": count,
             "exported_feature_count": count,
             "geometry_family": source.geometry_family,

@@ -320,6 +320,16 @@ pub enum RasterMethod {
     Aspect,
     Mosaic,
     Resample,
+    Curvature,
+    Reproject,
+    Viewshed,
+    FlowDirection,
+    FlowAccumulation,
+    Watershed,
+    CutFill,
+    Interpolate,
+    Rasterize,
+    Reclassify,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -334,6 +344,8 @@ pub struct StoreIntent<'a> {
     pub third_id: bool,
     pub formula: bool,
     pub clip_geojson: bool,
+    /// JSON object of method parameters (target CRS, sun, observer, points, ...).
+    pub params: bool,
     pub factor: Option<f64>,
     pub resampling: bool,
     pub sentinel_scene: bool,
@@ -350,7 +362,16 @@ pub fn validate_store_intent(intent: StoreIntent<'_>) -> Result<(), AppError> {
     if intent.name.trim().is_empty() || intent.name.chars().count() > 160 {
         return Err(invalid("Raster name is required"));
     }
-    if intent.primary_file == intent.primary_id {
+    // Interpolate and rasterize build a new grid from points or features in `params`.
+    let sourceless = matches!(
+        intent.method,
+        RasterMethod::Interpolate | RasterMethod::Rasterize
+    );
+    if sourceless {
+        if intent.primary_file || intent.primary_id {
+            return Err(invalid("This operation builds a raster from vector input"));
+        }
+    } else if intent.primary_file == intent.primary_id {
         return Err(invalid("Provide exactly one source file or project raster"));
     }
     if (intent.second_file && intent.second_id) || (intent.third_file && intent.third_id) {
@@ -369,9 +390,29 @@ pub fn validate_store_intent(intent: StoreIntent<'_>) -> Result<(), AppError> {
                 | RasterMethod::Rgb
                 | RasterMethod::Change
                 | RasterMethod::Mosaic
+                | RasterMethod::CutFill
         )
     {
         return Err(invalid("Second raster is not used by this operation"));
+    }
+    // The worker validates parameter values; here only their presence per method.
+    let params_required = matches!(
+        intent.method,
+        RasterMethod::Reproject
+            | RasterMethod::Viewshed
+            | RasterMethod::Interpolate
+            | RasterMethod::Rasterize
+            | RasterMethod::Reclassify
+    ) || (intent.method == RasterMethod::CutFill && !has_second);
+    let params_allowed = params_required
+        || matches!(
+            intent.method,
+            RasterMethod::Hillshade | RasterMethod::Watershed | RasterMethod::CutFill
+        );
+    if (params_required && !intent.params) || (intent.params && !params_allowed) {
+        return Err(invalid(
+            "Parameters are required only for operations that use them",
+        ));
     }
     if has_third && intent.method != RasterMethod::Rgb {
         return Err(invalid("Third raster is only for RGB"));
@@ -451,6 +492,7 @@ mod tests {
             third_id: false,
             formula: false,
             clip_geojson: false,
+            params: false,
             factor: None,
             resampling: false,
             sentinel_scene: false,
@@ -498,6 +540,50 @@ mod tests {
         assert!(validate_store_intent(sentinel).is_ok());
         sentinel.second_id = true;
         assert!(validate_store_intent(sentinel).is_err());
+    }
+
+    #[test]
+    fn terrain_and_vector_methods_need_their_inputs() {
+        let mut reproject = base(RasterMethod::Reproject);
+        assert!(validate_store_intent(reproject).is_err());
+        reproject.params = true;
+        assert!(validate_store_intent(reproject).is_ok());
+
+        let mut slope = base(RasterMethod::Slope);
+        slope.params = true;
+        assert!(validate_store_intent(slope).is_err());
+        let mut shade = base(RasterMethod::Hillshade);
+        assert!(validate_store_intent(shade).is_ok());
+        shade.params = true;
+        assert!(validate_store_intent(shade).is_ok());
+
+        // Cut/fill: a level in params, or a second DEM.
+        let mut cut = base(RasterMethod::CutFill);
+        assert!(validate_store_intent(cut).is_err());
+        cut.second_id = true;
+        assert!(validate_store_intent(cut).is_ok());
+        cut.second_id = false;
+        cut.params = true;
+        assert!(validate_store_intent(cut).is_ok());
+
+        let mut viewshed = base(RasterMethod::Viewshed);
+        viewshed.second_file = true;
+        viewshed.params = true;
+        assert!(validate_store_intent(viewshed).is_err());
+
+        // Interpolate and rasterize take no source raster.
+        for method in [RasterMethod::Interpolate, RasterMethod::Rasterize] {
+            let mut intent = base(method);
+            intent.params = true;
+            assert!(validate_store_intent(intent).is_err());
+            intent.primary_file = false;
+            assert!(validate_store_intent(intent).is_ok());
+            intent.params = false;
+            assert!(validate_store_intent(intent).is_err());
+        }
+        let mut band = base(RasterMethod::Band);
+        band.primary_file = false;
+        assert!(validate_store_intent(band).is_err());
     }
 
     #[test]

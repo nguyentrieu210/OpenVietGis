@@ -1,6 +1,6 @@
 //! Bounded global D8 terrain routing. Priority flood optionally fills depressions
 //! and routes flats through a deterministic drainage tree. No rainfall model.
-use super::ortho::Grid;
+use crate::Grid;
 use std::{cmp::Ordering, collections::BinaryHeap};
 const NONE: u32 = u32::MAX;
 const DIRS: [(i32, i32); 8] = [
@@ -19,6 +19,8 @@ pub struct Policy {
     pub max_cells: u32,
     pub max_work_bytes: u64,
     pub max_fill_m: f64,
+    /// Cells next to NoData also drain out, as for a clipped DEM. Otherwise NoData is a barrier.
+    pub nodata_drains: bool,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -107,7 +109,8 @@ pub fn route(
     if p.fill_depressions {
         let mut seen = vec![false; n];
         let mut heap = BinaryHeap::new();
-        // NoData is a barrier, NOT an outlet. Only the outside raster perimeter drains.
+        // NoData is a barrier, NOT an outlet, unless the policy lets it drain.
+        // The outside raster perimeter always drains.
         for i in 0..n {
             if i % 65536 == 0 && stop() {
                 return Err(Error::Cancelled);
@@ -115,7 +118,13 @@ pub fn route(
             if !dem[i].is_finite() {
                 continue;
             }
-            if i % w == 0 || i % w == w - 1 || i / w == 0 || i / w == h - 1 {
+            if i % w == 0
+                || i % w == w - 1
+                || i / w == 0
+                || i / w == h - 1
+                || (p.nodata_drains
+                    && (0..8).any(|d| neighbor(i, w, h, d).is_some_and(|j| !dem[j].is_finite())))
+            {
                 seen[i] = true;
                 heap.push(Entry {
                     z: dem[i],
@@ -242,6 +251,36 @@ pub fn route(
         max_fill_m: max_fill,
     })
 }
+/// Cells whose D8 path in a [`route`] result reaches `pour`, inclusive. NoData is false.
+pub fn watershed(g: Grid, q: &ResultGrid, pour: usize) -> Result<Vec<bool>, Error> {
+    let (w, h) = (g.width as usize, g.height as usize);
+    let n = w.checked_mul(h).ok_or(Error::Limit)?;
+    if q.direction.len() != n || pour >= n || q.direction[pour] == 255 {
+        return Err(Error::Invalid);
+    }
+    // 0 unknown, 1 drains to the pour cell, 2 does not. Resolved paths are memoised.
+    let mut state = vec![0u8; n];
+    state[pour] = 1;
+    let mut path = Vec::new();
+    for start in 0..n {
+        let mut i = start;
+        while state[i] == 0 {
+            path.push(i);
+            if path.len() > n {
+                return Err(Error::Cycle);
+            }
+            match q.direction[i] {
+                254 | 255 => state[i] = 2,
+                d => i = neighbor(i, w, h, usize::from(d)).ok_or(Error::Invalid)?,
+            }
+        }
+        let resolved = state[i];
+        for k in path.drain(..) {
+            state[k] = resolved;
+        }
+    }
+    Ok(state.into_iter().map(|s| s == 1).collect())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,6 +299,7 @@ mod tests {
             max_cells: 9,
             max_work_bytes: 8192,
             max_fill_m: 10.,
+            nodata_drains: false,
         }
     }
     #[test]
@@ -323,5 +363,22 @@ mod tests {
         assert_eq!(q.direction[4], 254);
         assert_eq!(q.accumulation[4], 9);
         assert_eq!(q.outlets, 1);
+        assert!(watershed(g(), &q, 4).unwrap().iter().all(|v| *v));
+        let corner = watershed(g(), &q, 0).unwrap();
+        assert_eq!(corner.iter().filter(|v| **v).count(), 1);
+        assert!(corner[0]);
+        assert_eq!(watershed(g(), &q, 9).unwrap_err(), Error::Invalid);
+    }
+    #[test]
+    fn nodata_may_drain_a_clipped_island() {
+        let mut z = [f32::NAN; 9];
+        z[4] = 1.;
+        let policy = Policy {
+            nodata_drains: true,
+            ..p()
+        };
+        let q = route(g(), &z, policy, || false).unwrap();
+        assert_eq!((q.outlets, q.direction[4], q.accumulation[4]), (1, 254, 1));
+        assert!(!watershed(g(), &q, 4).unwrap()[0]);
     }
 }
