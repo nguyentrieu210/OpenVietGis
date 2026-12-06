@@ -121,3 +121,34 @@ export function hasSegmentLock(lock:SegmentLock){return !!(lock.distance.trim()|
 
 export type SketchMode="distance"|"area"|"point"|"line"|"polygon";
 export function sketchGeometry(mode:SketchMode,points:XY[]):Geometry|null{if(mode==="point")return points[0]?{type:"Point",coordinates:points[0]}:null;if(mode==="line"||mode==="distance")return points.length>=2?{type:"LineString",coordinates:points}:null;return points.length>=3?{type:"Polygon",coordinates:[points[0]![0]===points.at(-1)![0]&&points[0]![1]===points.at(-1)![1]?points:[...points,points[0]!]]}:null}
+
+/** Every edge path of a geometry: line parts and polygon rings (closed). */
+export function geometryPaths(g:Geometry):XY[][]{
+ const xy=(line:number[][])=>line.map(p=>[p[0]!,p[1]!] as XY);
+ if(g.type==="LineString")return [xy(g.coordinates)];
+ if(g.type==="MultiLineString"||g.type==="Polygon")return g.coordinates.map(xy);
+ if(g.type==="MultiPolygon")return g.coordinates.flatMap(rings=>rings.map(xy));
+ if(g.type==="GeometryCollection")return g.geometries.flatMap(geometryPaths);
+ return [];
+}
+
+/** Trace: vertices of an existing edge strictly between two clicks lying on it (within tol, in
+ * coordinate units). Rings may go either way round; the shortest traced run over all paths wins.
+ * null when no path passes near both clicks. */
+export function tracePath(paths:readonly (readonly XY[])[],a:XY,b:XY,tol:number):XY[]|null{
+ const d=(p:XY,q:XY)=>Math.hypot(p[0]-q[0],p[1]-q[1]),eps=tol/100;
+ const locate=(path:readonly XY[],p:XY)=>{let best:{s:number;d:number}|null=null;for(let i=0;i+1<path.length;i++){const u=path[i]!,v=path[i+1]!,dx=v[0]-u[0],dy=v[1]-u[1],l=dx*dx+dy*dy,t=l?Math.max(0,Math.min(1,((p[0]-u[0])*dx+(p[1]-u[1])*dy)/l)):0,dist=d(p,[u[0]+t*dx,u[1]+t*dy]);if(dist<=tol&&(!best||dist<best.d))best={s:i+t,d:dist}}return best};
+ let best:{run:XY[];length:number}|null=null;
+ for(const path of paths){
+  const pa=locate(path,a),pb=locate(path,b);if(!pa||!pb)continue;
+  const n=path.length-1,closed=n>=3&&path[0]![0]===path[n]![0]&&path[0]![1]===path[n]![1];
+  const between=(lo:number,hi:number)=>{const out:XY[]=[];for(let k=Math.floor(lo)+1;k<hi;k++)out.push(path[k]!);return out};
+  const forward=(from:number,to:number)=>from<=to?between(from,to):[...between(from,n),path[0]!,...between(0,to)];
+  const runs=closed?[forward(pa.s,pb.s),forward(pb.s,pa.s).reverse()]:[pa.s<=pb.s?between(pa.s,pb.s):between(pb.s,pa.s).reverse()];
+  for(const raw of runs){
+   const run=raw.filter(p=>d(p,a)>eps&&d(p,b)>eps),pts=[a,...run,b],length=pts.reduce((sum,p,i)=>i?sum+d(pts[i-1]!,p):0,0);
+   if(!best||length<best.length)best={run,length};
+  }
+ }
+ return best?.run??null;
+}

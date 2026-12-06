@@ -153,7 +153,7 @@ async fn export_integration_layer(
 
     if !matches!(
         format.as_str(),
-        "geopackage" | "geojson" | "postgis_sql" | "dxf"
+        "geopackage" | "geojson" | "postgis_sql" | "dxf" | "flatgeobuf" | "geoparquet"
     ) || scope_area.len() > 200
         || scope_route.len() > 500
         || !route_distance_m.is_finite()
@@ -233,8 +233,10 @@ async fn export_integration_layer(
         .into());
     }
 
+    // GeoParquet, like RFC 7946 GeoJSON, is exported as WGS 84 longitude/latitude.
+    let wgs84_only = matches!(format.as_str(), "geojson" | "geoparquet");
     let mut output_crs_code = stored_crs_code;
-    if format == "geojson" && stored_crs_code == 3857 {
+    if wgs84_only && stored_crs_code == 3857 {
         output_crs_code = 4326;
     }
     if format == "dxf" && stored_crs_code == 4326 {
@@ -245,6 +247,13 @@ async fn export_integration_layer(
         return Err(EditError::detail(
             422,
             "GeoJSON export requires EPSG:4326 or EPSG:3857; use geopackage or postgis_sql to preserve native EPSG coordinates without unverified reprojection.",
+        )
+        .into());
+    }
+    if format == "geoparquet" && output_crs_code != 4326 {
+        return Err(EditError::detail(
+            422,
+            "GeoParquet export requires EPSG:4326 or EPSG:3857; use geopackage or flatgeobuf to preserve native EPSG coordinates without unverified reprojection.",
         )
         .into());
     }

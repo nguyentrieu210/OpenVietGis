@@ -1,6 +1,6 @@
 use super::codec::{
-    extent_value, is_feature_id, normalize_encoding, Field, Finding, MAX_TRANSFER_FEATURES,
-    SUPPORTED_CRS,
+    extent_value, is_feature_id, normalize_encoding, supported_crs, Field, Finding,
+    MAX_TRANSFER_FEATURES,
 };
 use super::inspection_file::{Error, InputError, Request};
 use serde_json::{json, Map, Value};
@@ -8,71 +8,15 @@ use std::{collections::HashSet, io::Write, path::Path};
 mod archive;
 mod dbf;
 mod geometry;
-pub(crate) use archive::unpack_with_limits;
+pub(crate) use archive::{unpack_with_limits, PROFILE};
 pub(crate) use dbf::RawTable;
 pub(crate) use geometry::{header as shape_header, next_record};
 #[cfg(test)]
 mod tests;
 
-fn projection(raw: &[u8]) -> Option<i32> {
-    let decoded = String::from_utf8_lossy(raw);
-    let text = decoded.trim();
-    if let Some(t) = text
-        .strip_suffix(']')
-        .and_then(|t| t.trim_end().strip_suffix(']'))
-    {
-        for (marker, quoted) in [("AUTHORITY[\"EPSG\"", true), ("ID[\"EPSG\"", false)] {
-            let Some((_, suffix)) = t.rsplit_once(marker) else {
-                continue;
-            };
-            let Some(raw) = suffix.trim_start().strip_prefix(',') else {
-                continue;
-            };
-            let code = if quoted {
-                raw.trim_start()
-                    .strip_prefix('"')
-                    .and_then(|v| v.strip_suffix('"'))
-            } else {
-                Some(raw.trim_start())
-            };
-            if let Some(code) =
-                code.filter(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()))
-            {
-                return code.parse().ok().filter(|n| SUPPORTED_CRS.contains(n));
-            }
-        }
-    }
-    let upper = text.to_ascii_uppercase();
-    if upper.starts_with("GEOGCS[") {
-        if ["\"WGS_1984\"", "\"GCS_WGS_1984\"", "\"WGS 84\""]
-            .iter()
-            .any(|s| upper.contains(s))
-            && (upper.contains("DATUM[\"WGS_1984\"") || upper.contains("DATUM[\"D_WGS_1984\""))
-        {
-            return Some(4326);
-        }
-        if upper.contains("VIETNAM_2000") {
-            return Some(4756);
-        }
-    }
-    if upper.starts_with("PROJCS[") {
-        if upper.contains("PSEUDO-MERCATOR") || upper.contains("MERCATOR_AUXILIARY_SPHERE") {
-            return Some(3857);
-        }
-        let flat = upper.replace(' ', "");
-        if [
-            "VIETNAM_2000",
-            "PARAMETER[\"CENTRAL_MERIDIAN\",107.75]",
-            "PARAMETER[\"SCALE_FACTOR\",0.9999]",
-            "PARAMETER[\"FALSE_EASTING\",500000]",
-        ]
-        .iter()
-        .all(|s| flat.contains(s))
-        {
-            return Some(5899);
-        }
-    }
-    None
+/// `.prj` EPSG code restricted to the supported import CRS (also used for GeoPackage custom SRS).
+pub(super) fn projection(raw: &[u8]) -> Option<i32> {
+    ovg_formats::shp::prj_epsg(raw).filter(|n| supported_crs(*n))
 }
 
 struct Member<'a> {

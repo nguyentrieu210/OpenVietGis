@@ -1,8 +1,9 @@
 import {ImageMarker} from "../georeference/ImageMarker";
 import PhotoReferenceTable from "./PhotoReferenceTable";
-import {reference,validPhotoFrame} from "./photoSurveyBook";
+import {geographicFrame,reference,validPhotoFrame} from "./photoSurveyBook";
+import {defaultForm,draftGcps,georefRequest,supportedGcpCrs} from "./photo/georef";
 import {useEffect,useImperativeHandle,useMemo,useRef,useState,type Ref} from "react";
-import {desktop,type PhotoCamera,type PhotoSparseReceipt,type PhotoGcpDraft} from "../platform/desktop";
+import {desktop,photoGeoref,type GeorefSuggestion,type PhotoCamera,type PhotoSparseReceipt,type PhotoGcpDraft} from "../platform/desktop";
 import type {StudioDocumentLifecycle} from "./StudioShell";
 type Mark={id:string;role:"control"|"checkpoint";target:[number,number,number];sigma_m:number;images:{view_id:number;pixel:[number,number];sigma_px:number}[]};
 export type PhotoMarkReview={openMark:(id:string,role:Mark["role"])=>string};
@@ -10,6 +11,7 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle,review
  const [cameras,setCameras]=useState<PhotoCamera[]>([]),[view,setView]=useState(0),[url,setUrl]=useState(""),[error,setError]=useState("");
  const [marks,setMarks]=useState<Mark[]>([]),[selected,setSelected]=useState(0),[epsg,setEpsg]=useState(""),[datum,setDatum]=useState("");
  const [threshold,setThreshold]=useState("0.1");
+ const [suggested,setSuggested]=useState<GeorefSuggestion[]>([]),[suggesting,setSuggesting]=useState(false);
  const [loaded,setLoaded]=useState(false),[saving,setSaving]=useState(false),[saved,setSaved]=useState(""),[draftStatus,setDraftStatus]=useState("");
  const draft:PhotoGcpDraft={version:1,model_sha256:sparse.model_sha256,epsg,datum,threshold,marks:marks.map(m=>({...m,target:m.target.map(n=>Number.isFinite(n)?n:null) as [number|null,number|null,number|null],sigma_m:Number.isFinite(m.sigma_m)?m.sigma_m:null}))};
  const serialize=(d:PhotoGcpDraft)=>JSON.stringify({version:d.version,model_sha256:d.model_sha256,epsg:d.epsg,datum:d.datum,threshold:d.threshold,marks:d.marks.map(m=>({id:m.id,role:m.role,target:m.target,sigma_m:m.sigma_m,images:m.images.map(i=>({view_id:i.view_id,pixel:i.pixel,sigma_px:i.sigma_px}))}))});
@@ -36,6 +38,9 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle,review
  const mark=marks[selected];
  const camera=cameras.find(c=>c.id===view);
  const obs=mark?.images.find(image=>image.view_id===view);
+ // Suggested pixel for the selected point on this image, from the model (never auto-placed).
+ const hints=suggested.find(s=>s.id===mark?.id)?.images??[];
+ const hint=obs?undefined:hints.find(i=>i.view_id===view);
  const observed=new Set(mark?.images.map(image=>image.view_id));
  const visible=cameras.filter(c=>c.name.toLowerCase().includes(query.toLowerCase())&&(!observedOnly||observed.has(c.id)));
  const index=visible.findIndex(c=>c.id===view);
@@ -45,6 +50,16 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle,review
  useEffect(()=>{let live=true;let object="";setUrl("");if(view)desktop.photoCameraImage(handle,sparse.job_id,view).then(b=>{if(live){object=URL.createObjectURL(new Blob([new Uint8Array(b)],{type:"image/jpeg"}));setUrl(object)}}).catch(e=>{if(live)setError(String(e))});return()=>{live=false;if(object)URL.revokeObjectURL(object)}},[handle,sparse.job_id,view]);
 
  const update=(patch:Partial<Mark>)=>setMarks(v=>v.map((m,i)=>i===selected?{...m,...patch}:m));
+ const suggest=async()=>{
+  if(!supportedGcpCrs(epsg)){setError("Chọn hệ tọa độ GCP được hỗ trợ (UTM, VN-2000 hoặc WGS 84) trước khi tính gợi ý.");return}
+  setSuggesting(true);setError("");
+  try{
+   const s=await photoGeoref.suggest(handle,sparse.job_id,georefRequest(defaultForm(Number(epsg)),draftGcps(draft.marks).gcps));
+   setSuggested(s);
+   const n=s.find(v=>v.id===mark?.id)?.images.length??0;
+   setDraftStatus(mark?"Có "+n+" ảnh gợi ý cho "+mark.id+". Chọn dấu gợi ý rồi chỉnh bằng phím mũi tên.":"Đã tính gợi ý.");
+  }catch(e){setError(String(e))}finally{setSuggesting(false)}
+ };
  const place=(x:number,y:number)=>{
   if(!loaded||saving||!camera||!mark)return;
   const pixel:[number,number]=[Math.max(0,Math.min(camera.width-1,x)),Math.max(0,Math.min(camera.height-1,y))];
@@ -86,7 +101,7 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle,review
  if(!(Number(threshold)>0&&Number(threshold)<=10))result.push({message:"Nhập ngưỡng lớn hơn 0 và tối đa 10 m."});
  marks.forEach((m,index)=>{
   const name=m.id||"Điểm "+(index+1);
-  try{reference(m.id,m.role,...m.target,m.sigma_m,name)}catch(e){result.push({message:(e as Error).message,index});}
+  try{reference(m.id,m.role,...m.target,m.sigma_m,name,geographicFrame(epsg))}catch(e){result.push({message:(e as Error).message,index});}
   if(ids.has(m.id))result.push({message:name+" · Trùng mã điểm.",index});
   ids.add(m.id);
   if(m.images.length<3){
@@ -120,7 +135,7 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle,review
  return <><button type="button" onClick={()=>dialog.current?.showModal()}>Mở trình xem ảnh và GCP</button>
  <dialog ref={dialog} className="studio-survey-dialog" aria-label="Trình xem ảnh khảo sát">
  <header className="studio-survey-header"><strong>Ảnh khảo sát · GCP</strong><span>{cameras.length} ảnh đã tái dựng · {dirty?"Chưa lưu":draftStatus}</span><button disabled={!loaded||saving||!dirty} onClick={()=>void saveDraft()}>{saving?"Đang lưu…":"Lưu bản nháp"}</button><button disabled={!loaded||saving||!dirty} onClick={discardDraft}>Bỏ thay đổi</button><button onClick={()=>dialog.current?.close()}>Đóng</button></header>
- <div className="studio-survey-body"><aside className="studio-survey-list"><h3>Ảnh khảo sát</h3><input aria-label="Tìm tên ảnh" placeholder="Tìm ảnh…" value={query} onChange={e=>setQuery(e.target.value)}/><label className="studio-observed-filter"><input type="checkbox" disabled={!mark} checked={observedOnly} onChange={e=>setObservedOnly(e.target.checked)}/> Chỉ ảnh đã đánh dấu {mark?.id}</label><div className="studio-survey-camera-list">{!visible.length&&<p>Không có ảnh phù hợp.</p>}{visible.map(c=><button key={c.id} aria-pressed={c.id===view} onClick={()=>choose(c.id)}><strong>{c.name}</strong><small>{observed.has(c.id)?"✓ "+mark?.id+" · ":""}{c.width} × {c.height} px</small></button>)}</div></aside>
+ <div className="studio-survey-body"><aside className="studio-survey-list"><h3>Ảnh khảo sát</h3><input aria-label="Tìm tên ảnh" placeholder="Tìm ảnh…" value={query} onChange={e=>setQuery(e.target.value)}/><label className="studio-observed-filter"><input type="checkbox" disabled={!mark} checked={observedOnly} onChange={e=>setObservedOnly(e.target.checked)}/> Chỉ ảnh đã đánh dấu {mark?.id}</label><div className="studio-survey-camera-list">{!visible.length&&<p>Không có ảnh phù hợp.</p>}{visible.map(c=><button key={c.id} aria-pressed={c.id===view} onClick={()=>choose(c.id)}><strong>{c.name}</strong><small>{observed.has(c.id)?"✓ "+mark?.id+" · ":hints.some(i=>i.view_id===c.id)?"Gợi ý "+mark?.id+" · ":""}{c.width} × {c.height} px</small></button>)}</div></aside>
  <div className="studio-survey-image"><div className="studio-survey-tools" role="toolbar" aria-label="Điều hướng ảnh"><button disabled={index<=0} onClick={()=>step(-1)}>Ảnh trước</button><button disabled={!visible.length||index>=visible.length-1} onClick={()=>step(1)}>Ảnh sau</button><button disabled={zoom<=1} onClick={()=>setZoom(v=>Math.max(1,v/1.5))}>Thu nhỏ</button><button disabled={zoom>=8} onClick={()=>setZoom(v=>Math.min(8,v*1.5))}>Phóng to</button><button onClick={()=>setZoom(1)}>Vừa chiều rộng</button><span>{Math.round(zoom*100)}% · {camera?.name??"Chưa chọn ảnh"}</span></div>
  <div className="studio-survey-canvas">
  {url&&camera&&<div className="studio-survey-frame" style={{width:zoom*100+"%"}}><img src={url} alt="Ảnh đã khử méo" style={{display:"block",width:"100%",height:"auto",cursor:mark?"crosshair":"default"}} onClick={e=>{if(!loaded||saving||!mark||!e.currentTarget.complete||e.currentTarget.naturalWidth<1)return;const r=e.currentTarget.getBoundingClientRect();if(!r.width||!r.height)return;place((e.clientX-r.left)*camera.width/r.width,(e.clientY-r.top)*camera.height/r.height)}}/>
@@ -130,7 +145,7 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle,review
   return <ImageMarker key={i} label={point.id} name={role+" "+point.id+" trên ảnh"} active={selected===i}
    disabled={!loaded||saving} left={picked.pixel[0]/camera.width*100} top={picked.pixel[1]/camera.height*100}
    select={()=>setSelected(i)} nudge={(dx,dy)=>place(picked.pixel[0]+dx,picked.pixel[1]+dy)}/>;
- })}</div>}
+ })}{hint&&<button type="button" className="studio-suggested-mark" disabled={!loaded||saving} style={{left:hint.pixel[0]/camera.width*100+"%",top:hint.pixel[1]/camera.height*100+"%"}} aria-label={"Vị trí gợi ý của "+mark?.id+": chọn để đặt dấu"} onClick={()=>place(hint.pixel[0],hint.pixel[1])}>+</button>}</div>}
 {!url&&<p role="status">Chọn ảnh đã tái dựng để xem.</p>}</div></div>
  <aside className="studio-survey-control"><h3>Điểm đo trên ảnh</h3><fieldset disabled={!loaded||saving} className="studio-gcp-fields"> <p>Chọn một điểm rồi đánh dấu cùng vị trí trên ít nhất 3 ảnh.</p><details><summary>Hệ tọa độ và ngưỡng kiểm tra</summary>
  <p>Nhập mã WGS 84 / UTM và mốc cao độ ghi trong sổ đo. Nếu sổ dùng hệ cục bộ, cần chuyển tọa độ sang hệ UTM đã xác định trước khi nhập.</p>
@@ -143,6 +158,7 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle,review
   merged.push(...Array.from(imported.values(),r=>({...r,images:[]})));
   setMarks(merged);setSelected(merged.findIndex(m=>m.id===rows[0].id));setObservedOnly(false);
  }}/>
+ <button type="button" disabled={suggesting||!marks.length} onClick={()=>void suggest()}>{suggesting?"Đang tính gợi ý…":"Gợi ý vị trí trên ảnh"}</button>
  <button disabled={marks.length>=512} onClick={()=>{let n=marks.length+1;while(marks.some(m=>m.id==="P"+n))n++;setSelected(marks.length);setObservedOnly(false);setMarks(v=>[...v,{id:"P"+n,role:"control",target:[NaN,NaN,NaN],sigma_m:0.03,images:[]}])}}>Thêm điểm</button>
  <select ref={markerSelect} aria-label="Điểm đang sửa" value={selected} onChange={e=>setSelected(Number(e.target.value))}>{marks.map((m,i)=><option key={i} value={i}>{m.id} · {m.images.length} ảnh</option>)}</select>
  {mark&&<div><section className="studio-photo-observation" aria-label="Phép đo trên ảnh">
@@ -151,7 +167,7 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle,review
  {obs?<><output aria-label="Vị trí trên ảnh">X {obs.pixel[0].toFixed(2)} · Y {obs.pixel[1].toFixed(2)} px</output>
  <small>Chọn dấu trên ảnh. Dùng phím mũi tên để dịch 1 px, giữ Shift để dịch 10 px.</small>
  <button type="button" onClick={removeObservation}>Bỏ dấu trên ảnh này</button></>:
- <button type="button" disabled={!url||!camera} onClick={()=>{if(camera)place((camera.width-1)/2,(camera.height-1)/2)}}>Đặt dấu tại tâm ảnh</button>}
+ <button type="button" disabled={!url||!camera} onClick={()=>{if(camera)place((camera.width-1)/2,(camera.height-1)/2)}}>Đặt dấu tại tâm ảnh</button>}{!obs&&hint&&<button type="button" onClick={()=>place(hint.pixel[0],hint.pixel[1])}>Đặt dấu tại vị trí gợi ý</button>}
  </section><label>ID <input value={mark.id} onChange={e=>update({id:e.target.value})}/></label><label>Vai trò <select value={mark.role} onChange={e=>update({role:e.target.value as Mark["role"]})}><option value="control">Khống chế</option><option value="checkpoint">Kiểm tra độc lập</option></select></label>
  {(["E","N","Z"] as const).map((k,i)=><label key={k}>{k} <input type="number" step="any" value={Number.isFinite(mark.target[i])?mark.target[i]:""} onChange={e=>{const t=[...mark.target] as Mark["target"];t[i]=e.target.value===""?NaN:Number(e.target.value);update({target:t})}}/></label>)}
  <label>Sigma (m) <input type="number" step="0.01" value={mark.sigma_m} onChange={e=>update({sigma_m:Number(e.target.value)})}/></label>

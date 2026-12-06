@@ -10,12 +10,13 @@ fn bad() -> AppError {
         "invalid or unsupported preview input",
     )
 }
-#[derive(Clone, Copy, Deserialize)]
+/// One observation in planar coordinates (also the input of the SPEC 095 processing grids).
+#[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Sample {
-    x: f64,
-    y: f64,
-    value: f64,
+pub struct Sample {
+    pub x: f64,
+    pub y: f64,
+    pub value: f64,
 }
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -131,10 +132,15 @@ fn distance(x: f64, y: f64, a: f64, b: f64) -> f64 {
     (x - a).hypot(y - b)
 }
 fn valid_samples(s: &[Sample]) -> bool {
-    (2..=128).contains(&s.len())
-        && s.iter().all(|p| {
-            bounded(p.x, 30_000_000.) && bounded(p.y, 30_000_000.) && bounded(p.value, 1e9)
-        })
+    (2..=128).contains(&s.len()) && bounded_samples(s)
+}
+fn bounded_samples(s: &[Sample]) -> bool {
+    s.iter()
+        .all(|p| bounded(p.x, 30_000_000.) && bounded(p.y, 30_000_000.) && bounded(p.value, 1e9))
+}
+/// Duplicate positions make observations ambiguous and leak into leave-one-out checks.
+fn distinct(s: &[Sample]) -> bool {
+    (0..s.len()).all(|i| (i + 1..s.len()).all(|j| s[i].x != s[j].x || s[i].y != s[j].y))
 }
 fn route(n: usize, edges: Vec<Edge>, start: usize, end: usize) -> Result<Value, AppError> {
     if !(1..=256).contains(&n) || start >= n || end >= n || edges.len() > 1024 {
@@ -626,14 +632,8 @@ fn idw(crs: u32, s: Vec<Sample>, targets: Vec<Point>, power: f64) -> Result<Valu
     {
         return Err(bad());
     }
-    // Reject duplicate sample positions: prevents ambiguous observations and
-    // artificial leakage in leave-one-out cross-validation.
-    for i in 0..s.len() {
-        for j in i + 1..s.len() {
-            if s[i].x == s[j].x && s[i].y == s[j].y {
-                return Err(bad());
-            }
-        }
+    if !distinct(&s) {
+        return Err(bad());
     }
     let values = targets
         .iter()
@@ -904,12 +904,8 @@ fn kriging(
     {
         return Err(bad());
     }
-    for i in 0..s.len() {
-        for j in i + 1..s.len() {
-            if s[i].x == s[j].x && s[i].y == s[j].y {
-                return Err(bad());
-            }
-        }
+    if !distinct(&s) {
+        return Err(bad());
     }
     let predict = kriging_predictor(&s, range, sill, nugget)?;
     let predictions = targets
@@ -1015,14 +1011,22 @@ fn kriging_predictor(
 // Deterministic bounded exponential semivariogram fit. Pairwise squared
 // residuals are descriptive, not independent likelihood observations.
 fn fit_variogram(s: &[Sample]) -> Result<(f64, f64, f64, f64), AppError> {
-    if s.len() < 6 || s.len() > 32 || !valid_samples(s) {
+    if s.len() > 32 || !valid_samples(s) {
+        return Err(bad());
+    }
+    fit_exponential(s, 1.)
+}
+/// `metres_per_unit` puts the 1 mm pair floor and the 10 000 km range cap in layer units.
+fn fit_exponential(s: &[Sample], metres_per_unit: f64) -> Result<(f64, f64, f64, f64), AppError> {
+    let (floor, cap) = (0.001 / metres_per_unit, 1e7 / metres_per_unit);
+    if s.len() < 6 {
         return Err(bad());
     }
     let mut pairs = Vec::new();
     for i in 0..s.len() {
         for j in i + 1..s.len() {
             let d = distance(s[i].x, s[i].y, s[j].x, s[j].y);
-            if d < 0.001 {
+            if d < floor {
                 return Err(bad());
             }
             pairs.push((d, 0.5 * (s[i].value - s[j].value).powi(2)));
@@ -1038,8 +1042,8 @@ fn fit_variogram(s: &[Sample]) -> Result<(f64, f64, f64, f64), AppError> {
     if mean < 1e-12 {
         return Err(bad());
     }
-    let lo = (min / 3.).max(0.001);
-    let hi = (max * 3.).min(1e7);
+    let lo = (min / 3.).max(floor);
+    let hi = (max * 3.).min(cap);
     if hi <= lo {
         return Err(bad());
     }
@@ -1157,6 +1161,93 @@ fn kriging_surface(
         "model":{"covariance":"exponential","range":range,"partial_sill":sill,"nugget":nugget,"parameter_source":"bounded_pairwise_least_squares","fit_rmse_semivariance":mse.sqrt()},
         "holdout":holdout,"variance_basis":"latent_field_conditional_on_fitted_model","grid":{"width":width,"height":height,"bounds":bounds,"pixel_size":[dx,dy],"row_order":"north_to_south","pixel_registration":"area","values":values,"model_variance":variances},"effect":"preview_only"}),
     )
+}
+/// SPEC 095 processing bounds for the promoted estimators (the preview keeps 128/32 samples).
+pub const MAX_IDW_SAMPLES: usize = 5000;
+pub const MAX_KRIGING_SAMPLES: usize = 256;
+/// Largest |value| of a processing sample (the preview keeps 1e9): prices in VND fit, and
+/// kriging variances (value²) still fit the 38-digit decimal output fields.
+const MAX_SAMPLE_VALUE: f64 = 1e15;
+fn invalid_samples(message: String) -> AppError {
+    AppError::validation("INVALID_PARAMETERS", message)
+}
+/// Processing sample checks, each refusal naming its cause.
+fn check_samples(tool: &str, s: &[Sample], min: usize, max: usize) -> Result<(), AppError> {
+    let cause = if !(min..=max).contains(&s.len()) {
+        format!(
+            "{tool} needs {min} to {max} numeric samples, found {}",
+            s.len()
+        )
+    } else if s.iter().any(|p| !bounded(p.value, MAX_SAMPLE_VALUE)) {
+        format!("{tool} sample values must be between -1e15 and 1e15")
+    } else if s
+        .iter()
+        .any(|p| !bounded(p.x, 30_000_000.) || !bounded(p.y, 30_000_000.))
+    {
+        format!("{tool} sample positions must be within 3e7 layer units of the origin")
+    } else if !distinct(s) {
+        format!("{tool} needs samples at distinct positions; two share one")
+    } else {
+        return Ok(());
+    };
+    Err(invalid_samples(cause))
+}
+/// IDW (the preview estimator) at each `[x, y]` target, for processing grids in layer units.
+pub fn idw_values(
+    samples: &[Sample],
+    targets: &[[f64; 2]],
+    power: f64,
+) -> Result<Vec<f64>, AppError> {
+    check_samples("idw", samples, 2, MAX_IDW_SAMPLES)?;
+    if !(0.5..=4.).contains(&power) {
+        return Err(invalid_samples(
+            "idw power must be between 0.5 and 4".into(),
+        ));
+    }
+    targets
+        .iter()
+        .map(|t| estimate(samples, t[0], t[1], power, None))
+        .collect()
+}
+/// Ordinary kriging with the preview's fitted exponential variogram: `(value, model variance)`.
+/// `metres_per_unit` scales the fit's metre bounds to the layer CRS (degrees for EPSG:4326).
+pub fn kriging_values(
+    samples: &[Sample],
+    targets: &[[f64; 2]],
+    metres_per_unit: f64,
+) -> Result<Vec<(f64, f64)>, AppError> {
+    check_samples("kriging", samples, 6, MAX_KRIGING_SAMPLES)?;
+    // Fit on values scaled to a unit spread so the fit's absolute bounds hold at any magnitude;
+    // the weights depend only on range and sill share, so predict with the original values.
+    let (lo, hi) = samples
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p.value), hi.max(p.value))
+        });
+    let spread = if hi > lo { hi - lo } else { 1. };
+    let unit: Vec<Sample> = samples
+        .iter()
+        .map(|p| Sample {
+            value: p.value / spread,
+            ..*p
+        })
+        .collect();
+    let fitted = || -> Result<Vec<(f64, f64)>, AppError> {
+        let (range, sill, nugget, _) = fit_exponential(&unit, metres_per_unit)?;
+        let scale = spread * spread;
+        let predict = kriging_predictor(samples, range, sill * scale, nugget * scale)?;
+        targets
+            .iter()
+            .map(|t| predict(Point { x: t[0], y: t[1] }))
+            .collect()
+    };
+    fitted().map_err(|_| {
+        invalid_samples(
+            "kriging found no spatial structure to fit: samples must be at least 1 mm apart, \
+             at varied distances, and their values must vary with distance"
+                .into(),
+        )
+    })
 }
 /// Bounded draft replay, with north-clockwise grid bearing. Relative turn
 /// uses the previous segment's grid bearing, positive clockwise. Never

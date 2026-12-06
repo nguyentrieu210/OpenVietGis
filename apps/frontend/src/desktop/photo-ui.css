@@ -1,1 +1,6 @@
 .ovg-photo-workspace{color:var(--ovg-ui-ink);background:var(--ovg-ui-panel);padding:var(--ovg-ui-gap);border:1px solid var(--ovg-ui-line);border-radius:var(--ovg-ui-radius)}.ovg-photo-workspace progress{accent-color:var(--ovg-ui-primary);max-width:100%;width:100%}.ovg-photo-workspace dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--ovg-ui-field-gap)}.ovg-photo-workspace dd{margin:0;overflow-wrap:anywhere}.ovg-photo-workspace [role=alert]{color:var(--ovg-ui-danger)}
+.studio-suggested-mark{position:absolute;transform:translate(-50%,-50%);width:28px;height:28px;min-width:0;min-height:0;padding:0;border-radius:50%;display:grid;place-items:center;background:transparent;color:#ffd55b;border:2px dashed #ffd55b;box-shadow:0 0 0 1px #172a35;font-size:18px;line-height:1;z-index:1}
+.studio-suggested-mark:focus-visible{outline:3px solid white}
+.studio-georef-form{display:grid;gap:6px;border:0;padding:0;margin:0;min-width:0}
+.studio-georef-table{border-collapse:collapse;font-size:12px}.studio-georef-table th,.studio-georef-table td{padding:2px 6px;border-bottom:1px solid var(--ovg-ui-line);text-align:right;white-space:nowrap}.studio-georef-table th:first-child,.studio-georef-table td:first-child{text-align:left}
+.studio-georef-scroll{max-height:320px;overflow:auto}

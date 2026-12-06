@@ -168,6 +168,10 @@ fn renderer_non_api_references(relative: &str) -> &'static [&'static str] {
         ],
         "apps/frontend/src/TerrainEngineering.tsx" => &["import type {map as mlmap} from \"maplibre-gl\";"],
         "apps/frontend/src/LiveApp.tsx" => &["\"cập nhật nguồn maplibre\""],
+        "packages/design-tokens/workbench-color-exceptions.json" => &[
+            "\"selector\": \".maplibregl-ctrl-scale\"",
+            "\"selector\": \".qgis-map-region .maplibregl-ctrl-scale\"",
+        ],
         "packages/spatial-workspace/src/cesium3d.ts" => &[
             "import type {geographiccamera,namedmodel,selectablefootprintengine} from \"./maplibre3d\";",
             "import type {geographiccamera,namedmodel,selectablefootprintengine,sharedvector} from \"./maplibre3d\";",

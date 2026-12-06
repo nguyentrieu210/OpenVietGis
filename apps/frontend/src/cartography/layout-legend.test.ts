@@ -17,4 +17,10 @@ describe("layout legend",()=>{
   const v={...emptyLayerView,renderer:"graduated" as const,gradField:"height",gradBreaks:[1,1.5,2],gradColors:{"1":"#123456"}};
   expect(layoutLegend([l],rows,{a:v},()=>"#000000")[2]).toMatchObject({color:"#123456"});
  });
+ it("SPEC 093: legend entries carry hatch, dash and marker symbols",()=>{
+  const v={...emptyLayerView,renderer:"single" as const,fillPattern:"diagonal-cross" as const,lineDash:"dash" as const};
+  expect(layoutLegend([l],rows,{a:v},()=>"#000000")[0]).toMatchObject({text:"Zones",symbols:{fillPattern:"diagonal-cross",lineDash:"dash"}});
+  expect(layoutLegend([l],rows,{a:emptyLayerView},()=>"#000000")[0]?.symbols).toBeUndefined();
+  expect(layoutLegend([l],rows,{a:{...emptyLayerView,renderer:"heatmap" as const}},()=>"#000000")[0]?.text).toContain("bản đồ nhiệt");
+ });
 });

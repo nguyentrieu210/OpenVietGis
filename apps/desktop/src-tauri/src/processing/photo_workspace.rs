@@ -7,6 +7,7 @@ use std::{collections::BTreeSet,fs::{self,File},io::Read,path::PathBuf};
 use tauri::{Manager,State,WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
+#[path="photo_products.rs"] pub mod photo_products;
 
 #[derive(Debug,Serialize)]
 pub struct Inventory{
@@ -754,7 +755,7 @@ pub async fn desktop_photo_export_products(window:WebviewWindow,host:State<'_,Ho
  let Some(folder)=app.dialog().file().blocking_pick_folder()else{return Ok(None);};
  let parent=folder.into_path().map_err(|_|"INVALID_EXPORT")?.canonicalize().map_err(|_|"INVALID_EXPORT")?;
  let dest=parent.join(format!("OpenVietGIS-{}",product_id));
- if dest.exists()||parent.starts_with(&project){return Err("INVALID_EXPORT");}
+ if dest.exists()||parent.starts_with(project.canonicalize().map_err(|_|"INVALID_EXPORT")?){return Err("INVALID_EXPORT");}
  let stage=tempfile::Builder::new().prefix(".photo-export-").tempdir_in(&parent).map_err(|_|"STORAGE_UNAVAILABLE")?;
  let stop=||job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err();
  let g=ortho::Grid{origin_x:p.grid.origin_x,origin_y:p.grid.origin_y,gsd:p.grid.gsd,width:p.grid.width,height:p.grid.height};
@@ -936,3 +937,31 @@ mod draft_tests {
  d.marks[0].role="invalid".into();assert!(validate_draft(&d,"model").is_err());
  }
 }
+// SPEC 098 mount: verified inputs of a textured photo model; the job lives in photo_model.rs.
+pub(crate) struct ModelSource{pub grid:ovg_processing::photogrammetry::ortho::Grid,pub z:Vec<f32>,pub epsg:u16,pub vertical_datum:String,pub views:Vec<ovg_processing::photogrammetry::model_texture::View>,pub images:Vec<PathBuf>}
+pub(crate) fn model_source(project:&std::path::Path,product_id:Uuid,cancel:&AtomicBool)->Result<ModelSource,&'static str>{
+ use ovg_processing::photogrammetry::{flight,model3d,ortho};
+ use sha2::{Sha256,Digest};
+ let(root,p)=product(project,product_id)?;
+ let n=u64::from(p.grid.width)*u64::from(p.grid.height);
+ let path=root.join("dem.raw");let meta=fs::symlink_metadata(&path).map_err(|_|"INVALID_SURFACE")?;
+ if !meta.file_type().is_file()||meta.len()!=n*4{return Err("INVALID_SURFACE");}
+ let mut b=Vec::with_capacity(n as usize*4);File::open(path).map_err(|_|"INVALID_SURFACE")?.take(n*4+1).read_to_end(&mut b).map_err(|_|"INVALID_SURFACE")?;
+ if b.len()as u64!=n*4||format!("{:x}",Sha256::digest(&b))!=p.dsm_sha256{return Err("INVALID_SURFACE");}
+ let z=b.chunks_exact(4).map(|q|f32::from_le_bytes([q[0],q[1],q[2],q[3]])).collect();drop(b);
+ let aroot=alignment_path(project,p.alignment_id)?;
+ let a:AlignmentReceipt=read_json(&aroot.join("receipt.json"),ALIGNMENT_RECEIPT_LIMIT)?;
+ let q:GcpFile=read_json(&aroot.join("gcp.json"),2<<20)?;
+ if a.job_id!=p.alignment_id||a.model_sha256!=p.model_sha256||q.epsg!=p.epsg||q.vertical_datum!=p.vertical_datum{return Err("PHOTO_MODEL_MISMATCH");}
+ let sparse=sparse_receipt(project,a.sparse_id)?;
+ let sroot=project.join("photogrammetry-reconstruction").join(a.sparse_id.to_string());
+ let aligned=qualify_gcp(&sroot,&sparse,&q,cancel)?;
+ let model=flight::reopen_model(&sroot,&sparse.model_sha256,sparse.registered,cancel).map_err(|_|"PHOTO_MODEL_REOPEN_FAILED")?;
+ let(views,images)=model3d::cameras(&aligned,&model).map_err(|_|"PHOTO_MODEL_REOPEN_FAILED")?;
+ let grid=ortho::Grid{origin_x:p.grid.origin_x,origin_y:p.grid.origin_y,gsd:p.grid.gsd,width:p.grid.width,height:p.grid.height};
+ Ok(ModelSource{grid,z,epsg:p.epsg,vertical_datum:p.vertical_datum,views,images})
+}
+/// A model job must not start beside a photo job: both can need gigabytes of RAM.
+pub(crate) fn job_running()->bool{active().lock().map_or(true,|s|s.is_some())}
+#[path="photo_georef.rs"]
+pub(crate) mod georef;

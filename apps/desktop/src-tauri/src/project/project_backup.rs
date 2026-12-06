@@ -7,7 +7,8 @@ use zip::{ZipArchive,ZipWriter,write::SimpleFileOptions,CompressionMethod};
 type Result<T>=std::result::Result<T,&'static str>;
 const MAX_FILE:u64=512*1024*1024;
 const MAX_TOTAL:u64=2*1024*1024*1024;
-const MANIFEST_MAX:u64=96*1024;
+// Layer list plus the largest project state (project_state::MAX).
+const MANIFEST_MAX:u64=crate::project_state::MAX as u64+128*1024;
 #[derive(Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest{version:u32,layers:Vec<LayerInfo>,#[serde(default)]state:Option<crate::project_state::ProjectState>}
