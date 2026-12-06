@@ -148,13 +148,13 @@ impl Cad{
   serde_json::to_vec(&json!({"type":"FeatureCollection","features":rows})).map_err(|_|"INVALID_DXF")
  }
 }
-pub struct Las{ file:File,offset:u64,record:u64,count:u64,scale:[f64;3],origin:[f64;3] }
+pub struct Las{ file:tempfile::NamedTempFile,offset:u64,record:u64,count:u64,scale:[f64;3],origin:[f64;3] }
 impl Las{
- // Snapshot to private anonymous tempfile so revision cannot change externally.
+ // Snapshot to a private tempfile so revision cannot change externally; named so reader() can reopen it.
  pub fn open(path:&Path)->Result<Self>{
    let mut src=source(path)?;let size=src.metadata().map_err(|_|"STORAGE_UNAVAILABLE")?.len();
    if !(227..=MAX_FILE).contains(&size){return Err("RESOURCE_LIMIT")}
-   let mut f=tempfile::tempfile().map_err(|_|"STORAGE_UNAVAILABLE")?;
+   let mut f=tempfile::NamedTempFile::new().map_err(|_|"STORAGE_UNAVAILABLE")?;
    let copied=std::io::copy(&mut src.take(MAX_FILE+1),&mut f).map_err(|_|"STORAGE_UNAVAILABLE")?;
    if copied!=size{return Err("SOURCE_CHANGED")}f.flush().map_err(|_|"STORAGE_UNAVAILABLE")?;f.seek(SeekFrom::Start(0)).map_err(|_|"INVALID_LAS")?;
    let mut h=[0u8;227];f.read_exact(&mut h).map_err(|_|"INVALID_LAS")?;
@@ -166,8 +166,8 @@ impl Las{
    if scale.iter().any(|v|!v.is_finite()||*v<=0.)||origin.iter().any(|v|!v.is_finite()){return Err("INVALID_LAS")}
    Ok(Self{file:f,offset,record,count,scale,origin})
  }
- // Shares the snapshot cursor: callers hold the asset lock, as chunk() does.
- pub fn reader(&self)->Result<las::Reader>{let mut f=self.file.try_clone().map_err(|_|"STORAGE_UNAVAILABLE")?;f.seek(SeekFrom::Start(0)).map_err(|_|"INVALID_LAS")?;las::Reader::new(std::io::BufReader::new(f)).map_err(|_|"INVALID_LAS")}
+ // Own handle and cursor on the snapshot: usable without the asset lock and after the asset closes.
+ pub fn reader(&self)->Result<las::Reader>{let f=self.file.reopen().map_err(|_|"STORAGE_UNAVAILABLE")?;las::Reader::new(std::io::BufReader::new(f)).map_err(|_|"INVALID_LAS")}
  pub fn count(&self)->u64{self.count}
  pub fn chunk(&mut self,n:u32)->Result<Vec<u8>>{
    let start=u64::from(n)*CHUNK;if start>=self.count{return Err("INVALID_CHUNK")}
