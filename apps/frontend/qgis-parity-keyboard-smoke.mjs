@@ -674,15 +674,19 @@ try{
   const compactHeader=page.locator('.ovg-project-header[data-header-layout="compact"]');
   await expect(compactHeader).toBeVisible();
   const headerSearch=compactHeader.getByRole("button",{name:"Tìm công cụ",exact:true});
-  const headerActions=["Kết nối phần mềm","Công việc","Nhắc việc","Chat","AI Copilot","Trình duyệt / Lớp","Bảng","Hộp công cụ","Tập trung bản đồ","Chợ ứng dụng"];
+  const headerActions=["Kết nối phần mềm","Công việc","Nhắc việc","Chat","AI Copilot","Chợ ứng dụng"];
   for(const name of headerActions)await expect(compactHeader.getByRole("button",{name,exact:true})).toBeVisible();
+  // Wave 20: no dock toggles in the global header; they are registered toolbar commands, view chrome is one menu.
+  for(const name of ["Trình duyệt / Lớp","Bảng","Hộp công cụ","Tập trung bản đồ"])await expect(compactHeader.getByRole("button",{name,exact:true})).toHaveCount(0);
+  for(const name of ["Lớp & dữ liệu","Bảng thuộc tính (F6)"])await expect(page.getByRole("button",{name,exact:true})).toBeVisible();
+  await expect(compactHeader.locator(".ovg-view-menu>summary")).toBeVisible();
   await expect(headerSearch).toBeVisible();
   const headerGeometry=async()=>compactHeader.evaluate(el=>{const rect=el.getBoundingClientRect(),top=el.querySelector('#ovg-workspace-topbar'),picker=el.querySelector('.ovg-workspace-picker'),search=el.querySelector('.ovg-workbench-search-button');const nodes=[...top.querySelectorAll('.ovg-header-icon-action')].filter(n=>n.getClientRects().length);return {height:rect.height,width:rect.width,pickerY:picker.getBoundingClientRect().y,searchY:search.getBoundingClientRect().y,overflow:nodes.filter(n=>{const r=n.getBoundingClientRect();return r.left<rect.left-1||r.right>rect.right+1}).length,rows:[...new Set(nodes.map(n=>Math.round(n.getBoundingClientRect().y)))],topWidth:top.getBoundingClientRect().width};});
   const headerDesktop=await headerGeometry();console.log("COMPACT_HEADER",JSON.stringify(headerDesktop));
   assert.equal(headerDesktop.overflow,0);assert.ok(Math.abs(headerDesktop.pickerY-headerDesktop.searchY)<12,"desktop header should use one row");
   assert.ok(headerDesktop.height<=48,"desktop header must leave space for map");
   if(process.env.OVG_COMPACT_HEADER_SCREENSHOT)await compactHeader.screenshot({path:process.env.OVG_COMPACT_HEADER_SCREENSHOT,type:"jpeg",quality:84});
-  const attrs=compactHeader.getByRole("button",{name:"Bảng",exact:true});
+  const attrs=page.getByRole("button",{name:"Bảng thuộc tính (F6)",exact:true});
   const beforeTable=await attrs.getAttribute("aria-pressed");await attrs.click();await expect(attrs).toHaveAttribute("aria-pressed",beforeTable==="true"?"false":"true");await attrs.click();await expect(attrs).toHaveAttribute("aria-pressed",beforeTable);
   console.log("PASS compact header controls and one-row desktop layout");
   // Workbench chrome must resolve the same semantic tokens across every

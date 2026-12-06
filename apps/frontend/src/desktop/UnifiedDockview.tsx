@@ -13,7 +13,7 @@ const panels:PanelSpec[]=[
  {id:"data",title:"Dữ liệu và tài nguyên",render:Slot,placement:"within",referencePanel:"tools"},
  {id:"processing",title:"Processing và plugin",render:Slot,placement:"within",referencePanel:"tools"},
  {id:"cad",title:"CAD native",render:Slot,placement:"within",referencePanel:"tools"},
- {id:"scene",title:"Địa cầu 3D offline",render:Slot,placement:"right",initialWidth:460}
+ {id:"scene",title:"Địa cầu 3D offline",render:Slot,placement:"within",referencePanel:"map"}
 ];
 export default function UnifiedDockview({locked,focusPanel,...slots}:Slots&{locked:boolean;focusPanel?:PanelId}){
  // A stable device-local presentation scope keeps the authoritative renderer

@@ -103,8 +103,9 @@ try{
   await layoutAction("Gắn trái");
   assert.ok(await original.evaluate(el=>el.isConnected&&el===document.querySelector(".maplibregl-canvas")),"Studio map canvas must not remount");
   await page.keyboard.press("Escape");
-  const focusButton=page.getByRole("button",{name:"Tập trung bản đồ",exact:true});
-  await focusButton.click();await page.getByRole("button",{name:"Khôi phục khung",exact:true}).click();
+  const viewMenu=page.locator(".ovg-view-menu>summary");
+  await viewMenu.click();await page.getByRole("button",{name:"Tập trung bản đồ",exact:true}).click();
+  await viewMenu.click();await page.getByRole("button",{name:"Khôi phục khung",exact:true}).click();
   assert.ok(await original.evaluate(el=>el.isConnected&&el===document.querySelector(".maplibregl-canvas")));
   await command("MAPVIEW");
   const secondary=workbench.locator('[data-slot="comparison"] .ovg-secondary-map');

@@ -36,8 +36,7 @@ try{
  assert.equal(await work.getByRole("button",{name:/^(GIS|CAD)$/}).count(),2);
  assert.equal(await page.locator(".qgis-map-region .ovg-map-mode").count(),1);
  await page.locator("#ovg-3d-height option").filter({hasText:"Buildings · height_m"}).waitFor({state:"attached"});
- const tableToggle=page.locator(".ovg-adaptive-panel-actions").getByRole("button",{name:"Bảng",exact:true});
- await (await tableToggle.isVisible()?tableToggle:page.getByRole("button",{name:"Bảng thuộc tính",exact:true})).click();
+ await page.getByRole("button",{name:"Bảng thuộc tính (F6)",exact:true}).click();
  await page.locator(".live-table-row").first().click();
  const tree=page.getByLabel("Cây lớp",{exact:true});await tree.waitFor();
  await modes.getByRole("button",{name:"Địa cầu",exact:true}).click();
