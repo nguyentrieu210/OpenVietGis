@@ -159,6 +159,35 @@ pub fn run_parallel(
         |_, _| {},
     )
 }
+/// Parallel renderer with cancellation and actual tile progress.
+pub fn run_parallel_controlled(
+    source: &mut impl Source,
+    store: &disk_store::Store,
+    expected: u64,
+    grid_id: &str,
+    grid: ortho::Grid,
+    epsg: u16,
+    p: Policy,
+    threads: usize,
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: impl FnMut(usize, usize),
+) -> Result<ResultSummary, Error> {
+    let renderer = ortho::Renderer::new(threads).map_err(Error::Render)?;
+    run_inner(
+        source,
+        store,
+        expected,
+        grid_id,
+        grid,
+        epsg,
+        p,
+        None,
+        Some((&renderer, cancel)),
+        None,
+        || cancel.load(std::sync::atomic::Ordering::Acquire),
+        progress,
+    )
+}
 /// Experimental two-view tile seam mode. No resume key reuse with other render modes.
 /// Source must supply exactly two consistently ordered views for each halo.
 /// Local seamlines are not globally continuous across tile boundaries.
