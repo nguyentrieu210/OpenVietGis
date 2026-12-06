@@ -815,8 +815,9 @@ mod tests{
         assert_eq!(h.process(w.handle,req(json!({"x":1})),false,&cancel).unwrap_err(),"INVALID_PARAMETERS");
         let preview=h.process(w.handle,req(json!({})),false,&cancel).unwrap();
         assert_eq!(preview["count"],1);assert_eq!(preview["data"]["features"][0]["properties"]["point_count"],3);
-        assert_eq!(h.list_layers(w.handle).unwrap().len(),2);
+        assert_eq!(h.list_layers(w.handle).unwrap().len(),1);
         let done=h.process(w.handle,req(json!({})),true,&cancel).unwrap();
+        assert_eq!(h.list_layers(w.handle).unwrap().len(),2);
         let id:Uuid=serde_json::from_value(done["layer"].clone()).unwrap();
         let r=h.open_layer(w.handle,id).unwrap();
         let rows=h.attributes(r.handle,"0".into(),10,"".into()).unwrap();
