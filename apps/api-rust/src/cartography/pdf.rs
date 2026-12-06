@@ -1,7 +1,8 @@
 //! SPEC 093: vector PDF output for the print renderer. Pages receive the same drawing calls as
 //! the raster canvas, in page pixels at the export DPI; one CTM maps them to points, so lines,
 //! polygons, hatches, markers and text (embedded Noto Sans) stay vector. Pages are written one
-//! at a time, so an atlas holds one page of drawing state plus the bounded output.
+//! at a time, so an atlas holds one page of drawing state plus the bounded output. A page whose
+//! vector content would pass its share of the output limit is written as a raster image instead.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,13 +33,17 @@ pub(crate) struct PdfBook {
     kids: Vec<Ref>,
     glyphs: BTreeMap<u16, char>,
     states: BTreeMap<(u8, Blend), Ref>,
-    /// Page size in points and points per page pixel.
+    /// Page size in pixels and in points, and points per page pixel.
+    pixels: (u32, u32),
     size: (f32, f32),
     scale: f32,
+    pages: usize,
+    /// Error code once the file passes `MAX_PDF_BYTES`.
+    code: &'static str,
 }
 
 impl PdfBook {
-    pub(crate) fn new(width: u32, height: u32, dpi: u16) -> Self {
+    pub(crate) fn new(width: u32, height: u32, dpi: u16, pages: usize, code: &'static str) -> Self {
         let mut pdf = Pdf::new();
         // Transparency groups and blend modes need PDF 1.4.
         pdf.set_version(1, 4);
@@ -49,26 +54,61 @@ impl PdfBook {
             kids: Vec::new(),
             glyphs: BTreeMap::new(),
             states: BTreeMap::new(),
+            pixels: (width, height),
             size: (width as f32 * scale, height as f32 * scale),
             scale,
+            pages,
+            code,
         }
     }
 
+    /// A vector page that may use an even share of what is left of the output limit.
     pub(crate) fn page(&self) -> PdfPage {
         let mut content = Content::new();
         // Page pixels (y down) to PDF points (y up).
         content.transform([self.scale, 0.0, 0.0, -self.scale, 0.0, self.size.1]);
         content.set_line_join(LineJoinStyle::RoundJoin);
+        let pages_left = self.pages.saturating_sub(self.kids.len()).max(1);
         PdfPage {
             content,
             blend: Blend::Normal,
             glyphs: BTreeMap::new(),
             states: BTreeSet::new(),
+            budget: Some(MAX_PDF_BYTES.saturating_sub(self.pdf.len()) / pages_left),
         }
     }
 
-    /// Writes a finished page; fails with `code` once the file passes `MAX_PDF_BYTES`.
-    pub(crate) fn add(&mut self, page: PdfPage, code: &'static str) -> Result<(), AppError> {
+    /// Writes a page as one Flate RGB image, as print PDFs were before SPEC 093.
+    pub(crate) fn add_raster(&mut self, rgb: &[u8]) -> Result<(), AppError> {
+        let (id, content_id, image_id) = (self.next.bump(), self.next.bump(), self.next.bump());
+        let samples = zlib(rgb);
+        let mut image = self.pdf.image_xobject(image_id, &samples);
+        image.filter(Filter::FlateDecode);
+        image.width(self.pixels.0 as i32);
+        image.height(self.pixels.1 as i32);
+        image.color_space().device_rgb();
+        image.bits_per_component(8);
+        image.finish();
+        let mut sheet = self.pdf.page(id);
+        sheet
+            .parent(PAGES)
+            .media_box(Rect::new(0.0, 0.0, self.size.0, self.size.1))
+            .contents(content_id);
+        sheet.resources().x_objects().pair(Name(b"Im0"), image_id);
+        sheet.finish();
+        let mut content = Content::new();
+        content
+            .save_state()
+            .transform([self.size.0, 0.0, 0.0, self.size.1, 0.0, 0.0])
+            .x_object(Name(b"Im0"))
+            .restore_state();
+        self.pdf.stream(content_id, &content.finish());
+        self.kids.push(id);
+        within_limit(self.pdf.len(), self.code)
+    }
+
+    /// Writes a finished vector page; fails once the file passes `MAX_PDF_BYTES`.
+    pub(crate) fn add(&mut self, page: PdfPage) -> Result<(), AppError> {
         let id = self.next.bump();
         let content_id = self.next.bump();
         for &state in &page.states {
@@ -105,13 +145,10 @@ impl PdfBook {
         for (gid, c) in page.glyphs {
             self.glyphs.entry(gid).or_insert(c);
         }
-        if self.pdf.len() > MAX_PDF_BYTES {
-            return Err(AppError::validation(code, "PDF output exceeds 64 MiB"));
-        }
-        Ok(())
+        within_limit(self.pdf.len(), self.code)
     }
 
-    pub(crate) fn finish(mut self, title: &str) -> Vec<u8> {
+    pub(crate) fn finish(mut self, title: &str) -> Result<Vec<u8>, AppError> {
         self.pdf.catalog(CATALOG).pages(PAGES);
         self.pdf
             .pages(PAGES)
@@ -126,7 +163,9 @@ impl PdfBook {
         write_font(&mut self.pdf, &self.glyphs);
         let mut bytes = self.pdf.finish();
         bytes.push(b'\n');
-        bytes
+        // The font, ToUnicode map and xref come after the last page check.
+        within_limit(bytes.len(), self.code)?;
+        Ok(bytes)
     }
 }
 
@@ -143,6 +182,13 @@ const fn blend_mode(blend: Blend) -> BlendMode {
 
 fn state_name((alpha, blend): (u8, Blend)) -> String {
     format!("G{alpha}x{}", blend as u8)
+}
+
+fn within_limit(len: usize, code: &'static str) -> Result<(), AppError> {
+    if len > MAX_PDF_BYTES {
+        return Err(AppError::validation(code, "PDF output exceeds 64 MiB"));
+    }
+    Ok(())
 }
 
 /// Type0/CIDFontType2 Noto Sans with CID = glyph id, widths for used glyphs and a ToUnicode map
@@ -213,6 +259,8 @@ pub(crate) struct PdfPage {
     blend: Blend,
     glyphs: BTreeMap<u16, char>,
     states: BTreeSet<(u8, Blend)>,
+    /// Estimated content bytes left; `None` once spent, after which nothing more is drawn.
+    budget: Option<usize>,
 }
 
 fn rgb(color: [u8; 3]) -> [f32; 3] {
@@ -243,6 +291,20 @@ fn visible(clip: Option<[i32; 4]>, points: impl IntoIterator<Item = (f64, f64)>,
 }
 
 impl PdfPage {
+    /// True when the page ran out of budget and has to be drawn raster instead.
+    pub(crate) fn overflowed(&self) -> bool {
+        self.budget.is_none()
+    }
+
+    /// Books one primitive with `points` path points at an upper estimate of its bytes (the
+    /// q/clip/gs/Q wrapper plus coordinates); false once the page is over budget.
+    fn spend(&mut self, points: usize) -> bool {
+        self.budget = self
+            .budget
+            .and_then(|left| left.checked_sub(128 + 24 * points));
+        self.budget.is_some()
+    }
+
     /// Opens one isolated operation: clip rectangle plus alpha / blend graphics state.
     fn begin(&mut self, clip: Option<[i32; 4]>, alpha: u8) -> &mut Content {
         self.content.save_state();
@@ -314,7 +376,7 @@ fn path_points(path: &[PathOp]) -> impl Iterator<Item = (f64, f64)> + '_ {
 
 impl Surface for PdfPage {
     fn fill_rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: [u8; 3], alpha: u8) {
-        if x1 < x0 || y1 < y0 {
+        if x1 < x0 || y1 < y0 || !self.spend(2) {
             return;
         }
         self.fill_color(None, alpha, color)
@@ -332,7 +394,7 @@ impl Surface for PdfPage {
         // The raster stroke grows inward from the pixel box, so the vector path is inset by half.
         let w = width as f32;
         let (bw, bh) = ((x1 - x0 + 1) as f32 - w, (y1 - y0 + 1) as f32 - w);
-        if w <= 0.0 || bw <= 0.0 || bh <= 0.0 {
+        if w <= 0.0 || bw <= 0.0 || bh <= 0.0 || !self.spend(2) {
             return;
         }
         self.stroke_color(None, color, w)
@@ -352,7 +414,7 @@ impl Surface for PdfPage {
         clip: Option<[i32; 4]>,
     ) {
         let r = f64::from(radius) + 0.5;
-        if !visible(clip, [(cx, cy)], r) {
+        if !visible(clip, [(cx, cy)], r) || !self.spend(13) {
             return;
         }
         let content = self.fill_color(clip, alpha, color);
@@ -371,7 +433,7 @@ impl Surface for PdfPage {
         clip: Option<[i32; 4]>,
     ) {
         let r = f64::from(radius) + 0.5 - f64::from(width) / 2.0;
-        if r <= 0.0 || !visible(clip, [(cx, cy)], r + f64::from(width)) {
+        if r <= 0.0 || !visible(clip, [(cx, cy)], r + f64::from(width)) || !self.spend(13) {
             return;
         }
         let content = self.stroke_color(clip, color, width as f32);
@@ -390,7 +452,7 @@ impl Surface for PdfPage {
         width: i32,
         clip: Option<[i32; 4]>,
     ) {
-        if !visible(clip, [(x0, y0), (x1, y1)], f64::from(width)) {
+        if !visible(clip, [(x0, y0), (x1, y1)], f64::from(width)) || !self.spend(2) {
             return;
         }
         // Square caps match the raster's square brush at both ends.
@@ -409,7 +471,9 @@ impl Surface for PdfPage {
         alpha: u8,
         clip: Option<[i32; 4]>,
     ) {
-        if !visible(clip, rings.iter().flat_map(|r| r.iter().copied()), 0.0) {
+        if !visible(clip, rings.iter().flat_map(|r| r.iter().copied()), 0.0)
+            || !self.spend(rings.iter().map(|r| r.len()).sum())
+        {
             return;
         }
         let content = self.fill_color(clip, alpha, color);
@@ -441,7 +505,8 @@ impl Surface for PdfPage {
         });
         let top_left = (f64::from(x), f64::from(y));
         let bottom_right = (f64::from(end), f64::from(y) + f64::from(size) * 1.5);
-        if ids.is_empty() || !visible(clip, [top_left, bottom_right], 0.0) {
+        if ids.is_empty() || !visible(clip, [top_left, bottom_right], 0.0) || !self.spend(ids.len())
+        {
             return;
         }
         let mut bytes = Vec::with_capacity(ids.len() * 2);
@@ -453,6 +518,8 @@ impl Surface for PdfPage {
             self.glyphs.entry(gid).or_insert(c);
             bytes.extend(gid.to_be_bytes());
         }
+        // Text ignores the layer blend so labels stay legible (screen/lighten would wash them out).
+        let blend = std::mem::replace(&mut self.blend, Blend::Normal);
         // The text matrix flips glyphs back upright inside the y-down page space.
         self.fill_color(clip, 255, color)
             .begin_text()
@@ -461,6 +528,7 @@ impl Surface for PdfPage {
             .show(Str(&bytes))
             .end_text()
             .restore_state();
+        self.blend = blend;
     }
 
     fn set_blend(&mut self, blend: Blend) {
@@ -475,7 +543,10 @@ impl Surface for PdfPage {
         dash: &[f64],
         clip: Option<[i32; 4]>,
     ) {
-        if pts.len() < 2 || !visible(clip, pts.iter().copied(), f64::from(width)) {
+        if pts.len() < 2
+            || !visible(clip, pts.iter().copied(), f64::from(width))
+            || !self.spend(pts.len() + dash.len())
+        {
             return;
         }
         let w = width as f32;
@@ -493,7 +564,7 @@ impl Surface for PdfPage {
     }
 
     fn fill_path(&mut self, path: &[PathOp], color: [u8; 3], clip: Option<[i32; 4]>) {
-        if !visible(clip, path_points(path), 0.0) {
+        if !visible(clip, path_points(path), 0.0) || !self.spend(3 * path.len()) {
             return;
         }
         let content = self.fill_color(clip, 255, color);
@@ -501,7 +572,7 @@ impl Surface for PdfPage {
     }
 
     fn stroke_path(&mut self, path: &[PathOp], color: [u8; 3], width: f64, clip: Option<[i32; 4]>) {
-        if !visible(clip, path_points(path), width) {
+        if !visible(clip, path_points(path), width) || !self.spend(3 * path.len()) {
             return;
         }
         let content = self

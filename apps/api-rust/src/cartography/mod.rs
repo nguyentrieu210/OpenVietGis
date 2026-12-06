@@ -415,6 +415,39 @@ struct AtlasRequest {
 
 type AtlasPages = Vec<(String, BTreeMap<String, f64>)>;
 
+/// Every atlas page walks every layout feature, so pages × (features + vertices) is capped, like
+/// the browser atlas's pixel budget: all 500 pages fit layouts of up to 100,000 features plus
+/// vertices, and denser layouts get proportionally fewer pages.
+const ATLAS_WORK_BUDGET: u64 = renderer::ATLAS_MAX_PAGES as u64 * 100_000;
+
+fn check_atlas_work(
+    pages: usize,
+    layers: &[cartography_store::PrintLayerSnapshot],
+) -> Result<(), AppError> {
+    fn positions(value: &Value) -> u64 {
+        match value.as_array() {
+            Some(array) if array.first().is_some_and(Value::is_number) => 1,
+            Some(array) => array.iter().map(positions).sum(),
+            None => 0,
+        }
+    }
+    let per_page: u64 = layers
+        .iter()
+        .flat_map(|layer| &layer.features)
+        .map(|feature| 1 + positions(&feature.geometry["coordinates"]))
+        .sum();
+    if per_page.saturating_mul(pages as u64) > ATLAS_WORK_BUDGET {
+        return Err(AppError::validation(
+            "ATLAS_LIMIT",
+            format!(
+                "Atlas work budget exceeded: {pages} pages × {per_page} features and vertices \
+                 is over {ATLAS_WORK_BUDGET}; select fewer pages or lighter layers"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn atlas_pages(
     snapshot: &cartography_store::PrintSnapshotData,
     request: &AtlasRequest,
@@ -567,8 +600,10 @@ async fn prepare_print_manifest(
                 "Atlas requires PDF at 150 DPI",
             ));
         }
-        // Vector pages: the renderer bounds the output size instead of a pixel budget.
-        Some(atlas_pages(&snapshot, request)?)
+        // The renderer bounds the output size; the work budget bounds render time up front.
+        let pages = atlas_pages(&snapshot, request)?;
+        check_atlas_work(pages.len(), &snapshot.layers)?;
+        Some(pages)
     } else {
         None
     };
@@ -670,7 +705,7 @@ async fn prepare_print_manifest(
             "id": "rust-print-v2",
             "engine": "openvietgis-cartography",
             "font": "Noto Sans Regular 10px",
-            "pdf": "vector",
+            "pdf": "vector; pages over their size share are raster",
         },
         "layers": manifest_layers,
     });
@@ -1437,6 +1472,38 @@ mod tests {
             serde_json::from_value::<Map<String, Value>>(json!({"line_dash": "zigzag"})).unwrap();
         let error = validate_and_build_legend(StyleMode::Single, &bad, "x").unwrap_err();
         assert_eq!(error.code(), "INVALID_STYLE");
+    }
+
+    #[test]
+    fn atlas_work_budget_trades_pages_for_layer_density() {
+        let layer = |coordinates: Value| cartography_store::PrintLayerSnapshot {
+            id: Uuid::nil(),
+            name: "l".to_owned(),
+            layer_revision: 1,
+            source_id: Uuid::nil(),
+            content_revision: "a".repeat(64),
+            schema_revision: "b".repeat(64),
+            source_crs: 5899,
+            transformation_operation: None,
+            style: None,
+            style_id: None,
+            style_revision: 0,
+            style_fingerprint: None,
+            features: vec![cartography_store::PrintFeatureRow {
+                feature_id: "f".to_owned(),
+                attributes: json!({}),
+                geometry: json!({"type": "LineString", "coordinates": coordinates}),
+            }],
+        };
+        let pages = renderer::ATLAS_MAX_PAGES;
+        assert!(check_atlas_work(pages, &[layer(json!([[0, 0], [1, 1]]))]).is_ok());
+        // One feature plus 99,999 vertices is exactly the per-page share of 500 pages.
+        let full = [layer(Value::Array(vec![json!([0, 0]); 99_999]))];
+        assert!(check_atlas_work(pages, &full).is_ok());
+        let over = [layer(Value::Array(vec![json!([0, 0]); 100_000]))];
+        let error = check_atlas_work(pages, &over).unwrap_err();
+        assert_eq!(error.code(), "ATLAS_LIMIT");
+        assert!(check_atlas_work(pages - 1, &over).is_ok());
     }
 
     #[test]
