@@ -33,6 +33,8 @@ try{
   else if(p.endsWith("/effective-permissions"))body={permissions:["project.read","project.edit","project.manage"]};
   else if(p.endsWith("/areas")||p.endsWith("/routes")||p.endsWith("/rules")||p.endsWith("/buildings")){pluginCalls++;body={items:[]};}
   else if(p.endsWith("/features")){const part=p.includes("layer2")?2:1;body={context:{organization_id:org,source_id:"source"+part,layer_id:"layer"+part,project_id:pid,content_revision:layer(part).source.content_revision,schema_revision:layer(part).source.schema_revision,geometry_included:true,response_crs:{code:4326}},items:features(part),next_after_feature_id:null};}
+  // Since 4b06df4c the sync patches a committed revision chain by reading each changed feature; a 404 here reads as lost project access.
+  else if(p.includes("/features/")){const part=p.includes("layer2")?2:1,id=decodeURIComponent(p.split("/").at(-1));body={context:{organization_id:org,source_id:"source"+part,layer_id:"layer"+part,project_id:pid,content_revision:layer(part).source.content_revision,schema_revision:layer(part).source.schema_revision,geometry_included:true,response_crs:{code:4326}},feature:features(part).find(f=>f.feature_id===id)};}
   else if(p.endsWith("/collaboration/edit-locks")&&method==="GET")body={items:[]};
   else if(p.endsWith("/collaboration/edit-locks")&&method==="POST")body={ok:true};
   else if(p.endsWith("/collaboration/edit-locks/release")&&method==="POST")body={ok:true};
