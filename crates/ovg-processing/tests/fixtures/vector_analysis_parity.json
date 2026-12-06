@@ -366,6 +366,43 @@
       ]
     },
     {
+      "name": "line intersections drop touches on a shared stretch",
+      "algorithm": "line_intersections",
+      "epsg": 3857,
+      "parameters": {},
+      "input": [
+        {
+          "id": "a1",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[0,0],[2,0],[3,1]]}
+        },
+        {
+          "id": "a2",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[10,0],[12,0],[13,1]]}
+        }
+      ],
+      "overlay": [
+        {
+          "id": "b1",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[1,-1],[1,0],[3,0]]}
+        },
+        {
+          "id": "b2",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[11,-1],[11,0],[13,0],[13,2]]}
+        }
+      ],
+      "expected": [
+        {
+          "source": "a2",
+          "overlay": "b2",
+          "geometry": {"type": "Point", "coordinates": [13,1]}
+        }
+      ]
+    },
+    {
       "name": "count points including the boundary",
       "algorithm": "count_points_in_polygon",
       "epsg": 3857,
@@ -708,6 +745,72 @@
           "overlay": null,
           "values": {"cluster_id":2},
           "geometry": {"type": "Point", "coordinates": [10,11]}
+        }
+      ]
+    },
+    {
+      "name": "k-means starts like PostGIS from points in feature id order",
+      "algorithm": "kmeans",
+      "epsg": 3857,
+      "parameters": {"clusters":2},
+      "input": [
+        {
+          "id": "e",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [10,0]}
+        },
+        {
+          "id": "c",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [5,0]}
+        },
+        {
+          "id": "a",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [0,0]}
+        },
+        {
+          "id": "d",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [6,0]}
+        },
+        {
+          "id": "b",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [4,0]}
+        }
+      ],
+      "overlay": [],
+      "expected": [
+        {
+          "source": "a",
+          "overlay": null,
+          "values": {"cluster_id":1},
+          "geometry": {"type": "Point", "coordinates": [0,0]}
+        },
+        {
+          "source": "b",
+          "overlay": null,
+          "values": {"cluster_id":1},
+          "geometry": {"type": "Point", "coordinates": [4,0]}
+        },
+        {
+          "source": "c",
+          "overlay": null,
+          "values": {"cluster_id":2},
+          "geometry": {"type": "Point", "coordinates": [5,0]}
+        },
+        {
+          "source": "d",
+          "overlay": null,
+          "values": {"cluster_id":2},
+          "geometry": {"type": "Point", "coordinates": [6,0]}
+        },
+        {
+          "source": "e",
+          "overlay": null,
+          "values": {"cluster_id":2},
+          "geometry": {"type": "Point", "coordinates": [10,0]}
         }
       ]
     }
