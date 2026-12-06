@@ -1,5 +1,5 @@
-//! Stage original JPEGs without decoding whole images; trusted file-picker paths only.
-//! Fresh isolated staging directory, immutable source copy and SHA256 inventory.
+//! Register referenced JPEGs or stage a private immutable copy, without decoding full images.
+//! Trusted local file-picker paths only; the same SHA256 manifest binds both modes.
 use super::images::{self, Dimensions, Limits};
 use sha2::{Digest, Sha256};
 use std::{
@@ -44,9 +44,54 @@ pub fn stage_jpeg_controlled(
     root: &Path,
     paths: &[PathBuf],
     p: Policy,
+    cancelled: impl FnMut() -> bool,
+    progress: impl FnMut(usize, u64),
+) -> Result<Vec<Entry>, Error> {
+    register_jpeg(root, paths, p, true, cancelled, progress).map(|(entries, _)| entries)
+}
+/// Hash and stage in one streaming pass, returning the exact manifest digest.
+pub fn stage_jpeg_with_digest(
+    root: &Path,
+    paths: &[PathBuf],
+    p: Policy,
+    cancelled: impl FnMut() -> bool,
+    progress: impl FnMut(usize, u64),
+) -> Result<(Vec<Entry>, String), Error> {
+    register_jpeg(root, paths, p, true, cancelled, progress)
+}
+/// Reference-only registration: read and hash originals, store only manifest and native paths.
+/// No JPEG copies, links or permission changes. The worker later receives a private snapshot.
+pub fn reference_jpeg_controlled(
+    root: &Path,
+    paths: &[PathBuf],
+    p: Policy,
+    cancelled: impl FnMut() -> bool,
+    progress: impl FnMut(usize, u64),
+) -> Result<(Vec<Entry>, String), Error> {
+    register_jpeg(root, paths, p, false, cancelled, progress)
+}
+fn plain_file(path: &Path) -> Result<fs::Metadata, Error> {
+    let m = fs::symlink_metadata(path)?;
+    if !m.is_file() || m.file_type().is_symlink() {
+        return Err(Error::Invalid);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if m.file_attributes() & 0x400 != 0 {
+            return Err(Error::Invalid);
+        }
+    }
+    Ok(m)
+}
+fn register_jpeg(
+    root: &Path,
+    paths: &[PathBuf],
+    p: Policy,
+    copy: bool,
     mut cancelled: impl FnMut() -> bool,
     mut progress: impl FnMut(usize, u64),
-) -> Result<Vec<Entry>, Error> {
+) -> Result<(Vec<Entry>, String), Error> {
     if !root.is_absolute()
         || paths.len() < 2
         || paths.len() > p.max_files
@@ -67,10 +112,7 @@ pub fn stage_jpeg_controlled(
         if cancelled() {
             return Err(Error::Cancelled);
         }
-        let m = fs::symlink_metadata(path)?;
-        if !m.is_file() || m.file_type().is_symlink() {
-            return Err(Error::Invalid);
-        }
+        let m = plain_file(path)?;
         let path = path.canonicalize()?;
         if !seen.insert(path.clone()) {
             return Err(Error::Invalid);
@@ -96,18 +138,26 @@ pub fn stage_jpeg_controlled(
         });
     }
     fs::create_dir(root)?;
-    fs::create_dir(root.join("images"))?;
-    fs::create_dir(root.join("sparse"))?;
+    if copy {
+        fs::create_dir(root.join("images"))?;
+        fs::create_dir(root.join("sparse"))?;
+    }
     let mut copied = 0u64;
     for (i, e) in entries.iter_mut().enumerate() {
         if cancelled() {
             return Err(Error::Cancelled);
         }
         let mut src = File::open(&e.source)?;
-        let mut dst = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(root.join("images").join(&e.name))?;
+        let mut dst = if copy {
+            Some(
+                OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(root.join("images").join(&e.name))?,
+            )
+        } else {
+            None
+        };
         let mut h = Sha256::new();
         let mut n = 0u64;
         let mut b = [0u8; 64 * 1024];
@@ -124,17 +174,29 @@ pub fn stage_jpeg_controlled(
                 return Err(Error::Changed);
             }
             h.update(&b[..k]);
-            dst.write_all(&b[..k])?;
+            if let Some(dst) = dst.as_mut() {
+                dst.write_all(&b[..k])?;
+            }
             copied = copied.checked_add(k as u64).ok_or(Error::Limit)?;
             progress(i, copied);
         }
         if n != e.bytes {
             return Err(Error::Changed);
         }
-        dst.sync_all()?;
+        if let Some(dst) = dst {
+            dst.sync_all()?;
+        }
         e.sha256 = format!("{:x}", h.finalize());
         let mut header = Vec::new();
-        File::open(root.join("images").join(&e.name))?
+        let image_path = if copy {
+            root.join("images").join(&e.name)
+        } else {
+            e.source.clone()
+        };
+        if plain_file(&image_path)?.len() != e.bytes {
+            return Err(Error::Changed);
+        }
+        File::open(image_path)?
             .take(p.header.max_header_bytes as u64)
             .read_to_end(&mut header)?;
         if images::jpeg_dimensions(&header, p.header).map_err(Error::Header)? != e.dimensions {
@@ -159,40 +221,54 @@ pub fn stage_jpeg_controlled(
     if json.len() > 32 * 1024 * 1024 {
         return Err(Error::Limit);
     }
+    if !copy {
+        // The sidecar is native-only; paths never cross the WebView contract.
+        let references = entries.iter().map(|e| &e.source).collect::<Vec<_>>();
+        let paths_json = serde_json::to_vec(&references).map_err(|_| Error::Invalid)?;
+        if paths_json.len() > 8 << 20 {
+            return Err(Error::Limit);
+        }
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(root.join("source-paths.json"))?;
+        f.write_all(&paths_json)?;
+        f.sync_all()?;
+    }
+    if cancelled() {
+        return Err(Error::Cancelled);
+    }
     let mut f = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(root.join("input-manifest.json"))?;
     f.write_all(&json)?;
     f.sync_all()?;
-    Ok(entries)
+    Ok((entries, format!("{:x}", Sha256::digest(&json))))
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct StageRecord {
-    name: String,
-    sha256: String,
-    bytes: u64,
-    width: u32,
-    height: u32,
+pub(super) struct StageRecord {
+    pub(super) name: String,
+    pub(super) sha256: String,
+    pub(super) bytes: u64,
+    pub(super) width: u32,
+    pub(super) height: u32,
 }
 
-/// Verify a completed manifest before admitting a worker. Hashes establish consistency,
-/// not authorization; the trusted host must bind the manifest digest to its job record.
-pub fn verify_staged(
+pub(super) fn read_manifest(
     root: &Path,
     expected_count: u32,
     max_total_bytes: u64,
-    mut cancelled: impl FnMut() -> bool,
-) -> Result<String, Error> {
+) -> Result<(Vec<StageRecord>, String, u64), Error> {
     if !(2..=100_000).contains(&expected_count) || max_total_bytes == 0 {
         return Err(Error::Invalid);
     }
     let p = root.join("input-manifest.json");
-    let meta = fs::symlink_metadata(&p)?;
-    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > 32 * 1024 * 1024 {
-        return Err(Error::Invalid);
+    let meta = plain_file(&p)?;
+    if meta.len() > 32 * 1024 * 1024 {
+        return Err(Error::Limit);
     }
     let mut data = Vec::new();
     File::open(p)?
@@ -207,9 +283,6 @@ pub fn verify_staged(
     }
     let mut total = 0u64;
     for (i, r) in rows.iter().enumerate() {
-        if cancelled() {
-            return Err(Error::Cancelled);
-        }
         if r.name != format!("image_{:06}.jpg", i + 1)
             || !super::digest(&r.sha256)
             || r.bytes == 0
@@ -223,9 +296,22 @@ pub fn verify_staged(
         if total > max_total_bytes {
             return Err(Error::Limit);
         }
-        let p = root.join("images").join(&r.name);
-        let m = fs::symlink_metadata(&p)?;
-        if !m.is_file() || m.file_type().is_symlink() || m.len() != r.bytes {
+    }
+    Ok((rows, format!("{:x}", Sha256::digest(&data)), total))
+}
+fn verify_files(
+    rows: &[StageRecord],
+    paths: &[PathBuf],
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<(), Error> {
+    if rows.len() != paths.len() {
+        return Err(Error::Invalid);
+    }
+    for (r, p) in rows.iter().zip(paths) {
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if plain_file(p)?.len() != r.bytes {
             return Err(Error::Changed);
         }
         let mut f = File::open(p)?;
@@ -240,7 +326,7 @@ pub fn verify_staged(
             if k == 0 {
                 break;
             }
-            n += k as u64;
+            n = n.checked_add(k as u64).ok_or(Error::Limit)?;
             if n > r.bytes {
                 return Err(Error::Changed);
             }
@@ -250,7 +336,82 @@ pub fn verify_staged(
             return Err(Error::Changed);
         }
     }
-    Ok(format!("{:x}", Sha256::digest(&data)))
+    Ok(())
+}
+/// Cheap metadata validation for a reference catalog. None denotes the legacy copied input.
+/// A corrupt or missing original is an error; never silently fall back to an unrelated file.
+pub fn reference_paths(
+    root: &Path,
+    count: u32,
+    bytes: u64,
+    expected_digest: &str,
+) -> Result<Option<Vec<PathBuf>>, Error> {
+    let sidecar = root.join("source-paths.json");
+    match fs::symlink_metadata(&sidecar) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+        Ok(_) => {}
+    }
+    if plain_file(&sidecar)?.len() > 8 << 20 || root.join("images").exists() {
+        return Err(Error::Invalid);
+    }
+    let mut data = Vec::new();
+    File::open(&sidecar)?
+        .take((8 << 20) + 1)
+        .read_to_end(&mut data)?;
+    if data.len() > 8 << 20 {
+        return Err(Error::Limit);
+    }
+    let paths: Vec<PathBuf> = serde_json::from_slice(&data).map_err(|_| Error::Invalid)?;
+    let (rows, digest, total) = read_manifest(root, count, bytes)?;
+    if digest != expected_digest || total != bytes || paths.len() != rows.len() {
+        return Err(Error::Changed);
+    }
+    let canonical_root = root.canonicalize()?;
+    let mut seen = std::collections::BTreeSet::new();
+    for (path, row) in paths.iter().zip(&rows) {
+        if !path.is_absolute() || plain_file(path)?.len() != row.bytes {
+            return Err(Error::Changed);
+        }
+        let canonical = path.canonicalize()?;
+        if canonical != *path || canonical.starts_with(&canonical_root) || !seen.insert(canonical) {
+            return Err(Error::Invalid);
+        }
+    }
+    Ok(Some(paths))
+}
+/// Full original-image verification before creating a worker snapshot.
+pub fn verify_referenced(
+    root: &Path,
+    count: u32,
+    bytes: u64,
+    expected_digest: &str,
+    cancelled: impl FnMut() -> bool,
+) -> Result<Option<Vec<PathBuf>>, Error> {
+    let Some(paths) = reference_paths(root, count, bytes, expected_digest)? else {
+        return Ok(None);
+    };
+    let (rows, digest, total) = read_manifest(root, count, bytes)?;
+    if digest != expected_digest || total != bytes {
+        return Err(Error::Changed);
+    }
+    verify_files(&rows, &paths, cancelled)?;
+    Ok(Some(paths))
+}
+/// Verify a completed private snapshot. Hashes establish consistency, not authorization.
+pub fn verify_staged(
+    root: &Path,
+    expected_count: u32,
+    max_total_bytes: u64,
+    cancelled: impl FnMut() -> bool,
+) -> Result<String, Error> {
+    let (rows, digest, _) = read_manifest(root, expected_count, max_total_bytes)?;
+    let paths = rows
+        .iter()
+        .map(|r| root.join("images").join(&r.name))
+        .collect::<Vec<_>>();
+    verify_files(&rows, &paths, cancelled)?;
+    Ok(digest)
 }
 #[cfg(test)]
 mod tests {
@@ -321,6 +482,30 @@ mod tests {
             verify_staged(&root, 2, 200, || false),
             Err(Error::Changed)
         ));
+    }
+    #[test]
+    fn referenced_catalog_has_no_copies_and_preserves_snapshot_identity() {
+        let (t, paths) = fixture();
+        let root = t.0.join("reference");
+        let (_, digest) =
+            reference_jpeg_controlled(&root, &paths, policy(), || false, |_, _| {}).unwrap();
+        assert!(!root.join("images").exists());
+        let bytes = paths.iter().map(|p| fs::metadata(p).unwrap().len()).sum();
+        let selected = verify_referenced(&root, 2, bytes, &digest, || false)
+            .unwrap()
+            .unwrap();
+        let work = t.0.join("worker");
+        stage_jpeg(&work, &selected, policy()).unwrap();
+        assert_eq!(verify_staged(&work, 2, bytes, || false).unwrap(), digest);
+        let mut changed = fs::read(&paths[0]).unwrap();
+        changed[6] ^= 1;
+        fs::write(&paths[0], changed).unwrap();
+        assert!(matches!(
+            verify_referenced(&root, 2, bytes, &digest, || false),
+            Err(Error::Changed)
+        ));
+        fs::remove_file(&paths[1]).unwrap();
+        assert!(reference_paths(&root, 2, bytes, &digest).is_err());
     }
     #[test]
     fn cancellation_does_not_write_completed_manifest() {

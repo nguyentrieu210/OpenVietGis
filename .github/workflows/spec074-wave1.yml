@@ -42,6 +42,13 @@ jobs:
       - run: cargo test --locked --manifest-path infra/desktop/tooling/Cargo.toml
       - run: cargo run --locked --manifest-path infra/desktop/tooling/Cargo.toml -- check-native-graph desktop-metadata.json
       - run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+      # The opt-in Windows CPU preview (#186) and its Windows-only ortho modules compile nowhere else.
+      - if: runner.os == 'Windows'
+        name: Windows CPU preview feature
+        run: cargo check --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --features photo-windows-cpu-preview
+      - if: runner.os == 'Windows'
+        name: Windows-only photogrammetry tests
+        run: cargo test --locked --manifest-path crates/ovg-processing/Cargo.toml --lib -- photogrammetry::quick_ortho photogrammetry::full_ortho photogrammetry::windows
       - if: runner.os == 'Linux'
         name: Independent PostGIS geometry golden
         shell: bash

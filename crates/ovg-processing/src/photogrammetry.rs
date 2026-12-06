@@ -37,6 +37,8 @@ pub mod exif;
 pub mod export_worker;
 pub mod flight;
 pub mod frame_cloud;
+#[cfg(windows)]
+mod full_ortho;
 pub mod fused_ply;
 pub mod gaussian;
 pub mod gaussian_codec;
@@ -100,6 +102,8 @@ pub mod preview;
 pub mod product_crs;
 pub mod products;
 pub mod quality;
+#[cfg(windows)]
+pub mod quick_ortho;
 pub mod report_model;
 pub mod report_pdf;
 pub mod scheduler;
@@ -130,7 +134,11 @@ pub mod windows_cog;
 pub mod windows_compression;
 pub mod windows_dense;
 pub mod windows_export;
+#[cfg(windows)]
+mod windows_input_view;
 pub mod windows_job;
+#[cfg(windows)]
+pub mod windows_sandbox;
 pub mod windows_worker;
 pub mod xmp;
 pub mod xyz;
