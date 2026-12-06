@@ -46,7 +46,8 @@ pub(crate) fn combined(gs:&[Geometry<f64>],cancel:&impl Fn()->bool)->Result<Mult
 }
 pub fn run(algorithm:AlgorithmId,epsg:u32,input:&[Input],overlay:&[Input],parameters:&Value,cancel:impl Fn()->bool,mut progress:impl FnMut(u32))->Result<ResultSet,Error>{
  let params=ovg_processing::registry::validate_algorithm_parameters(algorithm,parameters.as_object().ok_or(Error::InvalidBatch)?).map_err(|e|Error::Spatial(e.to_string()))?;
- if !matches!(epsg,4326|3857){return Err(fail());}
+ // Mobile runs in 4326/3857; a Desktop layer may be stored in any exchange CRS (SPEC 101 FR-008).
+ if !crate::crs::is_layer_crs(epsg){return Err(fail());}
  if input.is_empty()||cancel(){return Err(if cancel(){Error::Cancelled}else{Error::InvalidBatch});}
  let strict=algorithm!=AlgorithmId::TopologyCheck;
  let a=decode(input,epsg,strict)?;let b=decode(overlay,epsg,strict)?;
@@ -94,7 +95,8 @@ pub fn run(algorithm:AlgorithmId,epsg:u32,input:&[Input],overlay:&[Input],parame
     match algorithm{
      AlgorithmId::Buffer=>{
       // Round angular step follows registry parameter; no exact GEOS parity claim.
-      if epsg!=3857{return Err(fail());}
+      // Metric only: geographic layers are projected by the caller.
+      if matches!(epsg,4326|4756){return Err(fail());}
       let d=params["distance_meters"].as_f64().ok_or(Error::InvalidBatch)?;
       if d>10000.{return Err(fail());}
       let angle=std::f64::consts::FRAC_PI_2/(params["quad_segs"].as_u64().ok_or(Error::InvalidBatch)? as f64);

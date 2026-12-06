@@ -82,9 +82,12 @@ pub fn restore_bundle(source:&Path,stage:&Path)->Result<()>{
    dst.sync_all().map_err(|_|"STORAGE_UNAVAILABLE")?;drop(dst);
    let dir=match id{None=>stage.to_path_buf(),Some(i)=>stage.join("layers").join(i.to_string())};
    fs::create_dir_all(&dir).map_err(|_|"STORAGE_UNAVAILABLE")?;
-   crate::snapshot_restore::restore(&p,&dir)?;
+   let srid=crate::snapshot_restore::restore(&p,&dir)?;
+   // SPEC 101 FR-011: the default layer is WGS 84; each layer file must be in the CRS its manifest entry names.
+   if id.is_none()&&srid!=4326{return Err("INVALID_PROJECT")}
    if let Some(i)=id{
      let layer=manifest.layers.iter().find(|l|l.id==i).ok_or("INVALID_LAYER")?;
+     if layer.crs!=srid{return Err("INVALID_LAYER")}
      let mut f=fs::OpenOptions::new().write(true).create_new(true).open(dir.join("layer.json")).map_err(|_|"STORAGE_UNAVAILABLE")?;
      serde_json::to_writer(&mut f,layer).map_err(|_|"INVALID_LAYER")?;
      f.sync_all().map_err(|_|"STORAGE_UNAVAILABLE")?;

@@ -58,6 +58,11 @@ fn err(e: ovg_mobile_engine::Error) -> &'static str {
     match e { Stale => "STALE_HANDLE", Limit => "RESOURCE_LIMIT", InvalidBatch => "INVALID_BATCH",
         Cancelled => "CANCELLED", Failed => "SESSION_FAILED", Spatial(_) => "SPATIAL_ERROR", Pending => "JOB_PENDING" }
 }
+/// The open store of project layer `layer` (`root` or a layer UUID).
+fn layer_store<'a>(s:&'a State,project:Uuid,layer:&str)->Result<&'a LocalStore>{
+    let key=if layer=="root"{None}else{Some(Uuid::parse_str(layer).map_err(|_|"INVALID_LAYER")?)};
+    Ok(&s.open.values().find(|o|o.project==project&&o.layer==key).ok_or("LAYER_NOT_OPEN")?._store)
+}
 fn store_err(e:StoreError)->&'static str {
     match e {StoreError::Conflict=>"REVISION_CONFLICT",StoreError::Reused=>"OPERATION_ID_REUSED",
       StoreError::Invalid=>"INVALID_LOCAL_DATA",StoreError::Limit=>"RESOURCE_LIMIT",
@@ -162,9 +167,12 @@ impl Host {
             let missing:i64=db.query_row("SELECT count(*) FROM features f LEFT JOIN rtree_features_geom i ON i.id=f.fid WHERE i.id IS NULL",[],|r|r.get(0)).map_err(|_|"INVALID_STORAGE")?;
             let orphan:i64=db.query_row("SELECT count(*) FROM rtree_features_geom i LEFT JOIN features f ON f.fid=i.id WHERE f.fid IS NULL",[],|r|r.get(0)).map_err(|_|"INVALID_STORAGE")?;
             let features:i64=db.query_row("SELECT count(*) FROM features",[],|r|r.get(0)).map_err(|_|"INVALID_STORAGE")?;
+            // SPEC 101 FR-011: the stored CRS is registered and is the one the store reads with.
+            let crs:Option<u32>=db.query_row("SELECT g.srs_id FROM gpkg_geometry_columns g JOIN gpkg_contents c USING(table_name) JOIN gpkg_spatial_ref_sys s ON s.srs_id=g.srs_id WHERE g.table_name='features' AND c.srs_id=g.srs_id AND upper(s.organization)='EPSG' AND s.organization_coordsys_id=g.srs_id",[],|r|r.get(0)).ok();
+            let crs_ok=crs==Some(w._store.srid());
             let pages:i64=db.pragma_query_value(None,"page_count",|r|r.get(0)).map_err(|_|"INVALID_STORAGE")?;
             let free:i64=db.pragma_query_value(None,"freelist_count",|r|r.get(0)).map_err(|_|"INVALID_STORAGE")?;
-            Ok(json!({"ok":quick=="ok"&&fk==0&&missing==0&&orphan==0,"quick_check":quick,"foreign_keys":fk,"missing_index":missing,"orphan_index":orphan,"features":features,"pages":pages,"free_pages":free}))
+            Ok(json!({"ok":quick=="ok"&&fk==0&&missing==0&&orphan==0&&crs_ok,"crs":w._store.srid(),"crs_ok":crs_ok,"quick_check":quick,"foreign_keys":fk,"missing_index":missing,"orphan_index":orphan,"features":features,"pages":pages,"free_pages":free}))
         })
     }
     pub fn inspect_gpkg(&self,handle:Uuid,path:&Path)->Result<Value>{
@@ -260,10 +268,10 @@ impl Host {
         self.layer_info(project,id).map(Some)
     }
     pub fn create_layer(&self,handle:Uuid,name:String,catalog:Option<(Uuid,String,bool)>)->Result<LayerInfo>{
-        self.create_layer_with(handle,name,catalog,|_|Ok(()))
+        self.create_layer_with(handle,name,catalog,4326,|_|Ok(()))
     }
     /// `seed` fills the staged store before the layer becomes visible, so a failure publishes nothing.
-    fn create_layer_with(&self,handle:Uuid,name:String,catalog:Option<(Uuid,String,bool)>,seed:impl FnOnce(&LocalStore)->Result<()>)->Result<LayerInfo>{
+    fn create_layer_with(&self,handle:Uuid,name:String,catalog:Option<(Uuid,String,bool)>,srid:u32,seed:impl FnOnce(&LocalStore)->Result<()>)->Result<LayerInfo>{
         if name.trim().is_empty()||name.len()>256{return Err("INVALID_LAYER_NAME")}
         let mut s=self.lock()?;let w=s.open.get_mut(&handle).ok_or("STALE_HANDLE")?;
         if w.layer.is_some(){return Err("ROOT_WORKSPACE_REQUIRED")}
@@ -276,11 +284,12 @@ impl Host {
             let l=c.layers.iter().find(|l|&l.table==table).ok_or("LAYER_NOT_FOUND")?;
             (Some(l.epsg),Some(l.table.clone()))
         }else{(None,None)};
-        let info=LayerInfo{id:Uuid::new_v4(),name:name.trim().to_owned(),source_epsg,source_table,crs:4326,provenance:None};
+        let info=LayerInfo{id:Uuid::new_v4(),name:name.trim().to_owned(),source_epsg,source_table,crs:srid,provenance:None};
         let stage=tempfile::tempdir_in(&dir).map_err(|_|"STORAGE_UNAVAILABLE")?;
         let p=stage.path().join("workspace.gpkg");
         {
-            let store=LocalStore::open(&p,QUOTA).map_err(store_err)?;
+            // WGS 84 layers stay schema 3, readable by builds before SPEC 101.
+            let store=if srid==4326{LocalStore::open(&p,QUOTA)}else{LocalStore::create(&p,QUOTA,srid)}.map_err(store_err)?;
             if let Some((grant,table,preserve_schema))=&catalog{
                 let (_,c)=w.catalog.as_ref().filter(|(id,_)|id==grant).ok_or("STALE_HANDLE")?;
                 if *preserve_schema{c.import_with_schema(&store,table)?;}else{c.import(&store,table)?;}
@@ -297,29 +306,30 @@ impl Host {
     /// Shared-engine processing over features of open project layers. Preview never writes.
     pub fn process(&self,root:Uuid,req:crate::local_processing::Request,publish:bool,cancel:&std::sync::atomic::AtomicBool)->Result<Value>{
         req.validate()?;
-        let (left,right)={
+        let (epsg,left,right)={
             let s=self.lock()?;let w=s.open.get(&root).ok_or("STALE_HANDLE")?;
             if w.layer.is_some(){return Err("ROOT_WORKSPACE_REQUIRED")}
             let project=w.project;
+            // QGIS: the first input layer CRS is the run CRS; other layers are transformed into it (SPEC 101 FR-008).
+            let epsg=layer_store(&s,project,&req.left.first().ok_or("PROCESSING_INPUT_LIMIT")?.layer)?.srid();
             let read=|refs:&[crate::local_processing::FeatureRef]|->Result<Vec<ovg_mobile_engine::processing::Input>>{
                 let mut groups:Vec<(&str,Vec<Uuid>)>=Vec::new();
                 for r in refs{if let Some(i)=groups.iter().position(|(l,_)|*l==r.layer){groups[i].1.push(r.feature)}else{groups.push((r.layer.as_str(),vec![r.feature]))}}
                 let mut out=Vec::new();
                 for (layer,ids) in groups{
-                    let key=if layer=="root"{None}else{Some(Uuid::parse_str(layer).map_err(|_|"INVALID_LAYER")?)};
-                    let open=s.open.values().find(|o|o.project==project&&o.layer==key).ok_or("LAYER_NOT_OPEN")?;
-                    out.extend(open._store.processing_inputs(&ids,&[]).map_err(store_err)?.0);
+                    let store=layer_store(&s,project,layer)?;
+                    out.extend(crate::local_processing::to_crs(store.processing_inputs(&ids,&[]).map_err(store_err)?.0,store.srid(),epsg)?);
                 }
                 Ok(out)
             };
-            (read(&req.left)?,read(&req.right)?)
+            (epsg,read(&req.left)?,read(&req.right)?)
         };
-        let rows=crate::local_processing::execute(&req,&left,&right,cancel)?;
+        let rows=crate::local_processing::execute(&req,&left,&right,cancel,epsg)?;
         if cancel.load(std::sync::atomic::Ordering::Acquire){return Err("CANCELLED")}
-        if !publish{return Ok(json!({"count":rows.len(),"data":crate::local_processing::preview(req.operation,&rows)?}))}
+        if !publish{return Ok(json!({"count":rows.len(),"data":crate::local_processing::preview(req.operation,epsg,&rows)?}))}
         if rows.is_empty(){return Err("EMPTY_PROCESSING_RESULT")}
         let count=rows.len();let batch=crate::local_processing::mutations(req.operation,rows);
-        let info=self.create_layer_with(root,req.name.trim().to_owned(),None,|store|store.apply_batch(&batch).map(|_|()).map_err(store_err))?;
+        let info=self.create_layer_with(root,req.name.trim().to_owned(),None,epsg,|store|store.apply_batch(&batch).map(|_|()).map_err(store_err))?;
         Ok(json!({"layer":info.id,"count":count}))
     }
     /// SPEC 101 Reproject: a whole layer, or a selection, through the national route into a new layer
@@ -749,6 +759,8 @@ impl Host {
         if dest.exists(){return Err("DESTINATION_EXISTS")}
         let stage=tempfile::tempdir().map_err(|_|"STORAGE_UNAVAILABLE")?;
         let (project,layers,_state)=self.snapshot_project(handle,stage.path())?;
+        // SPEC 101 FR-011: the unified store is WGS 84 only; never convert a layer silently.
+        if layers.iter().any(|l|l.crs!=4326){return Err("UNIFIED_REQUIRES_WGS84_LAYERS")}
         let mut sources=vec![ovg_project_store::migration::Source{layer:project,name:"Default".into(),snapshot:stage.path().join("workspace.gpkg")}];
         for layer in layers{
             sources.push(ovg_project_store::migration::Source{layer:layer.id,name:layer.name,snapshot:stage.path().join("layers").join(layer.id.to_string()).join("workspace.gpkg")});
@@ -771,7 +783,8 @@ impl Host {
         if self.list()?.len()>=MAX_PROJECTS{return Err("RESOURCE_LIMIT")}
         let id=Uuid::new_v4();
         let stage=tempfile::tempdir_in(&self.root).map_err(|_|"STORAGE_UNAVAILABLE")?;
-        crate::snapshot_restore::restore(path,stage.path())?;
+        // A snapshot becomes the default layer, which is WGS 84 (SPEC 101 FR-005); project backups carry other CRSs.
+        if crate::snapshot_restore::restore(path,stage.path())?!=4326{return Err("SNAPSHOT_NOT_WGS84")}
         fs::rename(stage.path(),self.root.join(id.to_string())).map_err(|_|"STORAGE_UNAVAILABLE")?;
         // TempDir destructor sees the old path, not the published workspace.
         Ok(Project{id})
@@ -1082,6 +1095,138 @@ mod tests{
         let edit=||h.edit(w.handle,Uuid::new_v4(),Uuid::new_v4(),"0".into(),Some("point".into()),vec![105.9,21.],json!({})).unwrap();
         assert_eq!(h.reproject(w.handle,&utm,true,&run,&|d:u64,_:u64|if d==0{edit()}).unwrap_err(),"SOURCE_CHANGED");
         assert_eq!((layers(),leftovers()),(1,1));
+        h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
+    }
+    /// SPEC 101 SC-007 / FR-008: on a VN-2000 layer with a WGS 84 overlay, buffer (metres), clip and
+    /// spatial join publish VN-2000 layers; the overlay is moved into the input layer CRS.
+    #[test] fn processing_runs_in_the_first_input_layer_crs(){
+        use std::sync::atomic::AtomicBool;
+        let root=std::env::temp_dir().join(format!("ovg-fr8-{}",Uuid::new_v4()));
+        let h=Host::new(root.clone()).unwrap();let p=h.create().unwrap();let w=h.open(p.id).unwrap();
+        let run=AtomicBool::new(false);
+        h.edit(w.handle,Uuid::new_v4(),Uuid::new_v4(),"0".into(),Some("polygon".into()),vec![105.85,21.03,105.851,21.03,105.851,21.031,105.85,21.031],json!({"so_thua":12})).unwrap();
+        let rp:crate::local_processing::Request=serde_json::from_value(json!({"operation":"reproject","left":[],"right":[],"distance":null,"parameters":{"target_srid":5897},"name":"VN","layer":"root"})).unwrap();
+        let vn:Uuid=serde_json::from_value(h.reproject(w.handle,&rp,true,&run,&|_:u64,_:u64|{}).unwrap()["layer"].clone()).unwrap();
+        // WGS 84 overlay in the default layer: the eastern half of the parcel.
+        let mask=Uuid::new_v4();
+        h.edit(w.handle,Uuid::new_v4(),mask,"0".into(),Some("polygon".into()),vec![105.8505,21.02,105.86,21.02,105.86,21.04,105.8505,21.04],json!({"vung":"A"})).unwrap();
+        let o=h.open_layer(w.handle,vn).unwrap();
+        let feature=h.attributes(o.handle,"0".into(),10,String::new()).unwrap()["rows"][0]["id"].clone();
+        let request=|op:&str,right:Value,distance:Option<f64>|->crate::local_processing::Request{serde_json::from_value(json!({
+            "operation":op,"left":[{"layer":vn,"feature":feature}],"right":right,"distance":distance,"name":op})).unwrap()};
+        let overlay=json!([{"layer":"root","feature":mask}]);
+        let width=|layer:&Value|->(u32,f64,Vec<Value>){
+            let id:Uuid=serde_json::from_value(layer.clone()).unwrap();
+            let s=LocalStore::open(&h.layer_path(p.id,id),QUOTA).unwrap();
+            let rows=s.page_native(0,10).unwrap();
+            let g=ovg_spatial::parse_xy_wkb(&rows[0].1.wkb,&ovg_spatial::ValidationLimits::default()).unwrap();
+            let b=ovg_spatial::validate_geometry(&g.geometry,&ovg_spatial::ValidationLimits::default()).unwrap().bbox;
+            (s.srid(),b.max_x-b.min_x,rows.into_iter().map(|(_,f)|f.attributes).collect())
+        };
+        let (srid,parcel,_)=width(&json!(vn));
+        assert!(srid==5897&&(parcel-104.).abs()<2.,"{parcel}");
+        let buffer=h.process(w.handle,request("buffer",json!([]),Some(10.)),true,&run).unwrap();
+        let (srid,buffered,_)=width(&buffer["layer"]);
+        assert!(srid==5897&&(buffered-parcel-20.).abs()<0.5,"{buffered} {parcel}");
+        let clip=h.process(w.handle,request("clip",overlay.clone(),None),true,&run).unwrap();
+        let (srid,clipped,_)=width(&clip["layer"]);
+        assert!(srid==5897&&(clipped-parcel/2.).abs()<2.,"{clipped} {parcel}");
+        let join=h.process(w.handle,request("spatial_join",overlay.clone(),None),true,&run).unwrap();
+        let (srid,joined,attrs)=width(&join["layer"]);
+        assert_eq!((srid,joined,attrs[0]["so_thua"].clone(),attrs[0]["overlay_vung"].clone()),(5897,parcel,json!(12),json!("A")));
+        // The preview is drawn on the map, so it is WGS 84.
+        let preview=h.process(w.handle,request("clip",overlay,None),false,&run).unwrap();
+        let x=preview["data"]["features"][0]["geometry"]["coordinates"][0][0][0][0].as_f64().unwrap();
+        assert!((105.85..105.852).contains(&x),"{x}");
+        h.close(o.handle).unwrap();h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
+    }
+    /// SPEC 101 SC-009 / FR-011: a VN-2000 layer keeps its CRS through integrity check, backup and
+    /// restore; a manifest naming another CRS, a snapshot as default layer and the unified store refuse it.
+    #[test] fn vn2000_layer_keeps_its_crs_through_backup_and_restore(){
+        use std::sync::atomic::AtomicBool;
+        let root=std::env::temp_dir().join(format!("ovg-bk-{}",Uuid::new_v4()));let files=tempfile::tempdir().unwrap();
+        let h=Host::new(root.clone()).unwrap();let p=h.create().unwrap();let w=h.open(p.id).unwrap();
+        h.edit(w.handle,Uuid::new_v4(),Uuid::new_v4(),"0".into(),Some("point".into()),vec![105.86,21.04],json!({"sau":30.5})).unwrap();
+        let rp:crate::local_processing::Request=serde_json::from_value(json!({"operation":"reproject","left":[],"right":[],"distance":null,"parameters":{"target_srid":5897},"name":"VN","layer":"root"})).unwrap();
+        let vn:Uuid=serde_json::from_value(h.reproject(w.handle,&rp,true,&AtomicBool::new(false),&|_:u64,_:u64|{}).unwrap()["layer"].clone()).unwrap();
+        let native=LocalStore::open(&h.layer_path(p.id,vn),QUOTA).unwrap().page_native(0,1).unwrap()[0].1.wkb.clone();
+        let o=h.open_layer(w.handle,vn).unwrap();
+        let report=h.integrity_report(o.handle).unwrap();
+        assert_eq!((report["ok"].as_bool(),report["crs"].as_u64()),(Some(true),Some(5897)));
+        assert_eq!(h.integrity_report(w.handle).unwrap()["crs"],4326);
+        let snap=files.path().join("vn.gpkg");h.snapshot(o.handle,&snap).unwrap();
+        assert_eq!(h.restore_snapshot(&snap).unwrap_err(),"SNAPSHOT_NOT_WGS84");
+        h.close(o.handle).unwrap();
+        assert_eq!(h.export_unified_candidate(w.handle,&files.path().join("u.sqlite")).unwrap_err(),"UNIFIED_REQUIRES_WGS84_LAYERS");
+        let bundle=files.path().join("b.ovgproj");h.backup_project(w.handle,&bundle).unwrap();
+        let q=h.restore_project(&bundle).unwrap();
+        let info=h.layer_info(q.id,vn).unwrap();
+        assert!(info.crs==5897&&info.provenance.is_some());
+        let copy=LocalStore::open(&h.layer_path(q.id,vn),QUOTA).unwrap();
+        assert_eq!((copy.srid(),copy.page_native(0,1).unwrap()[0].1.wkb.clone()),(5897,native));
+        drop(copy);
+        let stage=tempfile::tempdir().unwrap();
+        let (_,mut layers,state)=h.snapshot_project(w.handle,stage.path()).unwrap();
+        layers[0].crs=4326;
+        let forged=files.path().join("forged.ovgproj");crate::project_backup::write_bundle(stage.path(),&layers,&state,&forged).unwrap();
+        assert_eq!(h.restore_project(&forged).unwrap_err(),"INVALID_LAYER");
+        // Layer files written before SPEC 101 carry no CRS: WGS 84.
+        let old:LayerInfo=serde_json::from_value(json!({"id":Uuid::new_v4(),"name":"cũ","source_epsg":null,"source_table":null})).unwrap();
+        assert_eq!((old.crs,old.provenance.is_none()),(4326,true));
+        h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
+    }
+    /// SPEC 101 SC-008, run in release on the GitHub Windows runner (`--ignored`): 200 000 parcels
+    /// reprojected to VN-2000 within 60 s adding at most 512 MiB; a cancel leaves no layer; the same
+    /// viewport tiles take at most 1.5x as long from the VN-2000 copy as from the WGS 84 layer.
+    #[test] #[ignore] fn spec101_reproject_benchmark(){
+        use std::sync::atomic::{AtomicBool,Ordering};use std::time::Instant;
+        // Bytes of this process, from the OS (Windows); 0 elsewhere.
+        let memory=|field:&str|->u64{std::process::Command::new("powershell").args(["-NoProfile","-Command",&format!("(Get-Process -Id {}).{field}",std::process::id())])
+            .output().ok().and_then(|o|String::from_utf8_lossy(&o.stdout).trim().parse().ok()).unwrap_or(0)};
+        let root=std::env::temp_dir().join(format!("ovg-bench-{}",Uuid::new_v4()));
+        let h=Host::new(root.clone()).unwrap();let p=h.create().unwrap();
+        let (cols,rows)=(500u32,400u32);
+        let fixture=Instant::now();
+        {
+            let s=LocalStore::open(&h.project_path(p.id),QUOTA).unwrap();
+            let mut batch=Vec::with_capacity(4096);
+            for i in 0..cols*rows{
+                let (x,y)=(105.5+f64::from(i%cols)*0.0005,20.8+f64::from(i/cols)*0.0005);
+                batch.push(ovg_local_storage::Mutation{operation_id:Uuid::new_v4(),feature_id:Uuid::new_v4(),expected_revision:0,attributes:json!({"so_thua":i,"to":i/cols}),
+                    wkb:Some(ovg_mobile_engine::edit::draft("polygon",&[x,y,x+0.0004,y,x+0.0004,y+0.0004,x,y+0.0004]).unwrap())});
+                if batch.len()==4096{s.apply_batch(&batch).unwrap();batch.clear();}
+            }
+            if !batch.is_empty(){s.apply_batch(&batch).unwrap();}
+            s.checkpoint().unwrap();
+        }
+        let fixture_ms=fixture.elapsed().as_millis();
+        let w=h.open(p.id).unwrap();
+        let req:crate::local_processing::Request=serde_json::from_value(json!({"operation":"reproject","left":[],"right":[],"distance":null,"parameters":{"target_srid":5897},"name":"VN","layer":"root"})).unwrap();
+        let before=memory("WorkingSet64");
+        let started=Instant::now();
+        let out=h.reproject(w.handle,&req,true,&AtomicBool::new(false),&|_:u64,_:u64|{}).unwrap();
+        let elapsed=started.elapsed().as_secs_f64();
+        let added=memory("PeakWorkingSet64").saturating_sub(before);
+        assert_eq!(out["count"],200_000);
+        let vn:Uuid=serde_json::from_value(out["layer"].clone()).unwrap();
+        // Viewport tiles: the same 100 z16 tiles, cache bypassed, from both layers.
+        let (wgs,copy)=(LocalStore::open(&h.project_path(p.id),QUOTA).unwrap(),LocalStore::open(&h.layer_path(p.id,vn),QUOTA).unwrap());
+        let n=f64::from(1u32<<16);let lat=20.95_f64.to_radians();
+        let (x0,y0)=(((105.6+180.)/360.*n) as u32,((1.-(lat.tan()+1./lat.cos()).ln()/std::f64::consts::PI)/2.*n) as u32);
+        let tiles=|s:&LocalStore|->(f64,usize){let t=Instant::now();let mut bytes=0;
+            for dx in 0..10{for dy in 0..10{bytes+=crate::mvt::tile(s,16,x0+dx,y0+dy,&AtomicBool::new(false)).unwrap().len();}}(t.elapsed().as_secs_f64(),bytes)};
+        tiles(&wgs);tiles(&copy);
+        let ((t4326,b4326),(tvn,bvn))=(tiles(&wgs),tiles(&copy));
+        drop((wgs,copy));
+        // A cancel half way leaves no second layer and no staged files.
+        let cancel=AtomicBool::new(false);
+        assert_eq!(h.reproject(w.handle,&req,true,&cancel,&|d:u64,_:u64|if d>=100_000{cancel.store(true,Ordering::Release)}).unwrap_err(),"CANCELLED");
+        assert_eq!((h.list_layers(w.handle).unwrap().len(),fs::read_dir(h.layers_dir(p.id)).unwrap().count()),(1,1));
+        println!("SPEC101_BENCH {}",json!({"features":200_000,"fixture_ms":fixture_ms,"reproject_s":elapsed,"added_memory_mib":added/(1024*1024),
+            "tiles":100,"tiles_4326_s":t4326,"tiles_vn2000_s":tvn,"tile_ratio":tvn/t4326,"tile_bytes":[b4326,bvn]}));
+        assert!(elapsed<=60.,"{elapsed} s");
+        assert!(!cfg!(windows)||(before>0&&added<=512*1024*1024),"{added} bytes");
+        assert!(tvn/t4326<=1.5,"{tvn} / {t4326}");
         h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
     }
 }

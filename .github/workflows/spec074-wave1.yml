@@ -49,6 +49,9 @@ jobs:
       - if: runner.os == 'Windows'
         name: Windows-only photogrammetry tests
         run: cargo test --locked --manifest-path crates/ovg-processing/Cargo.toml --lib -- photogrammetry::quick_ortho photogrammetry::full_ortho photogrammetry::windows
+      - if: runner.os == 'Windows'
+        name: SPEC 101 SC-008 reproject benchmark (release, 200 000 parcels)
+        run: cargo test --locked --release --manifest-path apps/desktop/src-tauri/Cargo.toml spec101_reproject_benchmark -- --ignored --nocapture
       - if: runner.os == 'Linux'
         name: Independent PostGIS geometry golden
         shell: bash

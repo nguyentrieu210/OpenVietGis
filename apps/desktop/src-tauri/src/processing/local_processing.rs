@@ -23,7 +23,7 @@ const LEGACY: [AlgorithmId; 7] = [
     AlgorithmId::Union,
     AlgorithmId::SpatialJoin,
 ];
-/// SPEC 089/095 tools: registry `parameters`, run in the store CRS (EPSG:4326, so lengths are degrees).
+/// SPEC 089/095 tools: registry `parameters`, run in the main input layer CRS (SPEC 101 FR-008).
 const ANALYSIS: [AlgorithmId; 23] = [
     AlgorithmId::SymmetricDifference,
     AlgorithmId::MergeLayers,
@@ -152,11 +152,12 @@ pub fn registry() -> Value {
             .into_iter()
             .map(|a| {
                 let enabled = LEGACY.contains(&a.id) || analysis(a.id) || a.id == AlgorithmId::Reproject;
+                // SPEC 101 FR-008: the first input layer CRS is the run CRS; other layers are transformed into it.
                 let model = match a.id {
                     AlgorithmId::Reproject => "Whole layer or selection through the shared national route (EPSG:6960 for VN-2000, about 1 m); every vertex checked against the area of use; result stored in the target CRS",
-                    AlgorithmId::Buffer => "EPSG:3857 projected metres (not ground distance), at most 10 km",
-                    id if analysis(id) => "EPSG:4326 planar; lengths, tolerances and distances in degrees, not metres",
-                    _ => "EPSG:4326 planar XY",
+                    AlgorithmId::Buffer => "Metres, at most 10 km: projected layers in their CRS, EPSG:4326/4756 layers through EPSG:3857 (projected metres, not ground distance)",
+                    id if analysis(id) => "Planar in the first input layer CRS; lengths, tolerances and distances in its units (degrees for EPSG:4326/4756, metres for projected CRSs)",
+                    _ => "Planar XY in the first input layer CRS; other layers are transformed into it; result stored in that CRS",
                 };
                 let mut v = json!({
                     "id": a.id, "enabled": enabled, "name": a.name,
@@ -189,14 +190,25 @@ fn run(algorithm: AlgorithmId, epsg: u32, a: &[Input], b: &[Input], params: &Val
         .map(|r| r.rows)
         .map_err(engine_err)
 }
-fn as_inputs(rows: Vec<Output>) -> R<Vec<Input>> {
-    rows.into_iter()
-        .map(|o| Ok(Input { id: o.source_ids.into_iter().next().ok_or("INVALID_PROCESSING_RESULT")?, wkb: o.wkb, attributes: o.attributes }))
-        .collect()
+fn transform(wkb: &[u8], source: u32, target: u32) -> R<Vec<u8>> {
+    ovg_mobile_engine::crs::transform_wkb(wkb, source, target).map_err(|e| match e {
+        ovg_mobile_engine::Error::Spatial(c) if c == "TRANSFORMATION_OUT_OF_AREA" => "TRANSFORMATION_OUT_OF_AREA",
+        _ => "UNSUPPORTED_CRS",
+    })
+}
+/// Inputs of one layer moved into the run CRS on the national route, as QGIS does for overlays in another CRS.
+pub fn to_crs(rows: Vec<Input>, source: u32, target: u32) -> R<Vec<Input>> {
+    if source == target {
+        return Ok(rows);
+    }
+    rows.into_iter().map(|r| Ok(Input { wkb: transform(&r.wkb, source, target)?, ..r })).collect()
+}
+fn geographic(epsg: u32) -> bool {
+    matches!(epsg, 4326 | 4756)
 }
 
-/// Runs one registry algorithm on canonical WGS84 inputs and returns WGS84 rows.
-pub fn execute(req: &Request, left: &[Input], right: &[Input], cancel: &AtomicBool) -> R<Vec<Output>> {
+/// Runs one registry algorithm on inputs in `epsg`, the main input layer CRS, and returns rows in it.
+pub fn execute(req: &Request, left: &[Input], right: &[Input], cancel: &AtomicBool, epsg: u32) -> R<Vec<Output>> {
     let params = req.parameters()?;
     if req.operation == AlgorithmId::Reproject {
         // Streamed by `Host::reproject`, never through the 128-feature engine.
@@ -207,18 +219,17 @@ pub fn execute(req: &Request, left: &[Input], right: &[Input], cancel: &AtomicBo
     }
     if analysis(req.operation) {
         // Engine refusals here are unmet tool rules (geometry family, sample count), not only topology.
-        return run(req.operation, 4326, left, right, &params, cancel).map_err(|e| if e == "INVALID_TOPOLOGY" { "PROCESSING_INPUT_REJECTED" } else { e });
+        return run(req.operation, epsg, left, right, &params, cancel).map_err(|e| if e == "INVALID_TOPOLOGY" { "PROCESSING_INPUT_REJECTED" } else { e });
     }
-    if req.operation != AlgorithmId::Buffer {
-        return run(req.operation, 4326, left, right, &params, cancel);
+    if req.operation != AlgorithmId::Buffer || !geographic(epsg) {
+        return run(req.operation, epsg, left, right, &params, cancel);
     }
-    // The shared buffer is metric-only: project, buffer, then return to canonical WGS84.
-    let projected = as_inputs(run(AlgorithmId::Reproject, 4326, left, &[], &json!({"target_srid": 3857}), cancel)?)?;
-    let buffered = as_inputs(run(AlgorithmId::Buffer, 3857, &projected, right, &params, cancel)?)?;
-    if buffered.is_empty() {
-        return Ok(Vec::new());
-    }
-    run(AlgorithmId::Reproject, 3857, &buffered, &[], &json!({"target_srid": 4326}), cancel)
+    // Buffer distance is metres: a geographic layer buffers through EPSG:3857 and returns to its CRS.
+    let projected = to_crs(left.to_vec(), epsg, 3857)?;
+    run(AlgorithmId::Buffer, 3857, &projected, right, &params, cancel)?
+        .into_iter()
+        .map(|o| Ok(Output { wkb: transform(&o.wkb, 3857, epsg)?, ..o }))
+        .collect()
 }
 
 /// Scalar attributes of one result row. Analysis tools follow the Web output schema
@@ -270,12 +281,13 @@ pub fn flatten(attributes: Value) -> Value {
     Value::Object(out)
 }
 
-/// Bounded GeoJSON preview of result rows; never written to the store.
-pub fn preview(op: AlgorithmId, rows: &[Output]) -> R<Value> {
+/// Bounded GeoJSON (WGS 84) preview of result rows in `epsg`; never written to the store.
+pub fn preview(op: AlgorithmId, epsg: u32, rows: &[Output]) -> R<Value> {
     let mut size = 0usize;
     let mut features = Vec::with_capacity(rows.len());
     for (i, row) in rows.iter().enumerate() {
-        let g = ovg_spatial::parse_xy_wkb(&row.wkb, &ovg_spatial::ValidationLimits::default()).map_err(|_| "INVALID_GEOMETRY")?;
+        let wkb = if epsg == 4326 { row.wkb.clone() } else { transform(&row.wkb, epsg, 4326)? };
+        let g = ovg_spatial::parse_xy_wkb(&wkb, &ovg_spatial::ValidationLimits::default()).map_err(|_| "INVALID_GEOMETRY")?;
         let f = json!({"type": "Feature", "id": i, "geometry": ovg_spatial::to_geojson(&g.geometry), "properties": attributes(op, row)});
         size += f.to_string().len();
         if size > MAX_PREVIEW {
@@ -337,19 +349,19 @@ mod tests {
         let a = [square("a", 106., 10., 0.02, json!({"name": "A"}))];
         let b = [square("b", 106.01, 10.01, 0.02, json!({"name": "B"}))];
         for (op, want, rows) in [(AlgorithmId::Clip, 0.0001, 1), (AlgorithmId::Intersection, 0.0001, 1), (AlgorithmId::Difference, 0.0003, 1)] {
-            let out = execute(&req(op), &a, &b, &c).unwrap();
+            let out = execute(&req(op), &a, &b, &c, 4326).unwrap();
             assert_eq!(out.len(), rows, "{op:?}");
             assert!((area(&out[0]) - want).abs() < 1e-9, "{op:?}");
         }
-        let union = execute(&req(AlgorithmId::Union), &a, &b, &c).unwrap();
+        let union = execute(&req(AlgorithmId::Union), &a, &b, &c, 4326).unwrap();
         assert_eq!(union.len(), 3);
         assert_eq!(flatten(union[1].attributes.clone()), json!({"name": "A", "overlay_name": "B"}));
-        let join = execute(&req(AlgorithmId::SpatialJoin), &a, &b, &c).unwrap();
+        let join = execute(&req(AlgorithmId::SpatialJoin), &a, &b, &c, 4326).unwrap();
         assert_eq!(join.len(), 1);
         let two = [square("a", 106., 10., 0.02, json!({"g": 1})), square("c", 106.01, 10.01, 0.02, json!({"g": 1}))];
         let mut dissolve = req(AlgorithmId::Dissolve);
         dissolve.field = Some("g".into());
-        let out = execute(&dissolve, &two, &[], &c).unwrap();
+        let out = execute(&dissolve, &two, &[], &c, 4326).unwrap();
         assert_eq!(out.len(), 1);
         assert!((area(&out[0]) - 0.0007).abs() < 1e-9);
         assert_eq!(out[0].attributes, json!({"g": 1}));
@@ -360,7 +372,7 @@ mod tests {
         let p = Input { id: "p".into(), wkb: ovg_mobile_engine::edit::draft("point", &[106.7, 10.8]).unwrap(), attributes: json!({"k": "v"}) };
         let mut r = req(AlgorithmId::Buffer);
         r.distance = Some(100.);
-        let out = execute(&r, &[p], &[], &c).unwrap();
+        let out = execute(&r, &[p], &[], &c, 4326).unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].attributes, json!({"k": "v"}));
         let g = ovg_spatial::parse_xy_wkb(&out[0].wkb, &ovg_spatial::ValidationLimits::default()).unwrap();
@@ -368,14 +380,14 @@ mod tests {
         // 100 projected metres is about 0.0009 degrees; the result must be in degrees again.
         assert!(bbox.min_x > 106.69 && bbox.max_x < 106.71 && bbox.min_y > 10.79 && bbox.max_y < 10.81);
         r.distance = None;
-        assert!(execute(&r, &[], &[], &c).is_err());
+        assert!(execute(&r, &[], &[], &c, 4326).is_err());
     }
     #[test]
     fn rejects_unpersistable_and_mismatched_requests() {
         let c = AtomicBool::new(false);
         let a = [square("a", 106., 10., 0.02, json!({}))];
-        assert_eq!(execute(&req(AlgorithmId::Reproject), &a, &[], &c).unwrap_err(), "INVALID_TARGET_CRS");
-        assert_eq!(execute(&with(AlgorithmId::Reproject, json!({"target_srid": 5897})), &a, &[], &c).unwrap_err(), "REPROJECT_STREAMED");
+        assert_eq!(execute(&req(AlgorithmId::Reproject), &a, &[], &c, 4326).unwrap_err(), "INVALID_TARGET_CRS");
+        assert_eq!(execute(&with(AlgorithmId::Reproject, json!({"target_srid": 5897})), &a, &[], &c, 4326).unwrap_err(), "REPROJECT_STREAMED");
         for bad in [json!({"target_srid": 2154}), json!({"target_srid": 5897, "x": 1}), json!({"target_srid": "5897"})] {
             assert_eq!(with(AlgorithmId::Reproject, bad).reproject_target().unwrap_err(), "INVALID_TARGET_CRS");
         }
@@ -390,19 +402,19 @@ mod tests {
         assert_eq!(stray.validate().unwrap_err(), "INVALID_LAYER");
         let mut r = req(AlgorithmId::Clip);
         r.distance = Some(1.);
-        assert_eq!(execute(&r, &a, &a, &c).unwrap_err(), "UNEXPECTED_DISTANCE");
+        assert_eq!(execute(&r, &a, &a, &c, 4326).unwrap_err(), "UNEXPECTED_DISTANCE");
         let mut overlay = req(AlgorithmId::Dissolve);
-        assert_eq!(execute(&overlay, &a, &a, &c).unwrap_err(), "UNEXPECTED_OVERLAY");
+        assert_eq!(execute(&overlay, &a, &a, &c, 4326).unwrap_err(), "UNEXPECTED_OVERLAY");
         overlay.left = vec![FeatureRef { layer: "root".into(), feature: Uuid::new_v4() }];
         overlay.right = overlay.left.clone();
         assert_eq!(overlay.validate().unwrap_err(), "UNEXPECTED_OVERLAY");
-        assert!(execute(&req(AlgorithmId::Clip), &a, &[], &c).is_err());
+        assert!(execute(&req(AlgorithmId::Clip), &a, &[], &c, 4326).is_err());
         // K-means needs Point input: the shared engine family rule refuses polygons.
-        assert_eq!(execute(&req(AlgorithmId::Kmeans), &a, &[], &c).unwrap_err(), "UNSUPPORTED_LOCAL_PROCESSING_PROFILE");
-        assert_eq!(execute(&with(AlgorithmId::Clip, json!({"x": 1})), &a, &a, &c).unwrap_err(), "UNEXPECTED_PARAMETERS");
+        assert_eq!(execute(&req(AlgorithmId::Kmeans), &a, &[], &c, 4326).unwrap_err(), "UNSUPPORTED_LOCAL_PROCESSING_PROFILE");
+        assert_eq!(execute(&with(AlgorithmId::Clip, json!({"x": 1})), &a, &a, &c, 4326).unwrap_err(), "UNEXPECTED_PARAMETERS");
         c.store(true, Ordering::Release);
-        assert_eq!(execute(&req(AlgorithmId::Dissolve), &a, &[], &c).unwrap_err(), "CANCELLED");
-        assert_eq!(execute(&req(AlgorithmId::Centroids), &a, &[], &c).unwrap_err(), "CANCELLED");
+        assert_eq!(execute(&req(AlgorithmId::Dissolve), &a, &[], &c, 4326).unwrap_err(), "CANCELLED");
+        assert_eq!(execute(&req(AlgorithmId::Centroids), &a, &[], &c, 4326).unwrap_err(), "CANCELLED");
         let reg = registry();
         let reg = reg.as_array().unwrap();
         assert_eq!(reg.len(), ovg_mobile_engine::algorithm_registry().len());
@@ -456,7 +468,7 @@ mod tests {
         ];
         assert!(ANALYSIS.iter().all(|op| cases.iter().any(|case| case.0 == *op)));
         for (op, left, right, params) in cases {
-            let out = execute(&with(op, params), left, right, &c).unwrap_or_else(|e| panic!("{op:?}: {e}"));
+            let out = execute(&with(op, params), left, right, &c, 4326).unwrap_or_else(|e| panic!("{op:?}: {e}"));
             assert!(!out.is_empty(), "{op:?}");
             for row in &out {
                 let g = ovg_spatial::parse_xy_wkb(&row.wkb, &ovg_spatial::ValidationLimits::default()).unwrap();
@@ -465,7 +477,7 @@ mod tests {
                 assert!(bbox.min_x > 105.9 && bbox.max_x < 106.1 && bbox.min_y > 9.9 && bbox.max_y < 10.1, "{op:?}");
                 assert!(scalar(&attributes(op, row)), "{op:?}: {}", attributes(op, row));
             }
-            assert_eq!(preview(op, &out).unwrap()["features"].as_array().unwrap().len(), out.len());
+            assert_eq!(preview(op, 4326, &out).unwrap()["features"].as_array().unwrap().len(), out.len());
             let n = out.len();
             assert_eq!(mutations(op, out).len(), n);
         }
@@ -475,30 +487,30 @@ mod tests {
         let c = AtomicBool::new(false);
         let p = points();
         let a = [square("a", 106., 10., 0.018, json!({"name": "A"}))];
-        let count = execute(&req(AlgorithmId::CountPointsInPolygon), &a, &p, &c).unwrap();
+        let count = execute(&req(AlgorithmId::CountPointsInPolygon), &a, &p, &c, 4326).unwrap();
         assert_eq!(attributes(AlgorithmId::CountPointsInPolygon, &count[0]), json!({"source_feature_id": "a", "point_count": 5, "input_name": "A"}));
-        let near = execute(&req(AlgorithmId::NearestNeighbour), &p[..1], &a, &c).unwrap();
+        let near = execute(&req(AlgorithmId::NearestNeighbour), &p[..1], &a, &c, 4326).unwrap();
         let near = attributes(AlgorithmId::NearestNeighbour, &near[0]);
         assert_eq!((near["source_feature_id"].clone(), near["overlay_feature_id"].clone(), near["overlay_name"].clone()), (json!("p0"), json!("a"), json!("A")));
         assert_eq!((near["input_v"].clone(), near["input_k"].clone(), near["distance"].clone()), (json!(0.0), json!("x"), json!(0.0)));
         // Grid cells aggregate several points: no single source feature and no input fields.
-        let kde = execute(&with(AlgorithmId::KdeHeatmap, json!({"radius": 0.01, "cell_size": 0.005})), &p, &[], &c).unwrap();
+        let kde = execute(&with(AlgorithmId::KdeHeatmap, json!({"radius": 0.01, "cell_size": 0.005})), &p, &[], &c, 4326).unwrap();
         let cell = attributes(AlgorithmId::KdeHeatmap, &kde[0]);
         assert!(cell["source_feature_id"].is_null() && cell["density"].as_f64().unwrap() > 0. && !cell.as_object().unwrap().keys().any(|k| k.starts_with("input_")));
         // Unary shape tools keep the source attributes unchanged.
-        let centroid = execute(&req(AlgorithmId::Centroids), &a, &[], &c).unwrap();
+        let centroid = execute(&req(AlgorithmId::Centroids), &a, &[], &c, 4326).unwrap();
         assert_eq!(attributes(AlgorithmId::Centroids, &centroid[0]), json!({"name": "A"}));
         for bad in [json!({}), json!({"tolerance": "0.1"}), json!({"tolerance": 0}), json!({"tolerance": 0.1, "extra": 1})] {
-            assert_eq!(execute(&with(AlgorithmId::Simplify, bad), &a, &[], &c).unwrap_err(), "INVALID_PARAMETERS");
+            assert_eq!(execute(&with(AlgorithmId::Simplify, bad), &a, &[], &c, 4326).unwrap_err(), "INVALID_PARAMETERS");
         }
-        assert_eq!(execute(&with(AlgorithmId::SplitByAttribute, json!({"field": "k", "value": "x".repeat(MAX_PARAMETERS)})), &p, &[], &c).unwrap_err(), "INVALID_PARAMETERS");
+        assert_eq!(execute(&with(AlgorithmId::SplitByAttribute, json!({"field": "k", "value": "x".repeat(MAX_PARAMETERS)})), &p, &[], &c, 4326).unwrap_err(), "INVALID_PARAMETERS");
         let mut d = req(AlgorithmId::Centroids);
         d.distance = Some(1.);
-        assert_eq!(execute(&d, &a, &[], &c).unwrap_err(), "UNEXPECTED_DISTANCE");
-        assert_eq!(execute(&req(AlgorithmId::Centroids), &a, &a, &c).unwrap_err(), "UNEXPECTED_OVERLAY");
+        assert_eq!(execute(&d, &a, &[], &c, 4326).unwrap_err(), "UNEXPECTED_DISTANCE");
+        assert_eq!(execute(&req(AlgorithmId::Centroids), &a, &a, &c, 4326).unwrap_err(), "UNEXPECTED_OVERLAY");
         // Mixed families on one side are refused, never silently filtered.
         let mixed = [a[0].clone(), p[0].clone()];
-        assert_eq!(execute(&req(AlgorithmId::Centroids), &mixed, &[], &c).unwrap_err(), "UNSUPPORTED_LOCAL_PROCESSING_PROFILE");
+        assert_eq!(execute(&req(AlgorithmId::Centroids), &mixed, &[], &c, 4326).unwrap_err(), "UNSUPPORTED_LOCAL_PROCESSING_PROFILE");
         let refs = vec![FeatureRef { layer: "root".into(), feature: Uuid::new_v4() }];
         let mut needs_b = req(AlgorithmId::DistanceMatrix);
         needs_b.left = refs.clone();

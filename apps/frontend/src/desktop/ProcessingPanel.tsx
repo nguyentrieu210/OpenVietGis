@@ -56,6 +56,9 @@ export default function ProcessingPanel({backend,revision,picked,onPreview,onCom
  const source=reproject?whole??left[0]?.layer:undefined;
  const sourceInfo=source?backend.layers?.info(source):undefined;
  const target=Number(values.target_srid)||0;
+ // SPEC 101 FR-008: tools run in the CRS of the first A layer; the panel names its unit.
+ const runCrs=(left[0]&&backend.layers?.info(left[0].layer)?.crs)||4326;
+ const degrees=runCrs===4326||runCrs===4756;
  const reprojectName=reproject&&sourceInfo&&target?sourceInfo.name+" (EPSG:"+target+")":null;
  const request=processingRequest(op,left,right,reprojectName??name,distance,groupField?field:"",values,reproject?whole??undefined:undefined);
  const signature=processingSignature(backend.key,revision,request);
@@ -166,10 +169,10 @@ export default function ProcessingPanel({backend,revision,picked,onPreview,onCom
   <li key={side+i}>{side} · {v.layer.slice(0,8)} / {v.feature.slice(0,8)}
    <button disabled={!!job} onClick={()=>(side==="A"?setLeft:setRight)(xs=>xs.filter((_,n)=>n!==i))}>Bỏ</button>
   </li>)}</ul>
- {op==="buffer"&&<label>Khoảng đệm (m chiếu EPSG:3857, không phải mét mặt đất)
+ {op==="buffer"&&<label>Khoảng đệm ({degrees?"m chiếu EPSG:3857, không phải mét mặt đất":"m theo EPSG:"+runCrs})
   <input value={distance} disabled={!!job} onChange={e=>setDistance(e.target.value)} type="number" min="0.01" max="100000" step="any"/>
  </label>}
- {tool&&<><p>{tool.about} Kho dự án lưu EPSG:4326 nên độ dài, dung sai và khoảng cách tính bằng độ, không phải mét.</p>
+ {tool&&<><p>{tool.about} Chạy trong CRS của lớp A đầu tiên (EPSG:{runCrs}); lớp khác được chuyển về CRS này. Độ dài, dung sai và khoảng cách tính bằng {degrees?"độ, không phải mét":"mét"}.</p>
   {tool.params.map(p=><label key={p.key}>{p.label}{p.kind===undefined?` (${p.min}–${p.max}${p.integer?", số nguyên":""})`:""}
    {p.kind==="choice"
     ?<select value={values[p.key]??p.default} disabled={!!job} onChange={e=>setValues(v=>({...v,[p.key]:e.target.value}))}>

@@ -15,7 +15,8 @@ fn schema(c:&Connection)->Result<Vec<(String,String,String)>>{
  let rows=q.query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"INVALID_SNAPSHOT")?;
  rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|_|"INVALID_SNAPSHOT")
 }
-pub fn restore(source:&Path,stage:&Path)->Result<()>{
+/// Returns the snapshot storage CRS (ADR-016), verified against a fresh store in that CRS.
+pub fn restore(source:&Path,stage:&Path)->Result<u32>{
  let m=fs::symlink_metadata(source).map_err(|_|"INVALID_SNAPSHOT")?;
  if !m.file_type().is_file()||m.len()>MAX{return Err("RESOURCE_LIMIT")}
  for suffix in ["-wal","-shm","-journal"]{
@@ -30,9 +31,11 @@ pub fn restore(source:&Path,stage:&Path)->Result<()>{
  out.sync_all().map_err(|_|"STORAGE_UNAVAILABLE")?;drop(out);
  // Compare executable schema against an actual fresh trusted shared LocalStore.
  // Current schema only: older formats require a separately qualified migration.
+ let srid:u32=db(&path)?.query_row("SELECT srs_id FROM gpkg_geometry_columns WHERE table_name='features'",[],|r|r.get(0)).map_err(|_|"INVALID_SNAPSHOT")?;
+ if !ovg_mobile_engine::crs::is_layer_crs(srid){return Err("UNSUPPORTED_SNAPSHOT_SCHEMA")}
  let oracle=tempfile::tempdir_in(stage).map_err(|_|"STORAGE_UNAVAILABLE")?;
  let op=oracle.path().join("oracle.gpkg");
- {let s=LocalStore::open(&op,MAX).map_err(|_|"STORAGE_UNAVAILABLE")?;s.checkpoint().map_err(|_|"STORAGE_UNAVAILABLE")?;}
+ {let s=if srid==4326{LocalStore::open(&op,MAX)}else{LocalStore::create(&op,MAX,srid)}.map_err(|_|"STORAGE_UNAVAILABLE")?;s.checkpoint().map_err(|_|"STORAGE_UNAVAILABLE")?;}
  {let a=db(&path)?;let b=db(&op)?;
  let app:i32=a.pragma_query_value(None,"application_id",|r|r.get(0)).map_err(|_|"INVALID_SNAPSHOT")?;
  let version:i64=a.query_row("SELECT schema_version FROM ovg_local_metadata WHERE singleton=1",[],|r|r.get(0)).map_err(|_|"INVALID_SNAPSHOT")?;
@@ -46,7 +49,7 @@ pub fn restore(source:&Path,stage:&Path)->Result<()>{
  if foreign!=0{return Err("INVALID_SNAPSHOT")}
  }
  drop(oracle);
- {let s=LocalStore::open(&path,MAX).map_err(|_|"INVALID_SNAPSHOT")?;s.checkpoint().map_err(|_|"STORAGE_UNAVAILABLE")?;}
+ {let s=LocalStore::open(&path,MAX).map_err(|_|"INVALID_SNAPSHOT")?;if s.srid()!=srid{return Err("INVALID_SNAPSHOT")}s.checkpoint().map_err(|_|"STORAGE_UNAVAILABLE")?;}
  fs::OpenOptions::new().write(true).open(&path).and_then(|f|f.sync_all()).map_err(|_|"STORAGE_UNAVAILABLE")?;
- Ok(())
+ Ok(srid)
 }
