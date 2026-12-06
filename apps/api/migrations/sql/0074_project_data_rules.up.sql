@@ -1,5 +1,5 @@
 -- revision: 0074_project_data_rules
--- down_revision: 0071_region_history_fork_lineage
+-- down_revision: 0073_vn2000_exchange_crs
 -- SPEC 092: one versioned data-rules document per project (domains, subtypes, attribute and
 -- topology rules). The Rust commit path validates and enforces it; this table only stores it.
 -- 0074 is reserved for this change; whichever of 0072 (#191) / 0073 (#188) merges first, this

@@ -1,0 +1,715 @@
+{
+  "about": "SPEC 089 shared parity fixture. Expected values are hand-computed. The mobile engine (geo) checks them offline; the Web SQL checks them against PostGIS. Match rows by source/overlay ids and values, then Hausdorff distance <= tolerance; when vertices is true the vertex counts must also match.",
+  "tolerance": 0.000001,
+  "cases": [
+    {
+      "name": "symmetric difference keeps the parts covered once",
+      "algorithm": "symmetric_difference",
+      "epsg": 3857,
+      "parameters": {},
+      "input": [
+        {
+          "id": "a",
+          "attributes": {"k":"a"},
+          "geometry": {"type": "Polygon", "coordinates": [[[0,0],[2,0],[2,2],[0,2],[0,0]]]}
+        }
+      ],
+      "overlay": [
+        {
+          "id": "b",
+          "attributes": {"k":"b"},
+          "geometry": {"type": "Polygon", "coordinates": [[[1,0],[3,0],[3,2],[1,2],[1,0]]]}
+        }
+      ],
+      "expected": [
+        {
+          "source": "a",
+          "overlay": null,
+          "geometry": {"type": "Polygon", "coordinates": [[[0,0],[1,0],[1,2],[0,2],[0,0]]]}
+        },
+        {
+          "source": null,
+          "overlay": "b",
+          "geometry": {"type": "Polygon", "coordinates": [[[2,0],[3,0],[3,2],[2,2],[2,0]]]}
+        }
+      ]
+    },
+    {
+      "name": "merge appends both layers",
+      "algorithm": "merge_layers",
+      "epsg": 3857,
+      "parameters": {},
+      "input": [
+        {
+          "id": "a",
+          "attributes": {"k":1},
+          "geometry": {"type": "Point", "coordinates": [0,0]}
+        }
+      ],
+      "overlay": [
+        {
+          "id": "b",
+          "attributes": {"j":2},
+          "geometry": {"type": "Point", "coordinates": [5,5]}
+        }
+      ],
+      "expected": [
+        {
+          "source": "a",
+          "overlay": null,
+          "geometry": {"type": "Point", "coordinates": [0,0]}
+        },
+        {
+          "source": null,
+          "overlay": "b",
+          "geometry": {"type": "Point", "coordinates": [5,5]}
+        }
+      ]
+    },
+    {
+      "name": "centroid of a line",
+      "algorithm": "centroids",
+      "epsg": 3857,
+      "parameters": {},
+      "vertices": true,
+      "input": [
+        {
+          "id": "ln",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[0,0],[4,0]]}
+        }
+      ],
+      "overlay": [],
+      "expected": [
+        {
+          "source": "ln",
+          "overlay": null,
+          "geometry": {"type": "Point", "coordinates": [2,0]}
+        }
+      ]
+    },
+    {
+      "name": "centroid of a polygon",
+      "algorithm": "centroids",
+      "epsg": 3857,
+      "parameters": {},
+      "vertices": true,
+      "input": [
+        {
+          "id": "sq",
+          "attributes": {"name":"square"},
+          "geometry": {"type": "Polygon", "coordinates": [[[0,0],[2,0],[2,2],[0,2],[0,0]]]}
+        },
+        {
+          "id": "tri",
+          "attributes": {"name":"triangle"},
+          "geometry": {"type": "Polygon", "coordinates": [[[0,0],[3,0],[0,3],[0,0]]]}
+        }
+      ],
+      "overlay": [],
+      "expected": [
+        {
+          "source": "sq",
+          "overlay": null,
+          "geometry": {"type": "Point", "coordinates": [1,1]}
+        },
+        {
+          "source": "tri",
+          "overlay": null,
+          "geometry": {"type": "Point", "coordinates": [1,1]}
+        }
+      ]
+    },
+    {
+      "name": "convex hull fills the notch and drops collinear lines",
+      "algorithm": "convex_hull",
+      "epsg": 3857,
+      "parameters": {},
+      "vertices": true,
+      "input": [
+        {
+          "id": "l",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[0,0],[2,0],[1,1]]}
+        },
+        {
+          "id": "z",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[0,0],[1,0],[2,0]]}
+        }
+      ],
+      "overlay": [],
+      "expected": [
+        {
+          "source": "l",
+          "overlay": null,
+          "geometry": {"type": "Polygon", "coordinates": [[[0,0],[2,0],[1,1],[0,0]]]}
+        }
+      ]
+    },
+    {
+      "name": "convex hull of an L polygon",
+      "algorithm": "convex_hull",
+      "epsg": 3857,
+      "parameters": {},
+      "vertices": true,
+      "input": [
+        {
+          "id": "L",
+          "attributes": {},
+          "geometry": {"type": "Polygon", "coordinates": [[[0,0],[2,0],[2,1],[1,1],[1,2],[0,2],[0,0]]]}
+        }
+      ],
+      "overlay": [],
+      "expected": [
+        {
+          "source": "L",
+          "overlay": null,
+          "geometry": {"type": "Polygon", "coordinates": [[[0,0],[2,0],[2,1],[1,2],[0,2],[0,0]]]}
+        }
+      ]
+    },
+    {
+      "name": "Douglas-Peucker simplify (LineString)",
+      "algorithm": "simplify",
+      "epsg": 3857,
+      "parameters": {"tolerance":0.5},
+      "vertices": true,
+      "input": [
+        {
+          "id": "line",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[0,0],[1,0.1],[2,0],[3,2],[4,0]]}
+        }
+      ],
+      "overlay": [],
+      "expected": [
+        {
+          "source": "line",
+          "overlay": null,
+          "geometry": {"type": "LineString", "coordinates": [[0,0],[2,0],[3,2],[4,0]]}
+        }
+      ]
+    },
+    {
+      "name": "Douglas-Peucker simplify (Polygon)",
+      "algorithm": "simplify",
+      "epsg": 3857,
+      "parameters": {"tolerance":0.5},
+      "vertices": true,
+      "input": [
+        {
+          "id": "poly",
+          "attributes": {},
+          "geometry": {"type": "Polygon", "coordinates": [[[0,0],[2,0.05],[4,0],[4,4],[0,4],[0,0]]]}
+        }
+      ],
+      "overlay": [],
+      "expected": [
+        {
+          "source": "poly",
+          "overlay": null,
+          "geometry": {"type": "Polygon", "coordinates": [[[0,0],[4,0],[4,4],[0,4],[0,0]]]}
+        }
+      ]
+    },
+    {
+      "name": "simplify keeps the original when the result would be invalid",
+      "algorithm": "simplify",
+      "epsg": 3857,
+      "parameters": {"tolerance":2.5},
+      "vertices": true,
+      "input": [
+        {
+          "id": "bump",
+          "attributes": {},
+          "geometry": {"type": "Polygon", "coordinates": [[[0,0],[10,0],[10,10],[5,12],[0,10],[0,0]],[[4.5,10.5],[5.5,10.5],[5.5,11],[4.5,11],[4.5,10.5]]]}
+        }
+      ],
+      "overlay": [],
+      "expected": [
+        {
+          "source": "bump",
+          "overlay": null,
+          "geometry": {"type": "Polygon", "coordinates": [[[0,0],[10,0],[10,10],[5,12],[0,10],[0,0]],[[4.5,10.5],[5.5,10.5],[5.5,11],[4.5,11],[4.5,10.5]]]}
+        }
+      ]
+    },
+    {
+      "name": "Chaikin smoothing keeps line ends and cuts every ring corner (LineString)",
+      "algorithm": "smooth",
+      "epsg": 3857,
+      "parameters": {"iterations":1},
+      "vertices": true,
+      "input": [
+        {
+          "id": "line",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[0,0],[4,0],[4,4]]}
+        }
+      ],
+      "overlay": [],
+      "expected": [
+        {
+          "source": "line",
+          "overlay": null,
+          "geometry": {"type": "LineString", "coordinates": [[0,0],[3,0],[4,1],[4,4]]}
+        }
+      ]
+    },
+    {
+      "name": "Chaikin smoothing keeps line ends and cuts every ring corner (Polygon)",
+      "algorithm": "smooth",
+      "epsg": 3857,
+      "parameters": {"iterations":1},
+      "vertices": true,
+      "input": [
+        {
+          "id": "tri",
+          "attributes": {},
+          "geometry": {"type": "Polygon", "coordinates": [[[0,0],[8,8],[0,16],[0,0]]]}
+        }
+      ],
+      "overlay": [],
+      "expected": [
+        {
+          "source": "tri",
+          "overlay": null,
+          "geometry": {"type": "Polygon", "coordinates": [[[2,2],[6,6],[6,10],[2,14],[0,12],[0,4],[2,2]]]}
+        }
+      ]
+    },
+    {
+      "name": "densify splits long segments evenly (LineString)",
+      "algorithm": "densify",
+      "epsg": 3857,
+      "parameters": {"max_segment_length":1.5},
+      "vertices": true,
+      "input": [
+        {
+          "id": "line",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[0,0],[3,0],[3,1]]}
+        }
+      ],
+      "overlay": [],
+      "expected": [
+        {
+          "source": "line",
+          "overlay": null,
+          "geometry": {"type": "LineString", "coordinates": [[0,0],[1.5,0],[3,0],[3,1]]}
+        }
+      ]
+    },
+    {
+      "name": "densify splits long segments evenly (Polygon)",
+      "algorithm": "densify",
+      "epsg": 3857,
+      "parameters": {"max_segment_length":1.5},
+      "vertices": true,
+      "input": [
+        {
+          "id": "sq",
+          "attributes": {},
+          "geometry": {"type": "Polygon", "coordinates": [[[0,0],[2,0],[2,2],[0,2],[0,0]]]}
+        }
+      ],
+      "overlay": [],
+      "expected": [
+        {
+          "source": "sq",
+          "overlay": null,
+          "geometry": {"type": "Polygon", "coordinates": [[[0,0],[1,0],[2,0],[2,1],[2,2],[1,2],[0,2],[0,1],[0,0]]]}
+        }
+      ]
+    },
+    {
+      "name": "line intersections are crossing points per pair",
+      "algorithm": "line_intersections",
+      "epsg": 3857,
+      "parameters": {},
+      "input": [
+        {
+          "id": "l1",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[0,0],[4,4]]}
+        },
+        {
+          "id": "l2",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[10,10],[11,11]]}
+        }
+      ],
+      "overlay": [
+        {
+          "id": "m1",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[0,4],[4,0]]}
+        },
+        {
+          "id": "m2",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[0,1],[4,1]]}
+        }
+      ],
+      "expected": [
+        {
+          "source": "l1",
+          "overlay": "m1",
+          "geometry": {"type": "Point", "coordinates": [2,2]}
+        },
+        {
+          "source": "l1",
+          "overlay": "m2",
+          "geometry": {"type": "Point", "coordinates": [1,1]}
+        }
+      ]
+    },
+    {
+      "name": "count points including the boundary",
+      "algorithm": "count_points_in_polygon",
+      "epsg": 3857,
+      "parameters": {},
+      "input": [
+        {
+          "id": "A",
+          "attributes": {},
+          "geometry": {"type": "Polygon", "coordinates": [[[0,0],[2,0],[2,2],[0,2],[0,0]]]}
+        },
+        {
+          "id": "B",
+          "attributes": {},
+          "geometry": {"type": "Polygon", "coordinates": [[[3,0],[5,0],[5,2],[3,2],[3,0]]]}
+        }
+      ],
+      "overlay": [
+        {
+          "id": "p1",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [1,1]}
+        },
+        {
+          "id": "p2",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [2,1]}
+        },
+        {
+          "id": "p3",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [4,1]}
+        },
+        {
+          "id": "p4",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [10,10]}
+        }
+      ],
+      "expected": [
+        {
+          "source": "A",
+          "overlay": null,
+          "values": {"point_count":2},
+          "geometry": {"type": "Polygon", "coordinates": [[[0,0],[2,0],[2,2],[0,2],[0,0]]]}
+        },
+        {
+          "source": "B",
+          "overlay": null,
+          "values": {"point_count":1},
+          "geometry": {"type": "Polygon", "coordinates": [[[3,0],[5,0],[5,2],[3,2],[3,0]]]}
+        }
+      ]
+    },
+    {
+      "name": "nearest neighbour with id tie break",
+      "algorithm": "nearest_neighbour",
+      "epsg": 3857,
+      "parameters": {},
+      "input": [
+        {
+          "id": "a",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [0,0]}
+        },
+        {
+          "id": "b",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [10,0]}
+        },
+        {
+          "id": "c",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [5,0]}
+        }
+      ],
+      "overlay": [
+        {
+          "id": "y",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [9,0]}
+        },
+        {
+          "id": "x",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [1,0]}
+        },
+        {
+          "id": "z",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [0,3]}
+        }
+      ],
+      "expected": [
+        {
+          "source": "a",
+          "overlay": "x",
+          "values": {"distance":1},
+          "geometry": {"type": "Point", "coordinates": [0,0]}
+        },
+        {
+          "source": "b",
+          "overlay": "y",
+          "values": {"distance":1},
+          "geometry": {"type": "Point", "coordinates": [10,0]}
+        },
+        {
+          "source": "c",
+          "overlay": "x",
+          "values": {"distance":4},
+          "geometry": {"type": "Point", "coordinates": [5,0]}
+        }
+      ]
+    },
+    {
+      "name": "points along a line every interval",
+      "algorithm": "points_along_lines",
+      "epsg": 3857,
+      "parameters": {"distance":1.5},
+      "input": [
+        {
+          "id": "l",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[0,0],[3,0],[3,1]]}
+        }
+      ],
+      "overlay": [],
+      "expected": [
+        {
+          "source": "l",
+          "overlay": null,
+          "values": {"distance_along":0},
+          "geometry": {"type": "Point", "coordinates": [0,0]}
+        },
+        {
+          "source": "l",
+          "overlay": null,
+          "values": {"distance_along":1.5},
+          "geometry": {"type": "Point", "coordinates": [1.5,0]}
+        },
+        {
+          "source": "l",
+          "overlay": null,
+          "values": {"distance_along":3},
+          "geometry": {"type": "Point", "coordinates": [3,0]}
+        }
+      ]
+    },
+    {
+      "name": "locate points on the nearest line",
+      "algorithm": "locate_points_on_lines",
+      "epsg": 3857,
+      "parameters": {},
+      "input": [
+        {
+          "id": "p",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [1,1]}
+        },
+        {
+          "id": "q",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [5,0.5]}
+        }
+      ],
+      "overlay": [
+        {
+          "id": "l1",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[0,0],[4,0]]}
+        },
+        {
+          "id": "l2",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[5,0],[5,10]]}
+        }
+      ],
+      "expected": [
+        {
+          "source": "p",
+          "overlay": "l1",
+          "values": {"measure":1,"distance":1},
+          "geometry": {"type": "Point", "coordinates": [1,1]}
+        },
+        {
+          "source": "q",
+          "overlay": "l2",
+          "values": {"measure":0.5,"distance":0},
+          "geometry": {"type": "Point", "coordinates": [5,0.5]}
+        }
+      ]
+    },
+    {
+      "name": "DBSCAN numbers clusters by smallest id and leaves noise null",
+      "algorithm": "dbscan",
+      "epsg": 3857,
+      "parameters": {"eps":1.5,"min_points":2},
+      "input": [
+        {
+          "id": "f",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [20,0]}
+        },
+        {
+          "id": "d",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [10,10]}
+        },
+        {
+          "id": "e",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [11,10]}
+        },
+        {
+          "id": "a",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [0,0]}
+        },
+        {
+          "id": "b",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [1,0]}
+        },
+        {
+          "id": "c",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [0,1]}
+        }
+      ],
+      "overlay": [],
+      "expected": [
+        {
+          "source": "a",
+          "overlay": null,
+          "values": {"cluster_id":1},
+          "geometry": {"type": "Point", "coordinates": [0,0]}
+        },
+        {
+          "source": "b",
+          "overlay": null,
+          "values": {"cluster_id":1},
+          "geometry": {"type": "Point", "coordinates": [1,0]}
+        },
+        {
+          "source": "c",
+          "overlay": null,
+          "values": {"cluster_id":1},
+          "geometry": {"type": "Point", "coordinates": [0,1]}
+        },
+        {
+          "source": "d",
+          "overlay": null,
+          "values": {"cluster_id":2},
+          "geometry": {"type": "Point", "coordinates": [10,10]}
+        },
+        {
+          "source": "e",
+          "overlay": null,
+          "values": {"cluster_id":2},
+          "geometry": {"type": "Point", "coordinates": [11,10]}
+        },
+        {
+          "source": "f",
+          "overlay": null,
+          "values": {"cluster_id":null},
+          "geometry": {"type": "Point", "coordinates": [20,0]}
+        }
+      ]
+    },
+    {
+      "name": "k-means separates two tight groups",
+      "algorithm": "kmeans",
+      "epsg": 3857,
+      "parameters": {"clusters":2},
+      "input": [
+        {
+          "id": "d",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [10,10]}
+        },
+        {
+          "id": "e",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [11,10]}
+        },
+        {
+          "id": "f",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [10,11]}
+        },
+        {
+          "id": "a",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [0,0]}
+        },
+        {
+          "id": "b",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [1,0]}
+        },
+        {
+          "id": "c",
+          "attributes": {},
+          "geometry": {"type": "Point", "coordinates": [0,1]}
+        }
+      ],
+      "overlay": [],
+      "expected": [
+        {
+          "source": "a",
+          "overlay": null,
+          "values": {"cluster_id":1},
+          "geometry": {"type": "Point", "coordinates": [0,0]}
+        },
+        {
+          "source": "b",
+          "overlay": null,
+          "values": {"cluster_id":1},
+          "geometry": {"type": "Point", "coordinates": [1,0]}
+        },
+        {
+          "source": "c",
+          "overlay": null,
+          "values": {"cluster_id":1},
+          "geometry": {"type": "Point", "coordinates": [0,1]}
+        },
+        {
+          "source": "d",
+          "overlay": null,
+          "values": {"cluster_id":2},
+          "geometry": {"type": "Point", "coordinates": [10,10]}
+        },
+        {
+          "source": "e",
+          "overlay": null,
+          "values": {"cluster_id":2},
+          "geometry": {"type": "Point", "coordinates": [11,10]}
+        },
+        {
+          "source": "f",
+          "overlay": null,
+          "values": {"cluster_id":2},
+          "geometry": {"type": "Point", "coordinates": [10,11]}
+        }
+      ]
+    }
+  ]
+}

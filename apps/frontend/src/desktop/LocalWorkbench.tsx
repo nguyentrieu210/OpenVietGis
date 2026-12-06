@@ -28,6 +28,7 @@ import {STUDIO_COMMAND_EVENT,studioCommandFor,type StudioDocumentActivity,type S
 
 import {vertices,moveVertex} from "@openvietgis/spatial-workspace/vertices";
 import {exportMapLayout,type LayoutLayer} from "./mapLayout";
+import {EXCHANGE_CRS} from "../crs-display";
 type Kind="point"|"line"|"polygon";
 const empty=():GeoJSON.FeatureCollection=>({type:"FeatureCollection",features:[]});
 type Overlay={id:string;handle:string;name:string;style:LayerStyle};
@@ -222,7 +223,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     let beforePan="";
     const visible=()=>!!m?.getCanvas().checkVisibility()&&!m?.getContainer().closest("[inert],[hidden]");
     const stopPan=m&&attachSpacePanController({map:()=>m,enabled:visible,modalOpen:()=>!!visibleModal(),
-      target:(surface,t)=>surface.getCanvas().contains(t),
+      target:(surface,t)=>surface.getCanvas().contains(t)&&!t.closest(".maplibregl-ctrl"),
       canStart:(surface,target,pointer)=>{const c=surface.getCanvas();if(!visible()||target!==c&&!(target===document.body&&pointer&&c.contains(document.elementFromPoint(pointer.x,pointer.y))))return false;beforePan=c.style.cursor;return true;},
       preserveView:()=>{},cursor:()=>beforePan});
     return()=>{stopPan?.();stopResize?.();alive.current=false;sequence.current++;dirty.current=false;styleReady.current=false;map.current=undefined;m?.remove();releaseProtocol()};
@@ -636,7 +637,7 @@ history:<div className="studio-ribbon-group"><span>Lịch sử</span><Button dis
       <button disabled={busy} aria-expanded={schemaOpen} onClick={()=>setSchemaOpen(!schemaOpen)}>Trường thuộc tính</button>
     </div>
     {schemaOpen&&<div className="ovg-local-tools"><label>Định nghĩa trường (JSON)<textarea rows={4} value={schemaText} onChange={e=>setSchemaText(e.target.value)}/></label><button disabled={busy} onClick={()=>void saveSchema()}>Áp dụng schema</button></div>}
-    {csvOpen&&<div className="ovg-local-tools"><label>Cột X <input value={csvX} onChange={e=>setCsvX(e.target.value)} maxLength={128}/></label><label>Cột Y <input value={csvY} onChange={e=>setCsvY(e.target.value)} maxLength={128}/></label><label>EPSG <input value={csvCrs} onChange={e=>setCsvCrs(e.target.value)} maxLength={10}/></label><select aria-label="Dấu phân cách CSV" value={csvDelimiter} onChange={e=>setCsvDelimiter(e.target.value as ","|";"|"tab")}><option value=",">Phẩy</option><option value=";">Chấm phẩy</option><option value="tab">Tab</option></select><button disabled={busy} onClick={()=>void run(async()=>{const epsg=Number(csvCrs);if(!Number.isSafeInteger(epsg)||epsg<=0||epsg>4294967295)throw Error("EPSG không hợp lệ");const n=await desktop.importCSV(handle,{x:csvX,y:csvY,epsg,delimiter:csvDelimiter});if(n!==null){setCsvOpen(false);await afterMutation()}})}>Chọn file CSV</button></div>}
+    {csvOpen&&<div className="ovg-local-tools"><label>Cột X <input value={csvX} onChange={e=>setCsvX(e.target.value)} maxLength={128}/></label><label>Cột Y <input value={csvY} onChange={e=>setCsvY(e.target.value)} maxLength={128}/></label><label>CRS nguồn <select value={csvCrs} onChange={e=>setCsvCrs(e.target.value)}>{EXCHANGE_CRS.map(c=><option key={c.code} value={c.code}>EPSG:{c.code} · {c.label}</option>)}</select></label><select aria-label="Dấu phân cách CSV" value={csvDelimiter} onChange={e=>setCsvDelimiter(e.target.value as ","|";"|"tab")}><option value=",">Phẩy</option><option value=";">Chấm phẩy</option><option value="tab">Tab</option></select><button disabled={busy} onClick={()=>void run(async()=>{const epsg=Number(csvCrs);if(!Number.isSafeInteger(epsg)||epsg<=0||epsg>4294967295)throw Error("EPSG không hợp lệ");const n=await desktop.importCSV(handle,{x:csvX,y:csvY,epsg,delimiter:csvDelimiter});if(n!==null){setCsvOpen(false);await afterMutation()}})}>Chọn file CSV</button></div>}
     {report&&<section className="ovg-local-table"><button onClick={()=>setReport("")}>Đóng báo cáo</button><pre>{report}</pre></section>}
     <div className={"studio-map-frame"+(layoutOpen?(portrait?" print-portrait":" print-landscape"):"")}>
       <div ref={canvas} className="ovg-local-map" aria-label="Bản đồ dữ liệu cục bộ"/>
