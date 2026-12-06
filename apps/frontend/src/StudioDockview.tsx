@@ -2,7 +2,7 @@ import {Checkbox} from "@openvietgis/ui-react/arco";
 import type {DockLayout} from "@openvietgis/ui-react/workbench/chrome-preferences";
 import {useEffect,useRef,useState,type ReactNode,type ComponentProps} from "react";
 import {uiConfirm} from "./ui-dialog";
-import {Workbench,layoutKey,saveLayout,persistableLayout,readLayout,restoreVisibleLayout,portableLayout,resetPresetInPlace,type PanelSpec,type Scope} from "@openvietgis/ui-react/workbench";
+import {Workbench,layoutKey,saveLayout,persistableLayout,applyWorkspaceLayout,portableLayout,type PanelSpec,type Scope} from "@openvietgis/ui-react/workbench";
 import {WorkbenchSlots,useWorkbenchSlot,visiblePanelIds,registerPanelContributions} from "@openvietgis/ui-react/workbench/panel-slots";
 import {Button,Input,Select} from "@openvietgis/ui-react/arco";
 import {PluginDockHost} from "./plugins/PluginWorkspace";
@@ -12,7 +12,7 @@ import {addWorkspace,renameWorkspace,selectWorkspace,deleteWorkspace,loadWorkspa
 import type {StudioDockContribution} from "./studio-contract";
 import "@openvietgis/ui-react/workbench/styles/studio-dockview.css";
 import type {MapArea} from "./adaptive-workbench";
-import {projectMapPanels,areaPanels,areaWorkspace,AREA_LAYOUTS} from "@openvietgis/ui-react/workbench/project-panels";
+import {projectMapPanels,projectPanel,areaPanels,areaWorkspace,AREA_LAYOUTS} from "@openvietgis/ui-react/workbench/project-panels";
 type PanelId="map"|"layers"|"inspector"|"tools"|"attributes"|"comparison"|"comparison2"|"comparison3"|"temporal"|"processing"|"modeler"|"ai"|"scene"|"overview";
 type Api=Parameters<NonNullable<ComponentProps<typeof Workbench>["onReady"]>>[0];
 type PanelProps=Parameters<PanelSpec["render"]>[0];
@@ -21,18 +21,18 @@ type Contribution={pluginId:string;panels:readonly StudioDockContribution[]};
 const Slot=({api}:PanelProps)=>{const content=useWorkbenchSlot(api.id);return <div className="ovg-studio-dock-slot" data-slot={api.id}>{api.id.startsWith("plugin:")?<PluginDockHost>{content}</PluginDockHost>:content}</div>};
 const corePanels:PanelSpec[]=[
  ...projectMapPanels(Slot,Slot,Slot),
- {id:"inspector",title:"Thông tin",render:Slot,placement:"right",initialWidth:300},
+ projectPanel("inspector",Slot),
  {id:"comparison",document:true,title:"Bản đồ so sánh",render:Slot,placement:"right",initialWidth:460},
  {id:"comparison2",document:true,title:"Bản đồ so sánh 2",render:Slot,placement:"below",referencePanel:"comparison",initialHeight:300},
  {id:"comparison3",document:true,title:"Bản đồ so sánh 3",render:Slot,placement:"within",referencePanel:"comparison2"},
  {id:"temporal",document:true,title:"Bản đồ thời gian",render:Slot,placement:"right",initialWidth:460},
- {id:"processing",title:"Hộp công cụ xử lý",render:Slot,placement:"right",initialWidth:340},
+ projectPanel("processing",Slot),
  // Core GIS tools (catalog/CRS, import/export, editing, analysis…) dock beside the map instead of floating over it.
- {id:"tools",title:"Công cụ GIS",render:Slot,placement:"right",initialWidth:480},
- {id:"modeler",title:"Processing Modeler",render:Slot,placement:"below",initialHeight:460},
- {id:"ai",title:"AI Copilot",render:Slot,placement:"right",initialWidth:440},
- {id:"scene",title:"Các lớp 3D",render:Slot,placement:"right",initialWidth:300},
- {id:"overview",title:"Tổng quan không gian",render:Slot,placement:"right",initialWidth:280,readOnlyPopout:true}
+ projectPanel("tools",Slot),
+ projectPanel("modeler",Slot),
+ projectPanel("ai",Slot),
+ projectPanel("scene",Slot),
+ projectPanel("overview",Slot)
 ];
 export function studioDockPanels(contribution?:Contribution){
  return contribution?registerPanelContributions(contribution.pluginId,contribution.panels,Slot):[];
@@ -49,7 +49,7 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
  // Wave 20: one registry, sized for the work area; each area keeps its own saved layout.
  const panels=areaPanels([...corePanels,...dynamic.map(p=>p.spec)],area);
  const shownArea=useRef(area);
- const areaKey=(id:string,a=shownArea.current)=>layoutKey({...scope,workspace:areaWorkspace(id,a)});
+ const areaKey=(id:string,a:string|undefined=shownArea.current)=>layoutKey({...scope,workspace:areaWorkspace(id,a)});
  const panelsRef=useRef(panels);panelsRef.current=panels;
  const content=new Map<string,ReactNode>(Object.entries(slots));
  for(const p of dynamic)content.set(p.spec.id,p.content);
@@ -63,8 +63,12 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
  useEffect(()=>()=>{operationEpoch.current++},[]);
  const applyWorkspace=(id:string,a=api)=>{
   if(!a)return false;layoutApplying.current=true;
-  try{const layout=readLayout(localStorage,areaKey(id),panelsRef.current);if(layout)restoreVisibleLayout(a,layout,visible);else{resetPresetInPlace(a,panelsRef.current,"map",visible);a.fromJSON(a.toJSON(),{reuseExistingPanels:true});const open=AREA_LAYOUTS[shownArea.current??"gis"]?.open;if(open?.length)onAreaDefaults?.(open)}return true}
-  catch{resetPresetInPlace(a,panelsRef.current,"map",visible);setNotice("Bố cục cũ không tương thích; đã khôi phục bố cục an toàn.");return false}
+  try{
+   const result=applyWorkspaceLayout(a,localStorage,areaKey(id),panelsRef.current,"map",visible);
+   if(result==="recovered")setNotice("Bố cục cũ không tương thích; đã khôi phục bố cục an toàn.");
+   if(result!=="restored"){const open=AREA_LAYOUTS[shownArea.current??"gis"]?.open;if(open?.length)onAreaDefaults?.(open)}
+   return true;
+  }catch{setNotice("Không thể khôi phục bố cục.");return false}
   finally{queueMicrotask(()=>{layoutApplying.current=false})}
  };
  const readyApi=(a:Api)=>{setApi(a);shownArea.current=area;if(catalog.active!==scope.workspace||areaWorkspace(catalog.active,area)!==catalog.active)applyWorkspace(catalog.active,a)};
@@ -74,9 +78,10 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
   if(api.getPopouts().length||api.groups.some(g=>!g.api.isVisible)){setNotice("Hiện tất cả nhóm và gắn lại cửa sổ trước khi đổi khu làm việc; bố cục khu hiện tại được giữ nguyên.");return}
   // Keep the area being left exactly as the user arranged it before showing the next one.
   try{saveLayout(localStorage,areaKey(catalog.active),persistableLayout(api),panelsRef.current)}catch{/* optional presentation storage */}
-  shownArea.current=area;setNotice("");applyWorkspace(catalog.active);
+  const previousArea=shownArea.current;operationEpoch.current++;
+  shownArea.current=area;setNotice("");if(!applyWorkspace(catalog.active))shownArea.current=previousArea;
  },[api,area,locked]);
- const saveSettledLayout=(a:Api)=>{if(layoutApplying.current||a.getPopouts().length||a.groups.some(g=>!g.api.isVisible))return;try{saveLayout(localStorage,areaKey(catalog.active),persistableLayout(a),panelsRef.current)}catch{/* optional presentation storage */}};
+ const saveSettledLayout=(a:Api)=>{if(layoutApplying.current||shownArea.current!==area||a.getPopouts().length||a.hasMaximizedGroup()||a.groups.some(g=>!g.api.isVisible))return;try{saveLayout(localStorage,areaKey(catalog.active),persistableLayout(a),panelsRef.current)}catch{/* optional presentation storage */}};
  const commitCatalog=(next:WorkspaceCatalog,apply=false)=>{
   operationEpoch.current++;
   if(!saveWorkspaceCatalog(localStorage,scope,next)){setNotice("Không lưu được danh sách bố cục.");return false}
@@ -105,7 +110,7 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
   if(locked||catalog.active===scope.workspace)return;
   if(!(await uiConfirm("Xóa bố cục đã lưu này? Dữ liệu dự án không bị xóa.",{title:"Xóa bố cục",okLabel:"Xóa",danger:true})))return;
   const next=deleteWorkspace(catalog,scope,catalog.active);
-  if(next&&commitCatalog(next,true)){try{for(const a of [undefined,...Object.keys(AREA_LAYOUTS)] as (MapArea|undefined)[])localStorage.removeItem(areaKey(activeScope.workspace,a))}catch{/* orphaned presentation only */}}
+  if(next&&commitCatalog(next,true)){try{for(const a of [undefined,...Object.keys(AREA_LAYOUTS)])localStorage.removeItem(areaKey(activeScope.workspace,a))}catch{/* orphaned presentation only */}}
  };
  const exportFile=()=>{
   if(locked||!api||!flush())return;

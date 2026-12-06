@@ -373,3 +373,50 @@ test('phone drawers follow a loaded layout and reopened tools, and widening keep
  await expect(page.locator('.dv-edge-group')).toHaveCount(0);
  await expect(gridGroups).toHaveCount(wideGroups);
 });
+
+
+test('persistent tools use their registered placement when opening a new layout',async({page})=>{
+ await page.goto('/?workbench&persistentPlacement');
+ const map=page.getByTestId('map-panel'),tool=page.getByTestId('processing-panel');
+ await expect(map).toBeVisible();await expect(tool).toBeVisible();
+ const m=await map.boundingBox(),t=await tool.boundingBox();
+ expect(m&&t&&t.x>=m.x+m.width-2).toBeTruthy();
+});
+
+
+test('host panel requests respect locks and use the registered layout without replacing the map',async({page})=>{
+ await page.goto('/?workbench&commandFocus');
+ const map=page.getByTestId('map-panel'),attr=page.getByTestId('attributes-panel');
+ const mount=await map.getAttribute('data-mount');
+ await map.getByRole('button',{name:'Edit 0'}).click();
+ await page.getByRole('button',{name:'Toggle lock'}).click();
+ await page.getByRole('button',{name:'Open attributes via command'}).click();
+ await expect(attr).toHaveCount(0);
+ await page.getByRole('button',{name:'Toggle lock'}).click();
+ await page.getByRole('button',{name:'Open attributes via command'}).click();
+ await expect(attr).toBeVisible();
+ const m=await map.boundingBox(),a=await attr.boundingBox();
+ expect(m&&a&&a.y>=m.y+m.height-2).toBeTruthy();
+ await expect(map).toHaveAttribute('data-mount',mount!);
+ await expect(map.getByRole('button',{name:'Edit 1'})).toBeVisible();
+});
+
+
+test('switching work areas keeps the mounted map and restores each saved layout',async({page})=>{
+ await page.goto('/?workbench&areaLayout&commandFocus');
+ const map=page.getByTestId('map-panel');
+ await expect(map).toBeVisible();
+ const mount=await map.getAttribute('data-mount');
+ await map.getByRole('button',{name:'Edit 0'}).click();
+ await page.getByRole('button',{name:'Open attributes via command'}).click();
+ await expect(page.getByTestId('attributes-panel')).toBeVisible();
+ const gisKey=layoutKey({account:'a',project:'p1',workspace:'gis'});
+ const dataKey=layoutKey({account:'a',project:'p1',workspace:'gis:data'});
+ await expect.poll(()=>page.evaluate(k=>localStorage.getItem(k),gisKey)).not.toBeNull();
+ await page.getByRole('button',{name:'Switch area'}).click();
+ await expect.poll(()=>page.evaluate(k=>localStorage.getItem(k),dataKey)).not.toBeNull();
+ await page.getByRole('button',{name:'Switch area'}).click();
+ await expect(map).toHaveAttribute('data-mount',mount!);
+ await expect(map.getByRole('button',{name:'Edit 1'})).toBeVisible();
+ await expect(page.getByTestId('attributes-panel')).toBeVisible();
+});

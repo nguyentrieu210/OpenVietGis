@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {areaPanels,areaWorkspace,AREA_LAYOUTS} from "@openvietgis/ui-react/workbench/project-panels";
+import {areaPanels,areaWorkspace,AREA_LAYOUTS,projectPanel} from "@openvietgis/ui-react/workbench/project-panels";
 import {areaHasCommand,areaQuickCommands} from "./adaptive-workbench";
 
 describe("Wave 20 area layouts",()=>{
@@ -20,5 +20,17 @@ describe("Wave 20 area layouts",()=>{
   for(const a of ["flycam","data","layout","plugin","ai"] as const){
    expect(areaQuickCommands(a)).toContain("LAYERS");expect(areaHasCommand(a,{alias:"LAYERS"})).toBe(true);
   }
+ });
+});
+
+describe("Canonical workbench panel roles",()=>{
+ it("preserves host IDs and titles but derives the same placement from the semantic role",()=>{
+  const render=()=>null;
+  const web=projectPanel("layers",render);
+  const desktop=projectPanel("layers",render,{id:"controls",title:"Project layers"});
+  expect(desktop).toMatchObject({id:"controls",title:"Project layers",placement:web.placement,initialWidth:web.initialWidth});
+  expect(projectPanel("attributes",render).placement).toBe("below");
+  expect(projectPanel("processing",render).placement).toBe("right");
+  expect(projectPanel("photo",render,{id:"inspector"})).toMatchObject({id:"inspector",document:true,referencePanel:"map",placement:"within"});
  });
 });
