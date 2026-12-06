@@ -20,14 +20,27 @@ describe("SPEC 088 GeoPackage symbology through the Web style document",()=>{
  });
  it("colors categorized, graduated and rule renderers with the Web modules",()=>{
   const cat=cleanLayerView({renderer:"categorized",categoryField:"kind",categoryColors:{a:"#112233"}});
-  expect(featureColor({kind:"a"},cat,fields,"#000000")).toBe("#112233");
-  expect(featureColor({kind:"b"},cat,fields,"#000000")).toBe(categoryColor("b",cat));
+  expect(featureColor({kind:"a"},cat,fields)).toBe("#112233");
+  expect(featureColor({kind:"b"},cat,fields)).toBe(categoryColor("b",cat));
   const grad=cleanLayerView({renderer:"graduated",gradField:"n",gradBreaks:[0,5,10]});
-  expect(featureColor({n:7},grad,fields,"#000000")).toBe(gradColor(1,grad));
+  expect(featureColor({n:7},grad,fields)).toBe(gradColor(1,grad));
   const rules=cleanLayerView({renderer:"rules",rules:[{id:"r",label:"High",field:"n",op:"gte",value:"5",color:"#abcdef"}]});
-  expect(featureColor({n:6},rules,fields,"#000000")).toBe("#abcdef");
-  expect(featureColor({n:1},rules,fields,"#000000")).toBe("#000000");
-  expect(featureColor({kind:"a"},emptyLayerView,fields,"#000000")).toBe("#000000");
+  expect(featureColor({n:6},rules,fields)).toBe("#abcdef");
+  expect(featureColor({n:1},rules,fields)).toBeUndefined();
+  expect(featureColor({kind:"a"},emptyLayerView,fields)).toBeUndefined();
+ });
+ it("leaves single-style and unmatched features to the live layer fill and stroke",()=>{
+  const rules=cleanLayerView({renderer:"rules",rules:[{id:"r",label:"High",field:"n",op:"gte",value:"5",color:"#abcdef"}]});
+  const out=styleViewport({type:"FeatureCollection",features:[point("1",{n:6}),point("2",{n:1})]},layer,rules,"#000000");
+  expect(out.data.features.map(f=>f.properties?.[COLOR_PROPERTY])).toEqual(["#abcdef",undefined]);
+  expect(out.rows.map(r=>r.color)).toEqual(["#abcdef","#000000"]);
+  const single=styleViewport({type:"FeatureCollection",features:[point("1",{n:6})]},layer,cleanLayerView({renderer:"single"}),"#000000");
+  expect(single.data.features[0]?.properties).not.toHaveProperty(COLOR_PROPERTY);
+ });
+ it("bounds field names by UTF-8 bytes like the host",()=>{
+  const vietnamese="Tên chủ sử dụng đất ".repeat(5);
+  expect([vietnamese.length,new TextEncoder().encode(vietnamese).length]).toEqual([100,150]);
+  expect(styleFields(cleanLayerView({renderer:"categorized",categoryField:vietnamese,labelField:"tên"}),[])).toEqual(["tên"]);
  });
  it("filters a viewport and keeps label rows aligned with drawn features",()=>{
   const view=cleanLayerView({renderer:"categorized",categoryField:"kind",categoryColors:{a:"#112233"},filterField:"kind",filterOp:"not_equals",filterValue:"hidden"});
