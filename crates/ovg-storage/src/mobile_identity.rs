@@ -6,7 +6,7 @@ use crate::{
     DbPool,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use chrono::{Duration, Utc};
+use ovg_core::timestamp::{Duration, Timestamp};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
 use subtle::ConstantTimeEq;
@@ -254,7 +254,7 @@ pub async fn rotate(pool: &DbPool, client: &Client, raw: &str) -> Result<Tokens,
         .execute(&mut *tx)
         .await?;
     sqlx::query("UPDATE identity.mobile_sessions SET access_hash=$1,access_expires_at=LEAST(absolute_expires_at,$2),idle_expires_at=LEAST(absolute_expires_at,$3) WHERE id=$4")
- .bind(digest(&access).as_slice()).bind(Utc::now()+Duration::minutes(10)).bind(Utc::now()+Duration::days(30)).bind(sid).execute(&mut *tx).await?;
+ .bind(digest(&access).as_slice()).bind(Timestamp::now()+Duration::minutes(10)).bind(Timestamp::now()+Duration::days(30)).bind(sid).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Tokens {
         session_id: sid,
@@ -269,7 +269,7 @@ pub struct MobileActor {
     pub user_id: Uuid,
     pub device_id: Uuid,
     /// Conservative deadline of the credential and its upstream human session.
-    pub expires_at: chrono::DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 pub async fn authenticate(pool: &DbPool, client: &Client, raw: &str) -> Result<MobileActor, Error> {
     let hash = parse(raw, "ovg_ma_")?;
@@ -325,7 +325,7 @@ pub(crate) async fn authority_expiry_in_transaction(
     raw: &str,
     actor_id: Uuid,
     session_id: Uuid,
-) -> Result<Option<chrono::DateTime<Utc>>, Error> {
+) -> Result<Option<Timestamp>, Error> {
     let hash = parse(raw, "ovg_ma_")?;
     sqlx::query_scalar(
         "SELECT LEAST(m.access_expires_at,m.idle_expires_at,m.absolute_expires_at,s.expires_at)

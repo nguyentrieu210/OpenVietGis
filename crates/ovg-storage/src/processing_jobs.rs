@@ -6,12 +6,12 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, SubsecRound, Utc};
 use ovg_core::crs::{
     reference_transformation, FixtureRequirement, WEB_MERCATOR_MAX_COORDINATE_METRE,
     WEB_MERCATOR_MAX_LATITUDE,
 };
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use ovg_processing::registry::AlgorithmId;
 use ovg_processing::sample_analysis;
 use serde::{Deserialize, Serialize};
@@ -80,21 +80,17 @@ fn not_found() -> AppError {
     AppError::not_found("processing job not found")
 }
 
-fn iso(value: DateTime<Utc>) -> String {
-    if value.timestamp_subsec_micros() == 0 {
-        value.format("%Y-%m-%dT%H:%M:%S+00:00").to_string()
-    } else {
-        value.format("%Y-%m-%dT%H:%M:%S%.6f+00:00").to_string()
-    }
+fn iso(value: Timestamp) -> String {
+    value.isoformat()
 }
 
-fn now_micros() -> DateTime<Utc> {
-    Utc::now().trunc_subsecs(6)
+fn now_micros() -> Timestamp {
+    Timestamp::now().trunc_subsecs(6)
 }
 
 fn row_wire(row: &PgRow) -> Result<Value, AppError> {
     let completed_at = row
-        .try_get::<Option<DateTime<Utc>>, _>("completed_at")
+        .try_get::<Option<Timestamp>, _>("completed_at")
         .map_err(db_error)?
         .map(iso);
     Ok(json!({
@@ -118,8 +114,8 @@ fn row_wire(row: &PgRow) -> Result<Value, AppError> {
         "feature_count": row.try_get::<Option<i32>, _>("feature_count").map_err(db_error)?,
         "error_code": row.try_get::<Option<String>, _>("error_code").map_err(db_error)?,
         "error_message": row.try_get::<Option<String>, _>("error_message").map_err(db_error)?,
-        "created_at": iso(row.try_get::<DateTime<Utc>, _>("created_at").map_err(db_error)?),
-        "updated_at": iso(row.try_get::<DateTime<Utc>, _>("updated_at").map_err(db_error)?),
+        "created_at": iso(row.try_get::<Timestamp, _>("created_at").map_err(db_error)?),
+        "updated_at": iso(row.try_get::<Timestamp, _>("updated_at").map_err(db_error)?),
         "completed_at": completed_at,
     }))
 }
@@ -190,7 +186,7 @@ pub async fn cancel_job(write: &mut ProjectRead<'_>, job_id: Uuid) -> Result<Val
     .bind(write.organization_id())
     .bind(write.project_id())
     .bind(job_id)
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .fetch_one(&mut **write.transaction())
     .await
     .map_err(db_error)?;
@@ -3282,9 +3278,7 @@ mod tests {
 
     #[test]
     fn python_isoformat_uses_explicit_utc_offset() {
-        let value = DateTime::parse_from_rfc3339("2026-11-26T01:02:03.123456+00:00")
-            .unwrap()
-            .with_timezone(&Utc);
+        let value = Timestamp::parse_rfc3339("2026-11-26T01:02:03.123456+00:00").unwrap();
         assert_eq!(iso(value), "2026-11-26T01:02:03.123456+00:00");
     }
 }

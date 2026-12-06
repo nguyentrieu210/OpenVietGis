@@ -10,8 +10,8 @@ use axum::{
     Json, Router,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use chrono::Utc;
 use ed25519_dalek::{Signer, SigningKey};
+use ovg_core::Timestamp;
 use ovg_storage::{
     editing::{CommitRequest, EditError, EditOperation, EditScope, Guard, OpType, Permission},
     mobile_identity as native,
@@ -248,7 +248,9 @@ async fn token_response(
     let actor = native::authenticate(pool, client, &tokens.access)
         .await
         .map_err(map_error)?;
-    let remaining = (actor.expires_at - Utc::now()).num_seconds().min(600);
+    let remaining = (actor.expires_at - Timestamp::now())
+        .whole_seconds()
+        .min(600);
     if remaining <= 0 {
         return Err(invalid());
     }
@@ -549,10 +551,10 @@ async fn bootstrap(
         .timestamp_millis();
     let session_expiry = session["expires_at"]
         .as_str()
-        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .and_then(|s| Timestamp::parse_rfc3339(s).ok())
         .map(|t| t.timestamp_millis())
         .ok_or_else(unavailable)?;
-    let now = Utc::now().timestamp_millis();
+    let now = Timestamp::now().timestamp_millis();
     let expires = (now + 300_000).min(authority).min(session_expiry);
     if expires <= now {
         return Err(invalid());

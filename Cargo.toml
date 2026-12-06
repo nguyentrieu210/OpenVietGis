@@ -31,7 +31,6 @@ license = "AGPL-3.0-or-later"
 [workspace.dependencies]
 axum = "0.8"
 base64 = "0.22"
-chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["alloc", "zeroize"] }
 geo-types = "0.7"
 hex = "0.4"
@@ -45,11 +44,10 @@ serde_json = "1"
 sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres"] }
 # Enable value codecs on Postgres only to keep other drivers out of Cargo.lock.
-sqlx-postgres = { version = "0.8", default-features = false, features = ["uuid", "chrono", "time", "json"] }
+sqlx-postgres = { version = "0.8", default-features = false, features = ["uuid", "time", "json"] }
 thiserror = "2"
-# Taking over from chrono (RUSTSEC-2026-0543) crate by crate; chrono stays until the last
-# crate moves. ovg_core::Timestamp keeps the old wire formats. large-dates covers every
-# year Postgres timestamptz and chrono can hold.
+# Replaces chrono (RUSTSEC-2026-0543). ovg_core::Timestamp keeps chrono's wire formats.
+# large-dates covers every year Postgres timestamptz can hold.
 time = { version = "0.3.47", default-features = false, features = ["std", "large-dates"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "net"] }
 tower = { version = "0.5", features = ["util"] }

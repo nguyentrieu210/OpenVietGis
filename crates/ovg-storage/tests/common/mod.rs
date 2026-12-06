@@ -71,7 +71,7 @@ pub async fn seed() -> Seeded {
             "target": {"kind": "user", "user_id": actor_b},
             "organization_role": "member",
             "resource_grant": {"scope_kind": "project", "workspace_id": null, "project_id": project.id, "role": "editor"},
-            "expires_at": (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
+            "expires_at": (ovg_core::Timestamp::now() + ovg_core::timestamp::Duration::hours(1)).to_rfc3339(),
         })
         .to_string()
         .as_bytes(),

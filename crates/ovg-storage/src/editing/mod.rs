@@ -505,7 +505,6 @@ impl<'a> EditScope<'a> {
         )
         .await
         .map_err(|_| EditError::detail(503, "native authentication unavailable"))?
-        .map(Timestamp::from)
         .ok_or_else(|| EditError::detail(401, "authentication required"))
     }
 
