@@ -427,14 +427,21 @@ async fn upload_import_asset(
     let raw_name = filename.filter(|n| !n.is_empty()).unwrap_or("upload.bin");
     // Other vector formats enter the GeoJSON path; the stored asset is the converted file.
     let converted;
-    let payload = match ovg_formats::Format::sniff(payload, raw_name) {
+    let (payload, mut scope) = match ovg_formats::Format::sniff(payload, raw_name) {
         Some(source) => {
+            // End the transaction so its org/project row locks are not held while the
+            // conversion waits for a worker slot; re-authorize before writing the asset.
+            let ids = (scope.organization_id(), scope.project_id());
+            scope.commit().await?;
             converted = crate::field_worker::convert_transfer_payload(source.extension(), payload)
                 .await
                 .map_err(engine_error)?;
-            converted.as_slice()
+            (
+                converted.as_slice(),
+                reopen(&state, &auth, ids, true).await?,
+            )
         }
-        None => payload,
+        None => (payload, scope),
     };
     let format = detect_format(payload)?;
     let asset_id = Uuid::new_v4();
