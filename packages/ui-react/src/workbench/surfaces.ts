@@ -37,7 +37,7 @@ export const SURFACE_CONTRACTS:Readonly<Record<SurfaceKind,SurfaceContract>>={
 export const surfaceLayerToken=(layer:SurfaceLayer)=>'var(--ovg-z-'+layer+')';
 
 export type OpenSurface={readonly id:string;readonly kind:SurfaceKind;readonly element:HTMLElement};
-type Entry=OpenSurface&{order:number};
+type Entry=OpenSurface&{order:number;slot:number};
 const open=new Map<string,Entry>(),listeners=new Set<()=>void>();
 let sequence=0;
 const notify=()=>{for(const l of listeners)l()};
@@ -52,12 +52,18 @@ function restack(){
 export function registerSurface(id:string,kind:SurfaceKind,element:HTMLElement):()=>void{
  let key=id;
  if(open.has(key)){let n=2;while(open.has(id+'#'+n))n++;key=id+'#'+n;console.warn('[ovg] surface id already open:',id)}
- // Cascade a new floating window below the ones already open so none hides another's title bar.
- if(SURFACE_CONTRACTS[kind].layer==='floating')element.style.setProperty('--ovg-surface-offset',[...open.values()].filter(x=>SURFACE_CONTRACTS[x.kind].layer==='floating').length*28+'px');
- open.set(key,{id:key,kind,element,order:++sequence});
+ // Cascade a new floating window into the first free slot so none lands on another's title bar.
+ let slot=-1;
+ if(SURFACE_CONTRACTS[kind].layer==='floating'){const used=new Set([...open.values()].map(x=>x.slot));slot=0;while(used.has(slot))slot++;element.style.setProperty('--ovg-surface-offset',slot*28+'px')}
+ open.set(key,{id:key,kind,element,order:++sequence,slot});
  element.dataset.surface=kind;element.dataset.surfaceId=key;
  restack();notify();
- return()=>{if(open.get(key)?.element===element){open.delete(key);restack();notify()}};
+ return()=>{
+  if(open.get(key)?.element!==element)return;open.delete(key);
+  // React may reuse this node for another surface kind (a modeless slot that becomes a modal): leave no stacking behind.
+  element.style.removeProperty('z-index');element.style.removeProperty('--ovg-surface-offset');element.removeAttribute('data-surface-active');delete element.dataset.surfaceRank;
+  restack();notify();
+ };
 }
 /** Brings a floating surface to the front of its band (pointer or focus inside it). */
 export function activateSurface(id:string){

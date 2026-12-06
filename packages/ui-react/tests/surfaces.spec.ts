@@ -49,6 +49,25 @@ test('a confirmation opened from a modeless window blocks, owns Escape and gives
  await page.keyboard.press('Escape');await expect(win).toBeHidden();
 });
 
+test('a window slot that turns modal leaves the floating band, and a modeless edge follows the pointer',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?windows');
+ await page.getByRole('button',{name:'Mở thuộc tính'}).click();
+ const win=page.getByRole('dialog',{name:'Thuộc tính lớp'}),edge=win.getByRole('separator',{name:'Chiều rộng cửa sổ'});
+ const before=(await win.boundingBox())!,e=(await edge.boundingBox())!;
+ expect(Math.abs(e.x-before.x)).toBeLessThanOrEqual(8); // the width handle is the free (left) edge
+ await page.mouse.move(e.x+e.width/2,e.y+e.height/2);await page.mouse.down();await page.mouse.move(e.x+e.width/2-100,e.y+e.height/2,{steps:5});await page.mouse.up();
+ const after=(await win.boundingBox())!;
+ expect(Math.abs(after.width-before.width-100)).toBeLessThanOrEqual(3);expect(Math.abs(after.x-(before.x-100))).toBeLessThanOrEqual(3);
+ await page.getByRole('button',{name:'Mở thống kê'}).click();
+ await page.getByRole('dialog',{name:'Thống kê'}).getByRole('button',{name:'Tính trường'}).click();
+ const modal=page.locator('[data-surface-id="demo.calculator"]');
+ await expect(modal).toHaveAttribute('data-surface','modal');await expect(modal).not.toHaveAttribute('data-surface-active','');
+ const zModal=await page.evaluate(()=>Number(getComputedStyle(document.documentElement).getPropertyValue('--ovg-z-modal')));
+ expect(await z(modal)).toBe(zModal);
+ // The modal covers the modeless window: its backdrop takes the click.
+ await page.mouse.click(1270,790);await expect(page.getByRole('dialog',{name:'Tính trường'})).toBeHidden();
+});
+
 test('on a phone, a modeless window is a bottom sheet and a confirmation a bottom sheet decision',async({page})=>{
  await page.setViewportSize({width:390,height:844});await page.goto('/?windows');
  await page.getByRole('button',{name:'Mở thuộc tính'}).click();

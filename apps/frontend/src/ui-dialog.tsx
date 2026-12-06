@@ -1,4 +1,5 @@
-import React,{useEffect,useRef,useState} from "react";
+import React,{useEffect,useLayoutEffect,useRef,useState} from "react";
+import {registerSurface} from "@openvietgis/ui-react/workbench/surfaces";
 import {HostedDialog} from "@openvietgis/ui-react";
 import {createRoot} from "react-dom/client";
 
@@ -10,7 +11,8 @@ function mount<T>(render:(done:(v:T)=>void)=>React.ReactElement):Promise<T>{
   const done=(v:T)=>{root.unmount();host.remove();resolve(v)};root.render(render(done))});
 }
 function Shell({title,children,onCancel}:{title:string;children:React.ReactNode;onCancel:()=>void}){
- return <div className="ovg-dialog-shade" onMouseDown={e=>{if(e.target===e.currentTarget)onCancel()}}><HostedDialog as="div" className="ovg-dialog" title={title} onRequestClose={onCancel}><header>{title}</header>{children}</HostedDialog></div>;
+ const shade=useRef<HTMLDivElement>(null);useLayoutEffect(()=>registerSurface("app.confirm","modal",shade.current!),[]);
+ return <div ref={shade} className="ovg-dialog-shade" onMouseDown={e=>{if(e.target===e.currentTarget)onCancel()}}><HostedDialog as="div" className="ovg-dialog" title={title} onRequestClose={onCancel}><header>{title}</header>{children}</HostedDialog></div>;
 }
 function Ask({message,initial,opts,done}:{message:string;initial:string;opts:Opts;done:(v:string|null)=>void}){
  const [v,setV]=useState(initial),ref=useRef<HTMLInputElement>(null);useEffect(()=>{ref.current?.focus();ref.current?.select()},[]);

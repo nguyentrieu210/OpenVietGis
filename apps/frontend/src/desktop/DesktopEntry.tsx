@@ -224,7 +224,7 @@ export default function DesktopEntry(){
   });
   useEffect(()=>{
     const key=(event:KeyboardEvent)=>{
-      if(visibleModal()||shortcutTargetsSurface(event.target)||document.querySelector(".core-ribbon-menu-fixed"))return;
+      if(visibleModal()||shortcutTargetsSurface(event.target)&&!event.ctrlKey&&!event.metaKey||document.querySelector(".core-ribbon-menu-fixed"))return;
       void registry.keyboard(event,commandContext).catch(reportDenied);
     };
     window.addEventListener("keydown",key);

@@ -31,8 +31,10 @@ export function WorkbenchWindow({id,surface="modal",title,close:requestClose,chi
  // Title-bar drag for modeless windows; buttons in the title bar keep their own clicks.
  const drag=(e:React.PointerEvent<HTMLElement>)=>{
   if(!modeless||e.button!==0||(e.target as Element).closest("button,a,input,select,textarea"))return;
-  const start={x:e.clientX,y:e.clientY},from=offset??{x:0,y:0},bar=e.currentTarget;bar.setPointerCapture(e.pointerId);
-  const move=(m:PointerEvent)=>setOffset({x:from.x+m.clientX-start.x,y:Math.max(-from.y-200,from.y+m.clientY-start.y)});
+  const start={x:e.clientX,y:e.clientY},from=offset??{x:0,y:0},bar=e.currentTarget,r=bar.getBoundingClientRect();bar.setPointerCapture(e.pointerId);
+  // The title bar stays inside the viewport, so the window can always be grabbed again.
+  const clamp=(v:number,lo:number,hi:number)=>Math.min(Math.max(v,lo),Math.max(lo,hi));
+  const move=(m:PointerEvent)=>setOffset({x:from.x+clamp(m.clientX-start.x,-r.left,innerWidth-r.right),y:from.y+clamp(m.clientY-start.y,-r.top,innerHeight-r.bottom)});
   const end=()=>{bar.removeEventListener("pointermove",move);bar.removeEventListener("pointerup",end);bar.removeEventListener("pointercancel",end)};
   bar.addEventListener("pointermove",move);bar.addEventListener("pointerup",end);bar.addEventListener("pointercancel",end);
  };
@@ -40,7 +42,7 @@ export function WorkbenchWindow({id,surface="modal",title,close:requestClose,chi
   <header onPointerDown={drag} data-drag-handle={modeless?"":undefined}><div><h2>{title}</h2></div>{canMaximize&&<button type="button" aria-label={maximized?"Khôi phục kích thước":"Phóng to cửa sổ"} title={maximized?"Khôi phục":"Phóng to"} onClick={()=>setMaximized(v=>!v)}>{maximized?"❐":"□"}</button>}<button type="button" aria-label={closeLabel} title={closeLabel+" (Esc)"} disabled={closeDisabled} onClick={close}>✕</button></header>
   <div className="live-modal-body ovg:min-w-0 ovg:min-h-0">{children}</div>
   {footer&&<footer className="ovg-dialog-footer ovg-ui-actions">{footer}</footer>}
-  {resizable&&!maximized&&<><Splitter storageKey={resizeScope+":w"} cssVar="--ovg-dialog-w" axis="x" edge="end" centered min={Math.min(modeless?320:420,width)} max={1400} defaultSize={width} label="Chiều rộng cửa sổ"/><Splitter storageKey={resizeScope+":h"} cssVar="--ovg-dialog-h" axis="y" edge="end" centered min={modeless?200:300} max={1000} defaultSize={640} label="Chiều cao cửa sổ"/></>}
+  {resizable&&!maximized&&<><Splitter storageKey={resizeScope+":w"} cssVar="--ovg-dialog-w" axis="x" edge={modeless?"start":"end"} centered={!modeless} min={Math.min(modeless?320:420,width)} max={1400} defaultSize={width} label="Chiều rộng cửa sổ"/><Splitter storageKey={resizeScope+":h"} cssVar="--ovg-dialog-h" axis="y" edge="end" centered={!modeless} min={modeless?200:300} max={1000} defaultSize={640} label="Chiều cao cửa sổ"/></>}
  </HostedDialog>;
  if(modeless)return <div ref={host} className="ovg-modeless-host" onPointerDownCapture={()=>activateSurface(host.current?.dataset.surfaceId??surfaceId)} onFocusCapture={()=>activateSurface(host.current?.dataset.surfaceId??surfaceId)} style={offset?{transform:`translate(${offset.x}px,${offset.y}px)`}:undefined}>{dialog}</div>;
  return <div ref={host} className="live-shade" onMouseDown={e=>{if(closeOnBackdrop&&e.target===e.currentTarget)close()}}>{dialog}</div>;

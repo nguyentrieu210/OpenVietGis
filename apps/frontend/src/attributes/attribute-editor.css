@@ -1,11 +1,7 @@
 /* Feature forms render through the shared WorkbenchWindow (modal backdrop, modeless placement, stacking
    and phone sheets live in packages/ui-react workbench/window.css). This file styles the form only. */
 .ovg-feature-dialog .live-modal.ovg-dialog-shell {
-  border: 1px solid var(--ovg-ui-line-strong);
-  border-radius: 8px;
-  background: var(--ovg-ui-surface);
   color: var(--ovg-ui-ink);
-  box-shadow: 0 12px 40px var(--ovg-wb-shadow-ink);
   font: 14px/1.45 system-ui, sans-serif;
 }
 .ovg-feature-dialog .live-modal > header,

@@ -4,7 +4,7 @@ import '../src/workbench/styles/qgis-workspace.css';
 
 // Surface contracts in a workbench-like root: a "map" that must stay usable behind modeless windows.
 export function WindowsDemo(){
- const [a,setA]=useState(false),[b,setB]=useState(false),[confirm,setConfirm]=useState(false),[hits,setHits]=useState(0),[note,setNote]=useState('');
+ const [a,setA]=useState(false),[b,setB]=useState(false),[confirm,setConfirm]=useState(false),[hits,setHits]=useState(0),[note,setNote]=useState(''),[calc,setCalc]=useState(false);
  return <main className="studio qgis-studio" style={{height:'100vh',position:'relative'}}>
   <div style={{display:'flex',gap:8,padding:8}}>
    <button type="button" onClick={()=>setA(true)}>Mở thuộc tính</button>
@@ -17,7 +17,8 @@ export function WindowsDemo(){
    <label>Tên lớp <input value={note} onChange={e=>setNote(e.target.value)}/></label>
    <button type="button" onClick={()=>setConfirm(true)}>Xóa lớp</button>
   </WorkbenchWindow>}
-  {b&&<WorkbenchWindow id="demo.statistics" surface="modeless" title="Thống kê" size="sm" close={()=>setB(false)}><p>Thống kê thuộc tính</p></WorkbenchWindow>}
+  {/* One window slot that turns from a modeless tool into a modal transaction (as ProfessionalTools does). */}
+  {b&&<WorkbenchWindow id={calc?"demo.calculator":"demo.statistics"} surface={calc?"modal":"modeless"} title={calc?"Tính trường":"Thống kê"} size="sm" close={()=>{setB(false);setCalc(false)}}><p>Thống kê thuộc tính</p><button type="button" onClick={()=>setCalc(true)}>Tính trường</button></WorkbenchWindow>}
   {confirm&&<WorkbenchWindow id="demo.confirm" title="Xác nhận xóa lớp" size="xs" close={()=>setConfirm(false)} footer={<button type="button" onClick={()=>setConfirm(false)}>Hủy</button>}><p>Xóa lớp khỏi dự án?</p></WorkbenchWindow>}
  </main>;
 }

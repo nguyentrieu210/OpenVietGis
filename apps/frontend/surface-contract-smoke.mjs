@@ -65,14 +65,15 @@ try{
  await page.locator('.live-shade[data-surface=modal]').waitFor();
  await page.keyboard.press("Tab");assert.ok(await crs.evaluate(el=>el.contains(document.activeElement)),"Tab stays inside the modal");
  await page.keyboard.press("Escape");await crs.waitFor({state:"detached"});
- assert.ok(await crsButton.evaluate(el=>el===document.activeElement),"focus returns to the opener");
+ await page.waitForFunction(()=>document.activeElement?.classList.contains("qgis-crs"));
  console.log("PASS modal decision: backdrop, trap, Escape, focus return");
  // Stacking bands: no surface escalates past the confirmation band.
  const z=await page.evaluate(()=>{const r=getComputedStyle(document.documentElement);return ["floating","modal","confirm","popover"].map(k=>Number(r.getPropertyValue("--ovg-z-"+k)))});
  assert.ok(z.every((v,i)=>i===0||v>z[i-1]),"stacking bands are ordered: "+z.join(" < "));
  // Phone: the same inspector is a bottom sheet, not a shrunken desktop dialog.
- await page.setViewportSize({width:390,height:844});
+ // Opened on desktop, then the viewport narrows: the open window becomes a sheet (no dependency on the phone dock).
  await name.dblclick();await props.waitFor();
+ await page.setViewportSize({width:390,height:844});
  const sheet=await props.boundingBox();
  assert.ok(sheet.x<=1&&sheet.width>=388&&Math.abs(sheet.y+sheet.height-844)<=1,"phone inspector is a bottom sheet: "+JSON.stringify(sheet));
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"no horizontal overflow");
