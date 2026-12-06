@@ -176,7 +176,7 @@
 .qgis-studio .qgis-layer-row .qgis-layer-name{justify-content:flex-start!important;text-align:left!important;flex:1;min-width:0}
 .qgis-studio .qgis-layer-row .qgis-layer-name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ovg-select-box{position:absolute;z-index:5;border:1.5px dashed var(--ovg-ui-line);background:var(--ovg-wb-hover);pointer-events:none}
-.qgis-studio .ovg-map-menu{position:fixed;z-index:1200}
+.qgis-studio .ovg-map-menu{position:fixed;z-index:var(--ovg-z-popover)}
 
 /* Identify Results */
 .qgis-studio .insp-toolbar{display:flex;flex-wrap:wrap;gap:4px;padding-bottom:6px;border-bottom:1px solid var(--ovg-line-soft)}
@@ -283,7 +283,7 @@
 .ovg-chat-list small{color:var(--ovg-ui-muted);font-size:10.5px}
 .ovg-chat-log form{border-top:1px solid var(--ovg-ui-line);padding:6px 4px 2px}
 .ovg-chat-log input,.ovg-cursor-chat input{width:100%;box-sizing:border-box;min-height:28px;padding:3px 8px;border:1px solid var(--ovg-ui-line);border-radius:14px;font-size:12.5px}
-.ovg-cursor-chat{position:fixed;z-index:4000;width:260px}
+.ovg-cursor-chat{position:fixed;z-index:var(--ovg-z-popover);width:260px}
 .ovg-cursor-chat input{border:2px solid var(--ovg-ui-line);box-shadow:0 6px 18px var(--ovg-wb-shadow-ink)}
 .ovg-chat-bubble{position:fixed;z-index:3500;max-width:260px;pointer-events:none;background:var(--peer-color);color:#fff;padding:5px 10px;border-radius:12px 12px 12px 2px;font-size:12.5px;line-height:1.35;box-shadow:0 4px 14px #0004;animation:ovg-bubble .18s ease-out}
 .ovg-chat-bubble b{display:block;font-size:10.5px;opacity:.85}
@@ -457,7 +457,7 @@
 
 /* Task reminders */
 .ovg-reminder{position:relative}
-.ovg-reminder-toast{position:fixed;right:16px;top:64px;z-index:4200;width:300px;padding:12px 14px;border-radius:12px;background:var(--ovg-wb-chrome);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--ovg-ui-line);box-shadow:0 16px 36px var(--ovg-wb-shadow-ink);color:var(--ovg-ui-ink);font-size:13px;animation:ovg-bubble .2s ease-out}
+.ovg-reminder-toast{position:fixed;right:16px;top:64px;z-index:var(--ovg-z-popover);width:300px;padding:12px 14px;border-radius:12px;background:var(--ovg-wb-chrome);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--ovg-ui-line);box-shadow:0 16px 36px var(--ovg-wb-shadow-ink);color:var(--ovg-ui-ink);font-size:13px;animation:ovg-bubble .2s ease-out}
 .ovg-reminder-toast>b{display:block;margin-bottom:6px}
 .ovg-reminder-toast p{display:flex;justify-content:space-between;gap:8px;margin:4px 0}
 .ovg-reminder-toast p span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

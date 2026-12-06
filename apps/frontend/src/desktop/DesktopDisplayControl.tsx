@@ -12,5 +12,5 @@ export default function DesktopDisplayControl({locked}:{locked:boolean}){
   }catch{setNotice("Không thể chuyển màn hình. Kiểm tra lại màn hình đang kết nối.")}
   finally{flight.current=false;setBusy(false)}
  };
- return <details className="ovg-desktop-display"><summary>Màn hình</summary><div><button type="button" disabled={locked||busy} onClick={()=>void run()}>Làm mới danh sách</button>{items.map(d=><button key={JSON.stringify(d.key)} type="button" disabled={locked||busy||d.current} onClick={()=>void run(d)}>{d.name} · {d.key.width}×{d.key.height}{d.current?" (hiện tại)":""}</button>)}<small>Di chuyển toàn bộ cửa sổ chính, không nhân bản phiên chỉnh sửa. Cửa sổ native độc lập chưa được hỗ trợ.</small>{notice&&<small role="status">{notice}</small>}</div></details>
+ return <details data-surface="popover" className="ovg-desktop-display"><summary>Màn hình</summary><div><button type="button" disabled={locked||busy} onClick={()=>void run()}>Làm mới danh sách</button>{items.map(d=><button key={JSON.stringify(d.key)} type="button" disabled={locked||busy||d.current} onClick={()=>void run(d)}>{d.name} · {d.key.width}×{d.key.height}{d.current?" (hiện tại)":""}</button>)}<small>Di chuyển toàn bộ cửa sổ chính, không nhân bản phiên chỉnh sửa. Cửa sổ native độc lập chưa được hỗ trợ.</small>{notice&&<small role="status">{notice}</small>}</div></details>
 }

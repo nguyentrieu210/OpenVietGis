@@ -76,6 +76,16 @@ test('a modal whose field takes autofocus still returns focus to its opener',asy
  await expect(open).toBeFocused();
 });
 
+test('disclosure popovers close on an outside pointer and on Escape, returning focus to the summary',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?windows');
+ const pop=page.locator('details[data-surface=popover]'),summary=pop.locator('summary');
+ await summary.click();await expect(pop).toHaveAttribute('open','');
+ await page.getByRole('button',{name:'Chọn đối tượng'}).click();await expect(pop).not.toHaveAttribute('open','');
+ await expect(page.getByTestId('map-hits')).toHaveText('1'); // the outside click still reaches the map
+ await summary.click();await pop.getByRole('button',{name:'Bố cục mặc định'}).focus();await page.keyboard.press('Escape');
+ await expect(pop).not.toHaveAttribute('open','');await expect(summary).toBeFocused();
+});
+
 test('on a phone, a modeless window is a bottom sheet and a confirmation a bottom sheet decision',async({page})=>{
  await page.setViewportSize({width:390,height:844});await page.goto('/?windows');
  await page.getByRole('button',{name:'Mở thuộc tính'}).click();

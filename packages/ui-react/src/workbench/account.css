@@ -6,7 +6,7 @@
 .ovg-account .ovg-avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}
 .ovg-account .ovg-chevron{color:var(--ovg-ui-muted)}
 .ovg-account-name{max-width:115px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ovg-workbench-account.ovg-account-popover{position:absolute;right:0;top:calc(100% + 7px);z-index:150;width:min(300px,calc(100vw - 22px));max-height:calc(100dvh - 28px);overflow:auto;padding:var(--ovg-ui-gap);box-sizing:border-box;color:var(--ovg-ui-ink);background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:var(--ovg-ui-radius-lg);box-shadow:var(--ovg-wb-shadow)}
+.ovg-workbench-account.ovg-account-popover{position:absolute;right:0;top:calc(100% + 7px);z-index:var(--ovg-z-popover);width:min(300px,calc(100vw - 22px));max-height:calc(100dvh - 28px);overflow:auto;padding:var(--ovg-ui-gap);box-sizing:border-box;color:var(--ovg-ui-ink);background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:var(--ovg-ui-radius-lg);box-shadow:var(--ovg-wb-shadow)}
 .ovg-account-summary{display:flex;align-items:center;gap:var(--ovg-ui-gap);padding:var(--ovg-ui-gap)}
 .ovg-account-summary .ovg-avatar.large{width:48px;height:48px;border:1px solid var(--ovg-ui-line);box-shadow:none}
 .ovg-account-summary>div{display:grid;gap:4px;min-width:0}

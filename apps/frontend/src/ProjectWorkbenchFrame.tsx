@@ -19,7 +19,7 @@ const networkAvailable=()=>navigator.onLine;
 export function ProjectStorageMode({mode,switchHref,reason,switchMode}:{mode:"online"|"offline";switchHref?:string;reason?:string;switchMode?:(href:string)=>Promise<void>}){
  const connected=useSyncExternalStore(subscribeConnectivity,networkAvailable);
  const storageLabel=mode==="online"?"Máy chủ":"Thiết bị";
- return <details className="ovg-storage-mode"><summary aria-label={"Chế độ dự án: "+(mode==="online"?"Online":"Offline")} title={storageLabel}>{storageLabel}</summary>
+ return <details data-surface="popover" className="ovg-storage-mode"><summary aria-label={"Chế độ dự án: "+(mode==="online"?"Online":"Offline")} title={storageLabel}>{storageLabel}</summary>
   <div><strong>{mode==="online"?"Dự án trên máy chủ":"Dự án trên thiết bị"}</strong>
    <span role="status">{connected?"Thiết bị có kết nối mạng":"Thiết bị đang ngoại tuyến"}</span>
    {switchHref?<a href={switchHref} onClick={event=>{if(switchMode&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){event.preventDefault();void switchMode(switchHref);}}}>{mode==="online"?"Mở gói khảo sát offline":"Mở dự án online"}</a>:<span>{reason}</span>}

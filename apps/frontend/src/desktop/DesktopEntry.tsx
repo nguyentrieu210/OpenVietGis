@@ -247,7 +247,7 @@ export default function DesktopEntry(){
       name={headerProject?(recent[headerProject]?.name??"Dự án "+headerProject.slice(0,8)):"Chọn dự án"}
       title="Mở dự án trên máy" open={pickingProject} disabled={!ready||(unifiedMode&&advancedBusy)} onClick={()=>setPickingProject(true)}/></div>}
     tools={<WorkbenchSearchButton onClick={()=>nativeCommandRef.current("command.palette")}/>}
-    storage={<ProjectStorageMode mode="offline" reason={connection?.managed&&connection.cloud?"Dự án đang mở dùng kho cục bộ.":"Bản Desktop này lưu trên máy. Kết nối kho dự án máy chủ chưa khả dụng."}/>} actions={<details className="studio-appearance-menu"><summary title="Giao diện">Giao diện</summary><div><DesktopAppearance/></div></details>}>
+    storage={<ProjectStorageMode mode="offline" reason={connection?.managed&&connection.cloud?"Dự án đang mở dùng kho cục bộ.":"Bản Desktop này lưu trên máy. Kết nối kho dự án máy chủ chưa khả dụng."}/>} actions={<details data-surface="popover" className="studio-appearance-menu"><summary title="Giao diện">Giao diện</summary><div><DesktopAppearance/></div></details>}>
     {pickingProject&&!unifiedMode&&<ProjectOpenDialog location="Dự án trên máy" activeId={home?undefined:activeId}
       projects={projects.map(p=>({id:p.id,name:recent[p.id]?.name??"Dự án "+p.id.slice(0,8)}))}
       onClose={()=>setPickingProject(false)} onOpen={id=>{

@@ -51,7 +51,7 @@
 .ovg-adaptive-frame .ovg-rail-account .ovg-account-trigger{width:100%;height:40px;min-height:40px;display:flex;justify-content:center;padding:3px;border:0;color:var(--color-text-1);background:transparent}
 .ovg-rail-account .ovg-account-trigger .ovg-account-name,.ovg-rail-account .ovg-account-trigger .ovg-chevron{display:none}
 .ovg-rail-account .ovg-account-trigger .ovg-avatar{width:28px;height:28px;flex:0 0 28px}
-.ovg-adaptive-frame .ovg-rail-account .ovg-account-popover{position:absolute;top:auto;right:auto;left:calc(100% + 8px);bottom:0;z-index:4300;max-height:calc(100dvh - 28px);overflow:auto}
+.ovg-adaptive-frame .ovg-rail-account .ovg-account-popover{position:absolute;top:auto;right:auto;left:calc(100% + 8px);bottom:0;z-index:var(--ovg-z-popover);max-height:calc(100dvh - 28px);overflow:auto}
 .ovg-adaptive-main>.top.ovg-project-header{grid-template-columns:auto minmax(0,1fr) auto}
 .ovg-adaptive-main .ovg-project-header .top-right:empty{display:none}
 .ovg-adaptive-main #ovg-workspace-topbar{overflow:visible;grid-column:1/-1;flex-wrap:wrap;align-items:center}

@@ -82,3 +82,16 @@ export function subscribeSurfaces(listener:()=>void){listeners.add(listener);ret
 export function shortcutTargetsSurface(target:EventTarget|null){
  return target instanceof Element&&!!target.closest('[data-surface=modeless],[data-surface=drawer],[data-surface=popover],[data-surface=context-menu]');
 }
+
+/* Disclosure popovers (<details data-surface="popover">: layout presets, window menu, display options…)
+ * follow the popover contract everywhere: a pointer outside closes them, Escape inside closes the one with
+ * focus and gives focus back to its summary. One listener for every host instead of one per menu. */
+if(typeof document!=='undefined'){
+ const openPopovers=()=>document.querySelectorAll<HTMLDetailsElement>('details[data-surface=popover][open]');
+ document.addEventListener('pointerdown',e=>{for(const d of openPopovers())if(!(e.target instanceof Node&&d.contains(e.target)))d.open=false},true);
+ document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape'||e.defaultPrevented||e.isComposing||!(e.target instanceof Element))return;
+  const d=e.target.closest<HTMLDetailsElement>('details[data-surface=popover][open]');if(!d)return;
+  e.preventDefault();e.stopPropagation();d.open=false;d.querySelector<HTMLElement>(':scope>summary')?.focus();
+ });
+}

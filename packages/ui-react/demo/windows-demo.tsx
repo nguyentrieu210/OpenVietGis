@@ -10,6 +10,7 @@ export function WindowsDemo(){
    <button type="button" onClick={()=>setA(true)}>Mở thuộc tính</button>
    <button type="button" onClick={()=>setB(true)}>Mở thống kê</button>
    <button type="button" onClick={()=>setCrs(true)}>Hệ tọa độ</button>
+   <details data-surface="popover"><summary>Bố cục</summary><button type="button">Bố cục mặc định</button></details>
   </div>
   <section aria-label="Bản đồ" style={{position:'absolute',left:8,bottom:8,width:300,height:200,border:'1px solid'}}>
    <button type="button" onClick={()=>setHits(n=>n+1)}>Chọn đối tượng</button><output data-testid="map-hits">{hits}</output>
