@@ -582,6 +582,28 @@ fn residual(
     };
     Ok((d, in_crs))
 }
+/// One intrinsics group per COLMAP camera (same size and intrinsics) over the kept
+/// views, seeded from that camera: another lens or zoom at the same size stays apart.
+/// Each group: width, height, member view indices, seed.
+fn intrinsics_groups(views: &[View], kept: &[usize]) -> Vec<(u32, u32, Vec<usize>, Intrinsics)> {
+    let mut groups: Vec<(u32, u32, Vec<usize>, Intrinsics)> = Vec::new();
+    let mut group_of = HashMap::new();
+    for &i in kept {
+        let (v, c) = (&views[i], views[i].camera);
+        let key = (
+            v.width,
+            v.height,
+            [c.fx, c.fy, c.cx, c.cy].map(f64::to_bits),
+        );
+        let g = *group_of.entry(key).or_insert_with(|| {
+            let seed = Intrinsics::pinhole(c.fx, c.fy, c.cx, c.cy);
+            groups.push((v.width, v.height, Vec::new(), seed));
+            groups.len() - 1
+        });
+        groups[g].2.push(i);
+    }
+    groups
+}
 pub fn run(
     views: &[View],
     tracks: &Tracks,
@@ -654,60 +676,55 @@ pub fn run(
     if cancelled() {
         return Err(Error::Cancelled);
     }
-    // Cameras into the frame; intrinsics groups by sensor when any are estimated.
-    let any_free = s.free.iter().any(|v| *v);
-    let mut groups: Vec<(u32, u32, Vec<usize>)> = Vec::new();
-    let key = |v: &View| {
-        (
-            v.width,
-            v.height,
-            if any_free {
-                [0; 4]
-            } else {
-                [v.camera.fx, v.camera.fy, v.camera.cx, v.camera.cy].map(f64::to_bits)
-            },
-        )
-    };
-    let mut group_of = HashMap::new();
-    let mut cam_group = Vec::with_capacity(views.len());
-    for (i, v) in views.iter().enumerate() {
-        let gi = *group_of.entry(key(v)).or_insert_with(|| {
-            groups.push((v.width, v.height, Vec::new()));
-            groups.len() - 1
-        });
-        groups[gi].2.push(i);
-        cam_group.push(gi);
-    }
-    let mut intr: Vec<Intrinsics> = groups
-        .iter()
-        .map(|(_, _, m)| {
-            let n = m.len() as f64;
-            let mean = |f: &dyn Fn(&View) -> f64| m.iter().map(|&i| f(&views[i])).sum::<f64>() / n;
-            Intrinsics::pinhole(
-                mean(&|v| v.camera.fx),
-                mean(&|v| v.camera.fx) * mean(&|v| v.camera.fy / v.camera.fx),
-                mean(&|v| v.camera.cx),
-                mean(&|v| v.camera.cy),
-            )
-        })
-        .collect();
     let prior_of: HashMap<usize, opt::Prior> = pri.iter().copied().collect();
-    // Observation counts decide which cameras the adjustment can determine.
+    // Cameras the adjustment can determine: at least 6 observations of usable points
+    // (tie points seen by two kept cameras, control marks). Dropping a camera can
+    // leave its tie points single-view and starve another camera: repeat until stable.
     let by_id: HashMap<u32, usize> = views.iter().enumerate().map(|(i, v)| (v.id, i)).collect();
-    let mut count = vec![0usize; views.len()];
-    tracks.obs.iter().for_each(|o| count[o.view] += 1);
+    let mut marked = vec![0usize; views.len()];
     for (c, _) in &controls {
         for m in &c.marks {
             if let Some(&i) = by_id.get(&m.view_id) {
-                count[i] += 1;
+                marked[i] += 1;
             }
         }
     }
-    let kept: Vec<usize> = (0..views.len()).filter(|&i| count[i] >= 6).collect();
+    let mut keep = vec![true; views.len()];
+    let per_point = loop {
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let mut per_point = vec![0usize; tracks.points.len()];
+        tracks
+            .obs
+            .iter()
+            .filter(|o| keep[o.view])
+            .for_each(|o| per_point[o.point] += 1);
+        let mut count = marked.clone();
+        tracks
+            .obs
+            .iter()
+            .filter(|o| keep[o.view] && per_point[o.point] >= 2)
+            .for_each(|o| count[o.view] += 1);
+        let starved: Vec<usize> = (0..views.len())
+            .filter(|&i| keep[i] && count[i] < 6)
+            .collect();
+        if starved.is_empty() {
+            break per_point;
+        }
+        starved.into_iter().for_each(|i| keep[i] = false);
+    };
+    let kept: Vec<usize> = (0..views.len()).filter(|&i| keep[i]).collect();
     let cameras_dropped: Vec<String> = (0..views.len())
-        .filter(|&i| count[i] < 6)
+        .filter(|&i| !keep[i])
         .map(|i| views[i].name.clone())
         .collect();
+    let groups = intrinsics_groups(views, &kept);
+    let mut cam_group = vec![usize::MAX; views.len()];
+    for (g, (_, _, m, _)) in groups.iter().enumerate() {
+        m.iter().for_each(|&i| cam_group[i] = g);
+    }
+    let mut intr: Vec<Intrinsics> = groups.iter().map(|g| g.3).collect();
     let mut slot = vec![usize::MAX; views.len()];
     kept.iter().enumerate().for_each(|(k, &i)| slot[i] = k);
     let mut poses: Vec<opt::Pose> = kept
@@ -729,12 +746,6 @@ pub fn run(
         })
         .collect();
     // Tie points seen by at least two kept cameras.
-    let mut per_point = vec![0usize; tracks.points.len()];
-    tracks
-        .obs
-        .iter()
-        .filter(|o| slot[o.view] != usize::MAX)
-        .for_each(|o| per_point[o.point] += 1);
     let mut pslot = vec![usize::MAX; tracks.points.len()];
     let mut points = Vec::new();
     let mut tie_points = Vec::new();
@@ -889,7 +900,7 @@ pub fn run(
     // Updated COLMAP text model in the local frame.
     let mut cameras_txt =
         String::from("# OpenVietGIS georeferenced model: local ENU metres, frame in report.json\n");
-    for (i, (w, h, _)) in groups.iter().enumerate() {
+    for (i, (w, h, _, _)) in groups.iter().enumerate() {
         let k = intr[i];
         let fy = k.f * k.aspect;
         let line = if k.k == [0.; 3] && k.p == [0.; 2] {
@@ -1005,7 +1016,7 @@ pub fn run(
         intrinsics: groups
             .iter()
             .zip(&intr)
-            .map(|((w, h, m), k)| Calibration {
+            .map(|((w, h, m, _), k)| Calibration {
                 width: *w,
                 height: *h,
                 images: m.len(),
@@ -1368,5 +1379,82 @@ mod tests {
                 "{hits:?}"
             );
         }
+    }
+    #[test]
+    fn cameras_starved_after_point_filtering_are_dropped_not_fatal() {
+        let (mut views, mut tracks, gcps, _, _) = colmap_case(5);
+        // A sees five extra points (too few); B sees those five plus one shared with
+        // camera 0. Raw counts keep B, but once A drops B has one usable observation.
+        let v0 = views[0].clone();
+        for (id, name) in [(49, "extra_a.jpg"), (50, "extra_b.jpg")] {
+            views.push(View {
+                id,
+                name: name.into(),
+                ..v0.clone()
+            });
+        }
+        let (a, b, p) = (48, 49, tracks.points.len());
+        let xyz = tracks.points[0].xyz;
+        tracks
+            .points
+            .extend((0..6).map(|_| TiePoint { xyz, rgb: [0; 3] }));
+        let o = |view, point| TieObs {
+            view,
+            point,
+            pixel: [10., 10.],
+        };
+        tracks.obs.extend((0..5).map(|k| o(a, p + k)));
+        tracks.obs.extend((0..6).map(|k| o(b, p + k)));
+        tracks.obs.push(o(0, p + 5));
+        let r = run(
+            &views,
+            &tracks,
+            &gcps,
+            &[],
+            &settings(),
+            None,
+            1 << 30,
+            || false,
+        )
+        .unwrap()
+        .report;
+        assert_eq!(
+            (r.cameras, r.cameras_dropped),
+            (48, vec!["extra_a.jpg".to_owned(), "extra_b.jpg".to_owned()])
+        );
+        assert_eq!(r.intrinsics[0].images, 48);
+    }
+    #[test]
+    fn intrinsics_group_per_colmap_camera_seeded_from_it() {
+        // Two lenses (or zoom levels) at one image size, and a camera not kept.
+        let view = |fx: f64| View {
+            id: 1,
+            name: "a.jpg".into(),
+            width: 4000,
+            height: 3000,
+            camera: Camera {
+                world_to_camera: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+                center: [0.; 3],
+                fx,
+                fy: fx,
+                cx: 2000.,
+                cy: 1500.,
+            },
+        };
+        let views = [view(3000.), view(5000.), view(3000.), view(8000.)];
+        let g = intrinsics_groups(&views, &[0, 1, 2]);
+        assert_eq!(
+            g.iter().map(|g| (g.2.clone(), g.3)).collect::<Vec<_>>(),
+            [
+                (
+                    vec![0usize, 2],
+                    Intrinsics::pinhole(3000., 3000., 2000., 1500.)
+                ),
+                (
+                    vec![1usize],
+                    Intrinsics::pinhole(5000., 5000., 2000., 1500.)
+                )
+            ]
+        );
     }
 }
