@@ -17,6 +17,7 @@ pub mod cloud_fusion;
 pub mod cloud_normals;
 pub mod cog;
 pub mod colmap;
+pub mod colmap_bin;
 pub mod colmap_model;
 pub mod contour_export;
 pub mod contours;
