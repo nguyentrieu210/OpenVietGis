@@ -289,7 +289,7 @@ test('phone-width header stays one row and opens the same tools under a disclosu
  await toggle.click();await expect(toggle).toHaveAttribute('aria-expanded','true');
  await tool.click();await expect(page.getByTestId('frame-event')).toHaveText('tool 3');
  expect((await header.boundingBox())!.height).toBe(closed);
- await page.getByRole('button',{name:'Phím tắt'}).click();
+ await page.locator('summary[aria-label="Phím tắt"]').click();
  const inline=page.getByRole('button',{name:'Tắt phím tắt'});
  expect(await inline.evaluate(e=>{const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return e===hit||e.contains(hit)})).toBe(true);
  await tool.focus();await page.keyboard.press('Escape');
