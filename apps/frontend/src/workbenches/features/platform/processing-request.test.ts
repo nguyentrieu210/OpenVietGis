@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import type {SpatialLayer,ProcessingJob} from "@openvietgis/client-sdk";
-import {processingRequest,processingLayer,readPendingProcessing,verifyProcessingReceipt,supportedAlgorithm,reprojectTargets,overlayAlgorithm,analysisParameters,analysisToolList,analysisFamiliesOk,type Algorithm} from "./processing-request";
+import {processingRequest,processingLayer,readPendingProcessing,verifyProcessingReceipt,supportedAlgorithm,reprojectTargets,crsTargetLabel,overlayAlgorithm,analysisParameters,analysisToolList,analysisFamiliesOk,type Algorithm} from "./processing-request";
 const layer=(id:string,family="Point")=>({id,source_id:"source-"+id,lifecycle:"active",capabilities:[{name:"feature_read",available:true,actor_authorized:true}],source:{lifecycle:"active",validation_state:"ready",stored_crs:{code:4326},feature_count:12,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),schema:{geometry_family:family,fields:[{field_id:"zone",name:"Zone"}]}}}) as unknown as SpatialLayer;
 const op="12345678-1234-1234-1234-123456789abc";
 const build=(algo:Algorithm,a=layer("a"),b?:SpatialLayer,d="100",s="8",g="")=>processingRequest(algo,a,b,d,s,g,"Output",op);
@@ -124,4 +124,14 @@ it("builds SPEC 095 requests with field, text, choice and nullable parameters",(
  expect(analysisParameters("split_by_attribute",{field:"",value:"x"})).toBeNull();
  expect(analysisParameters("split_by_attribute",{field:"kind",value:1})).toBeNull();
  expect(readPendingProcessing(JSON.stringify({...h,parameters:{...h.parameters,distance:"100"}}))).toBeNull();
+});
+
+describe("crsTargetLabel",()=>{
+ const registry={organization_id:"o",project_id:"p",profiles:[{code:4756,name:"VN-2000"}],transformations:[{source_code:4326,target_code:4756,operation_id:"op",method:"Helmert 7",validated_area:"VN",tolerance:0.5,tolerance_unit:"metre",evidence_id:"e"}]} as never;
+ it("names the CRS and shows the approved edge",()=>{expect(crsTargetLabel(4756,4326,registry)).toBe("EPSG:4756 VN-2000 · Helmert 7 ±0.5 m")});
+ it("keeps the static caveats without a registry or edge",()=>{
+  expect(crsTargetLabel(4326,4756)).toBe("EPSG:4326 · cần kiểm chứng datum");
+  expect(crsTargetLabel(3405,4756,registry)).toBe("EPSG:3405 · phép chiếu gốc");
+  expect(crsTargetLabel(3857,4326)).toBe("EPSG:3857");
+ });
 });

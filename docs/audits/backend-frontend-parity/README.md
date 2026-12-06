@@ -43,7 +43,7 @@ Gaps are ranked by user value. Each is wired only through existing registries an
 | # | Gap | API / IPC | Belongs in | Status in this PR |
 |---|---|---|---|---|
 | 1 | Editing branches: draft, compare, rebase, review, merge, close (Web) | `editing.rs:82-130`; SDK `collaboration-lifecycle.ts:83-204` | `CollaborationWorkbenchPanel.tsx` | Open. Rebase-on-commit stays BLOCKED behind `spec085-rebase-candidate`. |
-| 2 | Server CRS registry (approved transformation edges) | `GET …/spatial/crs-profiles`; SDK `listSpatialCrsProfiles` | Reproject target list (`ProcessingWorkbenchPage.tsx`), import CRS picker | Open |
+| 2 | Server CRS registry (approved transformation edges) | `GET …/spatial/crs-profiles`; SDK `listSpatialCrsProfiles` | Reproject target list (`ProcessingWorkbenchPage.tsx`), import CRS picker | **Wired (Web Reproject):** each target shows the registry CRS name and, when the server lists an approved direct edge, its method and tolerance (`crsTargetLabel`, unit-tested). The static list is still the fallback. Targets are not filtered: the registry covers 6 codes, while the engine also accepts the native VN-2000 zones. The import CRS picker is still open. |
 | 3 | Unlink an identity | `DELETE /me/identity-links`; SDK `unlinkIdentity` | `AccountMenu.tsx` | Open |
 | 4 | Revoke an offline package | `POST …/field/packages/{id}/revoke` | `OfflineFieldPage.tsx` (needs an SDK function) | Open |
 | 5 | Marketplace server search | `searchMarketplace(V2)` | `ExternalPluginHub.tsx` | Open |
