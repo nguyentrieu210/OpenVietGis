@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {Button} from "@openvietgis/ui-react/compat";
 import {desktop,photoGeoref,type GeorefAccuracy,type GeorefCameraRef,type GeorefGeoid,type GeorefHeight,type GeorefPpk,type GeorefPriorSource,type GeorefReceipt,type PhotoSparseReceipt} from "../../platform/desktop";
 import {INTRINSICS,SURVEY_CRS,defaultForm,draftGcps,explainWarning,georefRequest,isGeographic,metres,type GeorefForm} from "./georef";
+import {validSurveyFrame} from "../photoSurveyBook";
 
 const ERRORS:Record<string,string>={
  GEOREF_UNANCHORED:"Chưa đủ ràng buộc: cần ít nhất 3 điểm khống chế đã đánh dấu hoặc 3 camera có vị trí",
@@ -16,12 +17,13 @@ const ERRORS:Record<string,string>={
  PPK_INVALID_INPUT:"Tệp MRK hoặc thông số PPK không hợp lệ",
  PHOTO_MODEL_MISMATCH:"Mô hình không khớp bộ ảnh đã lưu",
  PHOTO_JOB_BUSY:"Đang có tác vụ tối ưu khác",
- PHOTO_OPTIMIZE_LIMIT:"Đã đạt giới hạn 32 lần tối ưu trong dự án",
+ PHOTO_OPTIMIZE_LIMIT:"Đã đạt giới hạn 32 lần tối ưu trong dự án: xóa bớt các thư mục kết quả cũ trong photogrammetry-optimized/ của thư mục dự án rồi chạy lại",
  RESOURCE_LIMIT:"Vượt giới hạn tài nguyên",
  CANCELLED:"Đã hủy",
 };
 const explain=(e:unknown)=>{const c=e instanceof Error?e.message:String(e);return ERRORS[c]?ERRORS[c]+" ("+c+")":c};
 const CLASS={rtk_fixed:"RTK fixed",rtk_float:"RTK float",gnss:"GNSS",ppk_fixed:"PPK fixed",ppk_float:"PPK float"} as const;
+const METADATA:Record<string,string>={EXIF_INVALID:"EXIF lỗi",EXIF_TIME_INVALID:"Giờ chụp EXIF lỗi",XMP_INVALID:"XMP lỗi"};
 
 function AccuracyRow({label,a}:{label:string;a:GeorefAccuracy}){
  return <tr><th scope="row">{label}</th><td>{a.count}</td><td>{metres(a.rmse_m[0])}</td><td>{metres(a.rmse_m[1])}</td><td>{metres(a.rmse_m[2])}</td><td>{metres(a.rmse_xy_m)}</td><td>{metres(a.rmse_3d_m)}</td><td>{metres(a.max_3d_m)}</td></tr>;
@@ -49,7 +51,7 @@ function CameraTable({cameras}:{cameras:GeorefCameraRef[]}){
  return <>
   <p>{cameras.length} ảnh · {cameras.filter(c=>c.view_id!==null).length} đã tái dựng · {cameras.filter(c=>c.prior).length} có vị trí</p>
   <div className="studio-georef-scroll"><table className="studio-georef-table">
-   <thead><tr><th>Ảnh</th><th>Tái dựng</th><th>Giờ máy ảnh</th><th>Vĩ độ</th><th>Kinh độ</th><th>Độ cao (m)</th><th>Nguồn</th><th>σ Đông/Bắc/Cao (m)</th><th>Gimbal Y/P/R (°)</th></tr></thead>
+   <thead><tr><th>Ảnh</th><th>Tái dựng</th><th>Giờ máy ảnh</th><th>Vĩ độ</th><th>Kinh độ</th><th>Độ cao (m)</th><th>Nguồn</th><th>σ Đông/Bắc/Cao (m)</th><th>Gimbal Y/P/R (°)</th><th>Lỗi metadata</th></tr></thead>
    <tbody>{cameras.map(c=><tr key={c.name}>
     <td>{c.name}</td><td>{c.view_id===null?"—":"✓"}</td>
     <td>{c.captured_ns===null?"—":new Date(c.captured_ns/1e6).toISOString().replace("T"," ").slice(0,23)}</td>
@@ -57,6 +59,7 @@ function CameraTable({cameras}:{cameras:GeorefCameraRef[]}){
     <td>{c.prior?CLASS[c.prior.class]:"—"}{c.drone&&typeof c.drone.rtk_flag==="number"?" · cờ "+c.drone.rtk_flag:""}</td>
     <td>{c.prior?c.prior.sigma_m.map(v=>v.toFixed(3)).join(" / "):"—"}</td>
     <td>{c.drone?.gimbal_ypr_deg?c.drone.gimbal_ypr_deg.map(v=>v.toFixed(1)).join(" / "):"—"}</td>
+    <td>{c.warnings.map(w=>METADATA[w]??w).join(", ")||"—"}</td>
    </tr>)}</tbody>
   </table></div>
  </>;
@@ -64,7 +67,7 @@ function CameraTable({cameras}:{cameras:GeorefCameraRef[]}){
 
 export default function PhotoGeorefPanel({handle,sparse,blocked,onBusy}:{handle:string;sparse:PhotoSparseReceipt;blocked:boolean;onBusy:(value:boolean)=>void}){
  const [form,setForm]=useState<GeorefForm>(defaultForm());
- const [draftEpsg,setDraftEpsg]=useState("");
+ const [draftFrame,setDraftFrame]=useState("");
  const [cameras,setCameras]=useState<GeorefCameraRef[]|null>(null);
  const [ppk,setPpk]=useState<GeorefPpk|null>(null);
  const [ppkForm,setPpkForm]=useState({mrk:true,offset_s:"0",allow_float:false,max_gap_s:"1.5"});
@@ -80,8 +83,9 @@ export default function PhotoGeorefPanel({handle,sparse,blocked,onBusy}:{handle:
  useEffect(()=>{
   alive.current=true;
   void desktop.photoGcpDraft(handle,sparse.job_id).then(d=>{
-   const epsg=Number(d?.epsg);
-   if(alive.current&&d&&Number.isInteger(epsg)&&epsg>0){setDraftEpsg(d.epsg);setForm(f=>({...f,gcpEpsg:epsg,outEpsg:isGeographic(epsg)?f.outEpsg:epsg}))}
+   if(!alive.current||!d||!validSurveyFrame(d.epsg,d.datum))return;
+   const epsg=Number(d.epsg);
+   setDraftFrame("EPSG:"+d.epsg+" · "+d.datum.trim());setForm(f=>({...f,gcpEpsg:epsg,outEpsg:isGeographic(epsg)?f.outEpsg:epsg}));
   }).catch(()=>{});
   void reload().catch(e=>{if(alive.current)setError(explain(e))});
   return()=>{alive.current=false};
@@ -96,8 +100,10 @@ export default function PhotoGeorefPanel({handle,sparse,blocked,onBusy}:{handle:
  const optimize=()=>task("Đang tối ưu camera",async()=>{
   const d=await desktop.photoGcpDraft(handle,sparse.job_id);
   const marks=d?.marks??[];
+  // An empty draft EPSG would otherwise reach the job as 0.
+  if(d&&marks.length&&!validSurveyFrame(d.epsg,d.datum))throw Error("Bản nháp GCP cần mã EPSG được hỗ trợ (UTM, VN-2000 hoặc WGS 84) và tên mốc cao độ: điền trong trình xem GCP rồi lưu bản nháp.");
   const {gcps,incomplete}=draftGcps(marks);
-  const gcpEpsg=marks.length?Number(d?.epsg):form.gcpEpsg;
+  const gcpEpsg=d&&marks.length?Number(d.epsg):form.gcpEpsg;
   const request=georefRequest({...form,gcpEpsg},gcps);
   const id=crypto.randomUUID();setJob(id);
   const r=await photoGeoref.optimize(handle,id,sparse.job_id,request);
@@ -119,7 +125,7 @@ export default function PhotoGeorefPanel({handle,sparse,blocked,onBusy}:{handle:
  return <details className="studio-georef"><summary>Tối ưu camera (GCP · RTK/PPK · VN-2000)</summary>
   <p>Bình sai đồng thời vị trí, hướng camera, điểm liên kết và tham số trong; dùng điểm khống chế và vị trí camera theo độ chính xác của từng nguồn. Điểm kiểm tra không tham gia bình sai.</p>
   <fieldset disabled={busy} className="studio-georef-form">
-   <p>Hệ tọa độ GCP: {draftEpsg?"EPSG:"+draftEpsg+" (theo bản nháp GCP)":"chưa có bản nháp GCP"}</p>
+   <p>Hệ tọa độ GCP: {draftFrame?draftFrame+" (theo bản nháp GCP)":"chưa có hệ tọa độ hợp lệ trong bản nháp GCP"}</p>
    {height("Độ cao GCP",form.gcpHeight,h=>set({gcpHeight:h}))}
    <label>Hệ tọa độ đầu ra <select value={form.outEpsg} onChange={e=>set({outEpsg:Number(e.target.value)})}>{SURVEY_CRS.filter(c=>!c.geographic).map(c=><option key={c.epsg} value={c.epsg}>{c.label} · EPSG:{c.epsg}</option>)}</select></label>
    {height("Độ cao đầu ra",form.outHeight,h=>set({outHeight:h}))}
