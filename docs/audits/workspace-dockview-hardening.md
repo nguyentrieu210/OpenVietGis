@@ -10,14 +10,18 @@ Main already defaults to Dockview and contains 13 core panel registrations (map,
 
 - Switching, creating, copying, importing or loading a saved workspace updates the catalog and remounts only the scoped Workbench, not the browser page. The old API is cleared before the new scope mounts. GIS host state is not reset by document navigation; map/panel components may remount. Existing layout save/validation and asynchronous epoch guards remain. No claim of preserving unsaved panel-local state across a scope change.
 - Require visible groups and no detached windows before explicitly saving/switching/exporting/syncing layouts; don't persist transient hidden/popout state. Remove stale hidden-group IDs on registry revocation so persistence can resume. Existing panel movement remains local and does not remount map in the same scope.
-- Lock layout editing while map focus is active or an edit operation or polygon selection is in progress. Preserve GIS/3D mode policy. Remove the classic-layout button from the normal Dockview shell. The explicit `?dockview=0` compatibility route and legacy code remain pending full GIS/CAD parity qualification.
+- Lock layout editing while map focus is active or an edit operation or polygon selection is in progress. Preserve GIS/3D mode policy. Remove the classic-layout button from the normal Dockview shell. (Superseded: the `?dockview=0` compatibility route and the classic layout were removed on 2026-12-04, see below.)
 - Use shared Button/Input/Select primitives, design tokens, accessible toolbar name/focus indication, bounded mobile toolbar and responsive presets content. Do not remove existing domain-specific CSS or add global preflight.
 
 ## Verification
 
 - `packages/ui-react`: TypeScript noEmit passed; 10/10 Chromium Playwright workbench tests passed (tab/split/float, canvas identity, resize, reset, scopes, invalid layout, plugin revocation, persistence, lock, hide/reveal, workspace switch without page navigation, revoked hidden group persistence). Two new tests cover Workbench scope remount and registry cleanup; they do not mount authenticated LiveApp or StudioDockview end-to-end.
 - `apps/web-next`: full TypeScript noEmit passed with reused cached dependency links pointing to the current checkout's workspace packages. No release build/deploy or authenticated browser qualification. No CI run.
-- Remaining: remove compatibility shell after real GIS/CAD/3D/plugin parity; audit old DockLayout preference consumers, all legacy CSS selectors, keyboard/tool interactions, tablet/mobile and authenticated workspace switching, then integrate the six local interaction fixes on current main with conflict resolution and full regression.
+- Remaining: ~~remove compatibility shell after real GIS/CAD/3D/plugin parity~~ (done on 2026-12-04, see below); audit old DockLayout preference consumers, all legacy CSS selectors, keyboard/tool interactions, tablet/mobile and authenticated workspace switching, then integrate the six local interaction fixes on current main with conflict resolution and full regression.
+
+## Classic layout removed, 2026-12-04
+
+Commit `2cf9370e` removed the classic layout and the `?dockview=0` compatibility route. The owner confirmed this was intentional. Dockview is now the only Workbench. An old `?dockview=0` link still opens the Dockview Workbench; `apps/frontend/spec077-baseline-smoke.mjs` checks this ("legacy dockview=0 link opens the Dockview Workbench"). The `apps/web-next` paths named in this audit now live under `apps/frontend`.
 
 ## Integrated candidate, 2026-11-30
 
