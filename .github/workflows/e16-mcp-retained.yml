@@ -12,6 +12,7 @@ on:
       - 'apps/mcp-rust/contracts/**'
       - '.github/workflows/e16-mcp-retained.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - 'apps/mcp/**'
       - 'apps/mcp-rust/contracts/**'
@@ -23,6 +24,7 @@ permissions:
 
 jobs:
   adapter-contracts:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
