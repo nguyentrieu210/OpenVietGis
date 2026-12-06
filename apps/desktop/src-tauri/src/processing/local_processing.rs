@@ -55,7 +55,14 @@ impl Request {
         if self.field.as_ref().is_some_and(|f| f.is_empty() || f.len() > 128 || f.chars().any(char::is_control)) {
             return Err("INVALID_FIELD");
         }
+        if self.single_input() && !self.right.is_empty() {
+            return Err("UNEXPECTED_OVERLAY");
+        }
         Ok(())
+    }
+    /// Buffer and dissolve read set A only; a stray set B would reach the metric buffer in degrees.
+    fn single_input(&self) -> bool {
+        matches!(self.operation, AlgorithmId::Buffer | AlgorithmId::Dissolve)
     }
 }
 
@@ -114,8 +121,7 @@ pub fn execute(req: &Request, left: &[Input], right: &[Input], cancel: &AtomicBo
     if req.operation != AlgorithmId::Dissolve && req.field.is_some() {
         return Err("UNEXPECTED_FIELD");
     }
-    // Single-input algorithms: a stray set B would reach the metric buffer still in degrees.
-    if matches!(req.operation, AlgorithmId::Buffer | AlgorithmId::Dissolve) && !req.right.is_empty() {
+    if req.single_input() && !right.is_empty() {
         return Err("UNEXPECTED_OVERLAY");
     }
     let params = match req.operation {
@@ -240,8 +246,10 @@ mod tests {
         r.distance = Some(1.);
         assert_eq!(execute(&r, &a, &a, &c).unwrap_err(), "UNEXPECTED_DISTANCE");
         let mut overlay = req(AlgorithmId::Dissolve);
-        overlay.right = vec![FeatureRef { layer: "root".into(), feature: Uuid::new_v4() }];
         assert_eq!(execute(&overlay, &a, &a, &c).unwrap_err(), "UNEXPECTED_OVERLAY");
+        overlay.left = vec![FeatureRef { layer: "root".into(), feature: Uuid::new_v4() }];
+        overlay.right = overlay.left.clone();
+        assert_eq!(overlay.validate().unwrap_err(), "UNEXPECTED_OVERLAY");
         assert!(execute(&req(AlgorithmId::Clip), &a, &[], &c).is_err());
         assert_eq!(execute(&req(AlgorithmId::Kmeans), &a, &[], &c).unwrap_err(), "DESKTOP_PARAMETERS_UNSUPPORTED");
         c.store(true, Ordering::Release);
