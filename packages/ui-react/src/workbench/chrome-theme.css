@@ -75,7 +75,8 @@
 .ovg-arco-theme .ovg-workbench-frame :is(.qgis-badge,.qgis-layer-row.group){background:var(--ovg-wb-chrome)!important;color:var(--ovg-ui-ink)!important}
 .ovg-arco-theme .ovg-workbench-frame .qgis-layer-row{color:var(--ovg-ui-ink)!important}
 .ovg-arco-theme .ovg-workbench-frame .qgis-layer-row:hover{background:var(--ovg-wb-hover)!important}
-.ovg-arco-theme .ovg-workbench-frame .qgis-layer-row:is(.active,.picked,.selected){background:var(--ovg-wb-selected)!important;border-color:var(--ovg-wb-selected-line)!important;color:var(--ovg-ui-ink)!important}
+/* Selected rows: a fill plus a leading accent bar, not a boxed outline around every selected row. */
+.ovg-arco-theme .ovg-workbench-frame .qgis-layer-row:is(.active,.picked,.selected){background:var(--ovg-wb-selected)!important;border-color:transparent!important;box-shadow:inset 3px 0 0 var(--ovg-ui-primary);color:var(--ovg-ui-ink)!important}
 .ovg-arco-theme .ovg-workbench-frame :is(.qgis-check input,.qgis-basemaps input[type=checkbox],.qgis-table input[type=checkbox],.qgis-basemaps input[type=radio]){accent-color:var(--ovg-ui-primary)}
 .ovg-arco-theme .ovg-workbench-frame :is(.qgis-filter,.qgis-table header select,.qgis-table header input:not([type=checkbox]),.qgis-table .attribute-form-nav button){
  background:var(--ovg-wb-surface)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important;

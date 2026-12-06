@@ -34,11 +34,13 @@
 .ovg-adaptive-frame .qgis-browser-list{min-height:0;overflow:auto}
 .ovg-adaptive-frame .qgis-browser-list button{color:var(--color-text-2);background:transparent}
 .ovg-adaptive-frame .qgis-status{background:var(--color-fill-1);color:var(--color-text-2);border-top:1px solid var(--color-border)}
-.ovg-adaptive-frame .ovg-context-toolbar{display:flex;align-items:center;gap:4px;overflow-x:auto;min-height:48px;padding:4px 8px;border-bottom:1px solid var(--color-border);background:var(--color-bg-1);flex-shrink:0}
+.ovg-adaptive-frame .ovg-context-toolbar{display:flex;align-items:center;gap:2px;overflow-x:auto;min-height:36px;padding:3px 8px;border-bottom:1px solid var(--color-border);background:var(--color-bg-1);flex-shrink:0}
 .ovg-context-toolbar>span{flex-shrink:0}
-.ovg-context-toolbar .arco-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;height:40px;max-width:138px;padding:2px 8px;gap:2px;font-size:11px;color:var(--color-text-1);border-radius:4px}
-.ovg-context-toolbar .arco-btn small{max-width:120px;overflow:hidden;text-overflow:ellipsis;font-size:10px;color:var(--color-text-2);white-space:nowrap}
-.ovg-context-toolbar .ovg-context-note{font-size:10px;color:var(--color-text-3);max-width:145px;white-space:normal;border-right:1px solid var(--color-border);padding:0 8px}
+/* Same row height and type as the GIS toolbar: the Vietnamese name leads, the command alias is a quiet tag. */
+.ovg-context-toolbar .arco-btn{display:inline-flex;align-items:center;height:28px;padding:0 8px;gap:6px;font-size:12px;font-weight:400;color:var(--color-text-1);border-radius:4px;white-space:nowrap}
+.ovg-context-toolbar .arco-btn code{font:10px/1 var(--ovg-font-mono,monospace);color:var(--color-text-3);letter-spacing:0}
+@media (pointer:coarse){.ovg-context-toolbar .arco-btn{height:40px}}
+.ovg-context-toolbar .ovg-context-note{font-size:11px;color:var(--color-text-3);white-space:nowrap;border-right:1px solid var(--color-border);padding:0 10px 0 2px;margin-right:4px}
 .ovg-adaptive-contextbar{display:flex;align-items:center;gap:12px;min-height:30px;padding:4px 10px;background:var(--color-fill-1);border-bottom:1px solid var(--color-border);font-size:12px;color:var(--color-text-2)}
 .ovg-adaptive-contextbar span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:780px){.ovg-activity-host{width:44px;flex-basis:44px}.ovg-adaptive-frame .ovg-adaptive-rail .ovg-rail-item{height:41px;min-height:41px;font-size:9px}.ovg-adaptive-main .ovg-project-header .brand-wordmark{display:none}.ovg-adaptive-main>.top.ovg-project-header{grid-template-columns:auto minmax(0,1fr) auto;gap:4px}.ovg-adaptive-main #ovg-workspace-topbar{grid-column:1/-1;grid-row:2}.ovg-adaptive-main .ovg-project-header .top-right{grid-column:3;grid-row:1}.ovg-adaptive-main .ovg-storage-mode{min-width:0;justify-self:end}}
@@ -61,7 +63,7 @@
 .ovg-adaptive-frame .qgis-dock .qgis-browser:not(.ovg-browser-collapsed):has(.qgis-browser-list){height:var(--ovg-browser-h,clamp(170px,35vh,330px));max-height:var(--ovg-browser-h,clamp(170px,35vh,330px));flex-shrink:0}
 .ovg-adaptive-frame .qgis-dock .qgis-browser .qgis-browser-list{max-height:none}
 .ovg-browser-providers{display:flex;flex-direction:column}
-.ovg-adaptive-frame .qgis-dock .qgis-browser-list .ovg-browser-providers button{min-height:25px;padding:3px 5px 3px 11px}
+.ovg-adaptive-frame .qgis-dock .qgis-browser-list .ovg-browser-providers button{min-height:25px;padding:3px 5px 3px 11px;font-weight:400}
 .ovg-adaptive-frame .qgis-dock .qgis-browser-list button:hover{background:var(--color-fill-2)}
 .ovg-adaptive-frame .qgis-map-region>.core-command{left:0;right:0;bottom:0;transform:none;width:100%;max-width:100%;border-radius:0;border:0;border-top:1px solid var(--color-border);background:var(--color-bg-1);box-shadow:none;padding:3px 8px}
 .ovg-adaptive-frame .qgis-map-region>.core-command input{background:var(--color-fill-1);color:var(--color-text-1);border:1px solid var(--color-border)}

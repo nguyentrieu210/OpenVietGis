@@ -189,7 +189,7 @@ try{
 
  }
  await command("NEWLAYER");
- const d=page.getByRole("dialog",{name:"Tạo layer rỗng"});await d.waitFor();
+ const d=page.getByRole("dialog",{name:"Tạo lớp rỗng"});await d.waitFor();
  await d.getByLabel("Tên layer").fill("Test focus");
  await page.keyboard.press("Tab");
  assert.ok(await d.evaluate(el=>el.contains(document.activeElement)));

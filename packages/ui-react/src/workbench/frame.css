@@ -93,3 +93,7 @@
  .ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar:not([data-open]){display:none}
  .ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar[data-open]{position:absolute;left:0;right:0;top:100%;grid-column:auto;grid-row:auto;padding:6px 8px;background:var(--color-bg-1,var(--ovg-ui-surface));border-bottom:1px solid var(--color-border,var(--ovg-ui-line));box-shadow:0 4px 10px var(--ovg-wb-shadow-ink)}
 }
+/* The layout menu trigger is a header action, not a grey form button: same height and quiet chrome
+   as the command search beside it. */
+.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header.top .ovg-layout-controls-host .arco-btn{height:28px;padding:0 10px;border:1px solid var(--ovg-ui-line);border-radius:4px;background:transparent;color:var(--color-text-2);font-size:12px;font-weight:400}
+.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header.top .ovg-layout-controls-host .arco-btn:is(:hover,[aria-expanded=true]){background:var(--color-fill-2);color:rgb(var(--primary-6))}

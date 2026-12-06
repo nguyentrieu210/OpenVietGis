@@ -247,3 +247,17 @@ html[data-ovg-icons=large] .qgis-toolrow .qgis-icon-button svg{width:24px;height
 @media (pointer:coarse){.qgis-studio .core-command input[aria-label="Dòng lệnh GIS"]{min-height:44px}}
 /* Wrap rather than squeeze the layer scope and filter into unreadable fragments. */
 .qgis-table header :is(select,input:not([type=checkbox]):not([type=radio])){min-width:12ch}
+/* Wave 7 density: secondary chrome recedes until it is needed. Toolbar grips and layer-row toggles
+   that are off stay in place (pointer, keyboard and automation reach them) but are quiet until the
+   toolbar or row is hovered/focused; toggles that are on remain full strength as state. Touch keeps all. */
+@media (pointer:fine){
+ .qgis-tool-grip{opacity:.35;transition:opacity var(--ovg-ui-motion-fast,100ms)}
+ :is(.qgis-toolrow,.qgis-floating-palette):is(:hover,:focus-within) .qgis-tool-grip{opacity:1}
+ .qgis-layer-row>.qgis-row-toggle:not(.on,.locked,[aria-pressed=true]){opacity:.4;transition:opacity var(--ovg-ui-motion-fast,100ms)}
+ .qgis-layer-row:is(:hover,:focus-within,.active)>.qgis-row-toggle{opacity:1}
+}
+/* One section-heading style for the left dock (Trình duyệt, Lớp dữ liệu, Bản đồ nền); browser roots
+   are medium weight, their children regular, so hierarchy comes from weight and indent, not bold everywhere. */
+.qgis-dock-title{font-size:12px}
+:is(.qgis-dock-title,.qgis-basemap-group>.qgis-layer-row.group) b{font-size:12px;font-weight:600;letter-spacing:0;color:var(--ovg-ui-ink)}
+.qgis-browser-list>button{font-weight:500}
