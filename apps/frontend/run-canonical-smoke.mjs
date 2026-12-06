@@ -9,14 +9,14 @@ try {
  const address=server.httpServer.address();
  if(!address||typeof address==="string"||address.address!=="127.0.0.1")throw Error("Expected loopback preview");
  const url="http://127.0.0.1:"+address.port+"/app";
- for(const script of ["ai-copilot-integration-smoke.mjs","spatial-mode-smoke.mjs","core-toolkit-smoke.mjs","qgis-parity-keyboard-smoke.mjs","qgis-parity-shell-smoke.mjs","qgis-parity-output-smoke.mjs","qgis-parity-edit01-smoke.mjs"]){
-  await new Promise((resolve,reject)=>{
+ const fails=[];for(const script of ["ai-copilot-integration-smoke.mjs","spatial-mode-smoke.mjs","core-toolkit-smoke.mjs","qgis-parity-keyboard-smoke.mjs","qgis-parity-shell-smoke.mjs","qgis-parity-output-smoke.mjs","qgis-parity-edit01-smoke.mjs"]){
+  try{await new Promise((resolve,reject)=>{
    const child=spawn(process.execPath,[script],{cwd:root,env:{...process.env,OVG_TEST_URL:url},stdio:"inherit"});
    const timer=setTimeout(()=>child.kill("SIGKILL"),100_000);
    child.on("error",error=>{clearTimeout(timer);reject(error)});
    child.on("exit",(code,signal)=>{clearTimeout(timer);code===0?resolve():reject(Error(script+" failed: "+(signal??code)))});
-  });
- }
+  });console.log("PROBE_PASS "+script)}catch(e){console.log("PROBE_FAIL "+script+" "+e.message);fails.push(script)}
+ }if(fails.length)throw Error("PROBE canonical failures: "+fails.join(", "));
 } finally {
  const http=server.httpServer;
  // The browser children are already closed here. Do not await Node's close
