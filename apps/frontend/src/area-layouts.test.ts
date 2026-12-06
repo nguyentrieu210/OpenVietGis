@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import {areaPanels,areaWorkspace,AREA_LAYOUTS,projectPanel} from "@openvietgis/ui-react/workbench/project-panels";
-import {areaHasCommand,areaQuickCommands,areaCommandSections} from "./adaptive-workbench";
+import {areaHasCommand,areaQuickCommands,areaCommandSections,workAreas,railUtilities,restoreMapWorkspace} from "./adaptive-workbench";
 
 describe("Wave 20 area layouts",()=>{
  it("GIS keeps the key existing users already have; other areas get their own",()=>{
@@ -43,4 +43,12 @@ it("keeps every contextual command discoverable and makes Layers a primary actio
   expect(groups.flatMap(g=>g.primary)).toContain("LAYERS");
   expect(aliases.every(alias=>areaHasCommand(area,{alias}))).toBe(true);
  }
+});
+
+it("separates production workspaces from utilities and restores legacy context safely",()=>{
+ expect(workAreas.map(a=>a.id)).toEqual(["home","gis","cad","3d","flycam"]);
+ expect(railUtilities.map(a=>a.id)).toEqual(["ai","plugin"]);
+ for(const legacy of ["data","layout","plugin","ai","processing",undefined])expect(restoreMapWorkspace(legacy)).toBe("gis");
+ expect(restoreMapWorkspace("flycam")).toBe("flycam");
+ for(const alias of ["ATTR","TOOLBOX","MODELER","LAYOUT","IMPORT","EXPORT"])expect(areaHasCommand("gis",{alias})).toBe(true);
 });

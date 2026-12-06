@@ -103,3 +103,14 @@
 @media(max-width:780px){.ovg-context-toolbar .ovg-context-note{display:none}.ovg-context-command-group{padding-inline:3px}.ovg-context-command-label{max-width:132px}}
 
 .ovg-adaptive-frame .qgis-dock[data-tabs=browser] .qgis-browser:not(.ovg-browser-collapsed):has(.qgis-browser-list){height:auto;max-height:none;flex:1;min-height:0}
+
+/* Utilities belong below the workspace switcher, not in its selection state. */
+.ovg-rail-end{padding-top:6px;border-top:1px solid var(--color-border)}
+.ovg-rail-settings{position:relative;margin-bottom:4px}
+.ovg-rail-settings>summary,.ovg-rail-account .studio-appearance-menu>summary{display:grid;place-items:center;min-height:40px;cursor:pointer;list-style:none;color:var(--color-text-2);border-radius:6px;padding:0}
+.ovg-rail-settings>summary::-webkit-details-marker,.ovg-rail-account .studio-appearance-menu>summary::-webkit-details-marker{display:none}
+.ovg-rail-settings>summary svg,.ovg-rail-account .studio-appearance-menu>summary svg{width:20px;height:20px}
+.ovg-rail-settings>summary:hover,.ovg-rail-account .studio-appearance-menu>summary:hover{background:var(--color-fill-2)}
+.ovg-rail-settings>div,.ovg-rail-account .studio-appearance-menu>div{position:absolute;left:calc(100% + 8px);right:auto;bottom:0;top:auto;z-index:var(--ovg-z-popover);min-width:200px;max-width:calc(100vw - 65px);padding:6px;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:6px;box-shadow:0 5px 12px var(--ovg-wb-shadow-ink)}
+.ovg-rail-settings>div button{display:block;width:100%;padding:8px;text-align:left;background:transparent;color:var(--ovg-ui-ink);border:0;border-radius:4px}
+.ovg-rail-settings>div button:hover{background:var(--color-fill-2)}

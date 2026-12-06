@@ -10,6 +10,7 @@ import {createNativeVectorMap,nativeTileOrigin} from "./nativeVectorMap";
 import {nativeWebGpuAvailable} from "./renderNativeMapPreview";
 import {exportMapLayout} from "./mapLayout";
 import LocalPluginPanel from "./LocalPluginPanel";
+import {Modal} from "../studio-ui";
 import LocalTilesPanel from "./LocalTilesPanel";
 import OfflineScenePanel from "./OfflineScenePanel";
 import {vertices,moveVertex} from "@openvietgis/spatial-workspace/vertices";
@@ -26,7 +27,7 @@ import * as maplibregl from "maplibre-gl";
 import type {GeoJSONSource} from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 export type AdvancedMode="cad"|"scene"|"analysis"|"layout"|"plugins";
-type Props={docked?:boolean;mode?:AdvancedMode;pickingProject:boolean;onPick:(show:boolean)=>void;onBusy:(busy:boolean)=>void;onProjectChange?:(id:string|undefined)=>void};
+type Props={pluginOpen?:boolean;onPluginClose?:()=>void;docked?:boolean;mode?:AdvancedMode;pickingProject:boolean;onPick:(show:boolean)=>void;onBusy:(busy:boolean)=>void;onProjectChange?:(id:string|undefined)=>void};
 type Session={opened:Opened;catalog:UnifiedCatalog;assets:PersistentAsset[]};
 const mapBackground="#eef2f4";
 
@@ -89,7 +90,7 @@ export default function UnifiedWorkbench(props:Props){
  return <UnifiedProject key={session?.opened.handle??"home"} {...props} session={session} activate={activate}/>;
 }
 
-function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,session,activate}:Props & {session?:Session;activate:(id:string)=>Promise<void>}){
+function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,pluginOpen,onPluginClose,session,activate}:Props & {session?:Session;activate:(id:string)=>Promise<void>}){
  const [mapHost,setMapHost]=useState<HTMLDivElement|null>(null);
  const opened=session?.opened;
  const [catalog,setCatalog]=useState(session?.catalog);
@@ -475,12 +476,13 @@ function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,ses
  <details><summary>Schema thuộc tính</summary><button disabled={!layer} onClick={()=>setSchema(JSON.stringify(catalog.layers.find(l=>l.id===layer)?.fields??[],null,2))}>Đọc schema</button><textarea aria-label="Schema JSON" rows={4} value={schema} onChange={e=>setSchema(e.target.value)}/><button disabled={busy||!layer} onClick={()=>void run(async()=>{await unified.schema(opened.handle,layer,JSON.parse(schema) as AttributeField[],catalog.revision);await refresh(opened.handle)})}>Áp dụng</button></details>
 
  </div>;
- const processingPanel=(mode==="plugins"||opened&&catalog)&&<>{mode!=="plugins"&&opened&&catalog&&<ProcessingPanel key={opened.handle+":"+catalog.revision} backend={unifiedProcessing(opened.handle,catalog.revision)} revision={catalog.revision} picked={picked?{layer:pickedLayer,feature:String(picked.id)}:undefined} onPreview={data=>{(map.current?.getSource("processing-preview") as GeoJSONSource|undefined)?.setData(data)}} onCommit={async id=>{await refresh(opened.handle);setLayer(id);setVisibleLayers([id])}}/>}<LocalPluginPanel expanded={mode==="plugins"} key={"plugin:"+(opened?.handle??"browse")} handle={opened?.handle} revision={catalog?.revision} onPick={()=>onPick(true)}/></>;
+ const processingPanel=(mode==="plugins"||opened&&catalog)&&<>{mode!=="plugins"&&opened&&catalog&&<ProcessingPanel key={opened.handle+":"+catalog.revision} backend={unifiedProcessing(opened.handle,catalog.revision)} revision={catalog.revision} picked={picked?{layer:pickedLayer,feature:String(picked.id)}:undefined} onPreview={data=>{(map.current?.getSource("processing-preview") as GeoJSONSource|undefined)?.setData(data)}} onCommit={async id=>{await refresh(opened.handle);setLayer(id);setVisibleLayers([id])}}/>}{mode==="plugins"&&!pluginOpen&&<LocalPluginPanel expanded key={"plugin:"+(opened?.handle??"browse")} handle={opened?.handle} revision={catalog?.revision} onPick={()=>onPick(true)}/>}</>;
  const cadPanel=opened&&catalog&&<NativeCadBridgePanel key={"cad-"+opened.handle} handle={opened.handle} revision={catalog.revision} assets={persisted} layer={layer} onChanged={()=>refresh(opened.handle)}/>;
  const attributesPanel=opened&&catalog&&<><NativeMapPreview key={opened.handle+":"+catalog.revision+":"+queryLayer.current} features={rows} camera={()=>{const m=map.current;if(!m)return null;const c=m.getCenter();return {longitude:c.lng,latitude:c.lat,zoom:m.getZoom(),bearing:m.getBearing(),pitch:m.getPitch()}}}/><table><thead><tr><th>Feature ID</th><th>Revision / thuộc tính</th><th>Chỉnh sửa</th></tr></thead><tbody>{rows.map(r=><tr key={String(r.id)}><td>{String(r.id)}</td><td>{JSON.stringify(r.properties)}</td><td><button disabled={busy||vertexEdit} onClick={()=>setBatch(JSON.stringify({edits:[{layer,feature:r.id,expected:r.properties?.revision,geometry:r.geometry,attributes:r.properties?.attributes}],links:[]},null,2))}>Đưa vào batch</button>{r.properties?.attributes?.cad_asset&&<button disabled={busy} onClick={()=>void run(async()=>{if(!(await uiConfirm("Tạo phiên bản DXF từ hình học GIS hiện tại? Chỉ POINT/LINE WGS84, không sửa bản cha.")))return;await nativeCad.gisToDxf(opened.handle,layer,String(r.id),catalog.revision);await refresh(opened.handle)})}>GIS → CAD phiên bản mới</button>}</td></tr>)}</tbody></table></>;
  return <section className="ovg-local-workbench">
  {pickingProject&&<ProjectOpenDialog location="Dự án SQLite trên máy" activeId={opened?.id}
    projects={projects.map(p=>({id:p.id,name:"Dự án "+p.id.slice(0,8)}))}
    loading={listing} opening={busy} error={pickerError} onClose={()=>onPick(false)} onOpen={pickProject}/>}
+ {pluginOpen&&<Modal id="desktop.local-plugins" title="Plugin & Marketplace" size="xl" close={()=>onPluginClose?.()}><LocalPluginPanel expanded key={"plugin:"+(opened?.handle??"browse")} handle={opened?.handle} revision={catalog?.revision} onPick={()=>{onPluginClose?.();onPick(true)}}/></Modal>}
  {docked?<Suspense fallback={<p role="status">Đang mở Workbench…</p>}><UnifiedDockview area={mode==="scene"?"3d":mode==="plugins"?"plugin":mode==="analysis"?"gis":mode??"gis"} focusPanel={mode==="plugins"?"processing":mode==="cad"?"cad":mode==="scene"?"scene":mode==="layout"?"tools":undefined} map={mapPanel} controls={controls} tools={tools} data={dataPanel} processing={processingPanel} cad={cadPanel} scene={scene} attributes={attributesPanel} locked={busy||vertexEdit||batch!=='{"edits":[],"links":[]}'&&batch.trim()!==''}/></Suspense>:<>{controls}{mapPanel}{tools}{scene}{opened&&catalog&&<div className="ovg-local-table">{processingPanel}{dataPanel}{cadPanel}{attributesPanel}</div>}</>}<div role="status">{message}</div></section>
 }

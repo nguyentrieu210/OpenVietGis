@@ -3,12 +3,15 @@ import {ProjectStorageMode,ProjectSwitcherButton,ProjectWorkbenchFrame} from "..
 import {AdaptiveRail,WorkbenchSearchButton} from "../AdaptiveRail";
 import {visibleModal} from "@openvietgis/ui-react";
 import {shortcutTargetsSurface} from "@openvietgis/ui-react/workbench/surfaces";
-import type {WorkArea} from "../adaptive-workbench";
+import {IconSettings} from "@openvietgis/ui-react/arco-icons";
+import type {WorkArea,RailEntry} from "../adaptive-workbench";
 import {CoreCommandBar,CoreRibbon,type CoreCommand} from "../CoreCommandBar";
 import {aliasBySemanticId} from "../workbench-command-aliases";
 import {ProjectOpenDialog} from "../ProjectOpenDialog";
 import {uiConfirm,uiPrompt} from "../ui-dialog";
 import {DesktopAppearance} from "./DesktopAppearance";
+import LocalPluginPanel from "./LocalPluginPanel";
+import {Modal} from "../studio-ui";
 import ManagedCandidateWorkbench from "./ManagedCandidateWorkbench";
 import {configureMapSurface} from "../map-surface";
 import {useCallback,useEffect,useRef,useState} from "react";
@@ -27,14 +30,15 @@ configureMapSurface();
 const MAX_DOCUMENTS=3; // Host also enforces its shared eight-handle budget.
 const workspaceCommands = {
   gis:"workspace.gis", cad:"workspace.cad", "3d":"workspace.3d",
-  flycam:"workspace.photo", data:"view.attributes", layout:"workspace.layout", plugin:"workspace.plugins",
+  flycam:"workspace.photo", plugin:"workspace.plugins",
 } as const;
 const advancedAreas:Record<AdvancedMode,WorkArea> = {
-  cad:"cad", scene:"3d", analysis:"gis", plugins:"plugin", layout:"layout",
+  cad:"cad", scene:"3d", analysis:"gis", plugins:"gis", layout:"gis",
 };
 type StudioDocument=Opened & {mode:StudioMode};
 export default function DesktopEntry(){
   const [unifiedMode,setUnifiedMode]=useState(false);
+  const [pluginOpen,setPluginOpen]=useState(false);
   const [advancedBusy,setAdvancedBusy]=useState(false);
   const [advancedProject,setAdvancedProject]=useState<string>();
   const [advancedMode,setAdvancedMode]=useState<AdvancedMode>("cad");
@@ -196,7 +200,7 @@ export default function DesktopEntry(){
     command("workspace.photo",ready,()=>returnLocal("photo")),
     command("view.photo",projectReady&&!!opened&&!unifiedMode&&!home,()=>dispatchStudio("view.photo")),
     command("workspace.processing",projectReady,()=>switchAdvanced("analysis")),
-    command("workspace.plugins",projectReady,()=>switchAdvanced("plugins")),
+    command("workspace.plugins",projectReady,()=>setPluginOpen(true)),
     command("workspace.layout",projectReady,()=>switchAdvanced("layout")),
     command("window.move_display",ready,()=>void execute(async()=>{setDisplays(await desktop.displays());setDisplayPicker(true)})),
     command("window.detach_overview",ready&&!!caps?.native_window,detachOverview),
@@ -234,7 +238,7 @@ export default function DesktopEntry(){
   useEffect(()=>{document.title=opened&&!home&&!unifiedMode?(recent[opened.id]?.name??"Dự án")+" — OpenVietGIS Studio":"OpenVietGIS Studio"},[opened,home,unifiedMode,recent]);
   const headerProject=unifiedMode?advancedProject:home?undefined:opened?.id;
   const activeArea=unifiedMode?advancedAreas[advancedMode]:home?"home":mode==="photo"?"flycam":"gis";
-  const railReason=(area:WorkArea)=>{
+  const railReason=(area:RailEntry)=>{
     if(area==="ai")return "Chưa có nhà cung cấp AI cho dự án trên thiết bị.";
     if(!ready||advancedBusy)return "Hoàn tất thao tác hiện tại trước khi chuyển phân hệ.";
     if(area!=="home"&&registry.reason(workspaceCommands[area],commandContext()))return "Không khả dụng trong dự án hiện tại.";
@@ -242,13 +246,14 @@ export default function DesktopEntry(){
   return <ProjectWorkbenchFrame className="ovg-desktop ovg-studio" adaptive compactHeader
     rail={<AdaptiveRail active={activeArea} unavailable={railReason} onChoose={area=>{
       if(area==="home")requestHome();
-      else if(area!=="ai")nativeCommandRef.current(workspaceCommands[area]);
-    }}/>}
+      else nativeCommandRef.current(workspaceCommands[area]);
+    }} onUtility={utility=>{if(utility==="plugin")nativeCommandRef.current(workspaceCommands.plugin)}}/>}
     project={<div className="ovg-workspace-picker"><ProjectSwitcherButton scope="Máy này"
       name={headerProject?(recent[headerProject]?.name??"Dự án "+headerProject.slice(0,8)):"Chọn dự án"}
       title="Mở dự án trên máy" open={pickingProject} disabled={!ready||(unifiedMode&&advancedBusy)} onClick={()=>setPickingProject(true)}/></div>}
     tools={<WorkbenchSearchButton onClick={()=>nativeCommandRef.current("command.palette")}/>}
-    storage={<ProjectStorageMode mode="offline" reason={connection?.managed&&connection.cloud?"Dự án đang mở dùng kho cục bộ.":"Bản Desktop này lưu trên máy. Kết nối kho dự án máy chủ chưa khả dụng."}/>} actions={<details data-surface="popover" className="studio-appearance-menu"><summary title="Giao diện">Giao diện</summary><div><DesktopAppearance/></div></details>}>
+    storage={<ProjectStorageMode mode="offline" reason={connection?.managed&&connection.cloud?"Dự án đang mở dùng kho cục bộ.":"Bản Desktop này lưu trên máy. Kết nối kho dự án máy chủ chưa khả dụng."}/>} actions={<details data-surface="popover" className="studio-appearance-menu"><summary aria-label="Cài đặt" title="Cài đặt giao diện"><IconSettings/></summary><div><DesktopAppearance/></div></details>}>
+    {pluginOpen&&!unifiedMode&&<Modal id="desktop.local-plugins" title="Plugin & Marketplace" size="xl" close={()=>setPluginOpen(false)}><p>Danh mục tiện ích trên máy. Chạy plugin nghiệp vụ cần dự án SQLite tương thích; không tự chuyển đổi dữ liệu GeoPackage.</p><LocalPluginPanel expanded onPick={()=>{setPluginOpen(false);switchAdvanced("plugins")}}/></Modal>}
     {pickingProject&&!unifiedMode&&<ProjectOpenDialog location="Dự án trên máy" activeId={home?undefined:activeId}
       projects={projects.map(p=>({id:p.id,name:recent[p.id]?.name??"Dự án "+p.id.slice(0,8)}))}
       onClose={()=>setPickingProject(false)} onOpen={id=>{
@@ -263,7 +268,7 @@ export default function DesktopEntry(){
     {!unifiedMode&&<nav className="studio-document-tabs" aria-label="Dự án đang mở"><button aria-pressed={home} disabled={!ready} onClick={requestHome}>＋ Dự án</button>{documents.map(d=><div key={d.id} className="studio-document-tab"><button aria-pressed={!home&&d.id===activeId} disabled={!ready} onClick={()=>selectDocument(d.id)}>{recent[d.id]?.name??"Dự án "+d.id.slice(0,8)}{activity[d.id]?.dirty?" •":activity[d.id]?.busy?" …":""}</button><button aria-label={"Đóng "+(recent[d.id]?.name??d.id)} disabled={!ready||activity[d.id]?.busy} onClick={()=>requestCloseDocument(d.id)}>×</button></div>)}</nav>}
     <main className="studio-main">
       {documents.map(d=><div key={d.handle} className="studio-document-body" hidden={unifiedMode||home||d.id!==activeId}>{caps?.local_edit&&caps.viewport?<StudioProjectDocument document={d} reportActivity={reportActivity} reportLifecycle={reportLifecycle} reportStatus={(id,status)=>setMapStatus(old=>({...old,[id]:status}))}/>:<p role="alert">Host chưa cung cấp bản đồ cục bộ.</p>}</div>)}
-      {unifiedMode?<UnifiedWorkbench onProjectChange={setAdvancedProject} mode={advancedMode} pickingProject={pickingProject} onPick={setPickingProject} onBusy={setAdvancedBusy}/>:home?<StudioHome projects={projects} recent={recent} mode={mode} ready={ready} onCreate={createProject} onOpen={id=>void execute(async()=>{await open(id,mode);remember(id)})} onRestore={restore} onRefresh={()=>void execute(refresh)}/>:null}
+      {unifiedMode?<UnifiedWorkbench pluginOpen={pluginOpen} onPluginClose={()=>setPluginOpen(false)} onProjectChange={setAdvancedProject} mode={advancedMode} pickingProject={pickingProject} onPick={setPickingProject} onBusy={setAdvancedBusy}/>:home?<StudioHome projects={projects} recent={recent} mode={mode} ready={ready} onCreate={createProject} onOpen={id=>void execute(async()=>{await open(id,mode);remember(id)})} onRestore={restore} onRefresh={()=>void execute(refresh)}/>:null}
     </main>
     <section className="studio-diagnostics" hidden={!diagnostics}><strong>Chẩn đoán hệ thống</strong><button onClick={()=>setDiagnostics(false)}>Đóng</button><p>AI native, cloud và đồng bộ chỉ khả dụng nếu host hỗ trợ. Không tự động tải dữ liệu lên mạng.</p><p>Host: {caps?.protocol_version??"—"} · MVT: {caps?.local_tiles?"Có":"Không"}</p><button disabled={!opened||busy||!caps?.transform} onClick={()=>void transform()}>Kiểm tra CRS</button><button disabled={!jobActive} onClick={()=>void cancel()}>Hủy tác vụ</button>{result&&<output>{result}</output>}<button disabled={!opened||busy} onClick={()=>void execute(async()=>{if(opened&&await uiConfirm("Xuất bản sao SQLite, giữ nguyên nguồn?")){const r=await desktop.exportUnifiedCandidate(opened.handle);if(r)setMessage("Đã xuất "+r.length+" lớp")}})}>Xuất bản sao SQLite</button><ManagedCandidateWorkbench/></section>
     <CoreCommandBar key={unifiedMode?"advanced-"+advancedMode:home?"home":activeId} commands={ribbonCommands}

@@ -25,6 +25,7 @@ try{
   else if(p.endsWith("/auth/providers"))body=[{id:"fixture",display_name:"Identity fixture"}];
   else if(p.endsWith("/me/avatar"))body={data_url:null};
   else if(p.endsWith("/me/organizations"))body=[{id:org,name:"Fixture GIS",role:"owner",status:"active"}];
+  else if(p===`/api/v1/organizations/${org}/members`||p===`/api/v1/organizations/${org}/grants`)body=[];
   else if(p.endsWith("/projects"))body=[{id:pid,organization_id:org,name:"Dự án kiểm thử SPEC 084",slug:"fixture",status:"active"}];
   else if(p.endsWith("/effective-permissions"))body={permissions:["project.read","project.edit","project.manage"]};
   else if(p.endsWith("/access/mine"))body={restricted:false};
@@ -38,16 +39,44 @@ try{
  await page.waitForFunction(()=>document.querySelector('[data-testid=map-engine-ready]')?.getAttribute("data-ready")==="true",null,{timeout:30000});
  const canvas=page.locator('[data-testid="map-canvas"]');
  await page.getByTestId("studio-dockview").waitFor();
- assert.equal(await rail.locator("button").count(),9);
+ assert.equal(await rail.locator(".ovg-rail-modes button").count(),5);
+ assert.deepEqual(await rail.locator(".ovg-rail-modes button").evaluateAll(buttons=>buttons.map(b=>b.getAttribute("aria-label"))),["Home","GIS","CAD","3D","Flycam"]);
+ assert.equal(await rail.locator(".ovg-rail-end button").count(),2);
+ assert.equal(await rail.locator(".ovg-rail-end button[aria-pressed]").count(),0);
  assert.equal(await page.locator(".ovg-rail-account .ovg-account-trigger").count(),1);
  assert.equal(await page.locator(".qgis-browser").count(),1);
  assert.equal(await page.locator(".qgis-layers").count(),1);
  assert.equal(await page.locator(".ovg-studio-dockview").count(),1);
  await canvas.evaluate(el=>el.dataset.adaptiveProbe="same-map");
- for(const area of ["Data","Flycam","Layout","GIS"]){
+ for(const area of ["Flycam","GIS"]){
   await button(area).click({timeout:7000});
   assert.equal(await button(area).getAttribute("aria-pressed"),"true");
   if(area!=="GIS")await page.locator(".ovg-context-toolbar").waitFor();
+  assert.equal(await canvas.getAttribute("data-adaptive-probe"),"same-map");
+ }
+ // Utilities must not change the selected production workspace.
+ await button("AI").click();
+ await page.locator(".ovg-ai-dock-host").waitFor();
+ assert.equal(await button("GIS").getAttribute("aria-pressed"),"true");
+ assert.equal(await canvas.getAttribute("data-adaptive-probe"),"same-map");
+ await page.getByRole("button",{name:"Đóng AI Copilot",exact:true}).click();
+ await page.locator(".ovg-ai-dock-host").waitFor({state:"hidden"});
+ await button("Plugin").click();
+ const marketplace=page.getByRole("dialog",{name:"Chợ ứng dụng",exact:true});
+ await marketplace.waitFor();
+ assert.equal(await button("GIS").getAttribute("aria-pressed"),"true");
+ await marketplace.getByRole("button",{name:"Đóng",exact:true}).click();
+ await marketplace.waitFor({state:"hidden"});
+ // Home owns organization and project permissions without changing the map.
+ for(const [label,expected] of [["Thành viên và quyền tổ chức",""],["Quyền truy cập dự án",pid]]){
+  await button("Home").click();
+  const homePicker=page.getByRole("dialog",{name:"Mở dự án"});
+  await homePicker.getByRole("button",{name:label,exact:true}).click();
+  const access=page.getByRole("dialog",{name:"Phân quyền tổ chức & dự án"});
+  await access.waitFor();
+  assert.equal(await access.getByRole("combobox",{name:"Phạm vi quyền"}).inputValue(),expected);
+  await access.getByRole("button",{name:"Đóng",exact:true}).click();
+  await access.waitFor({state:"hidden"});
   assert.equal(await canvas.getAttribute("data-adaptive-probe"),"same-map");
  }
  const account=page.getByRole("button",{name:"Menu tài khoản",exact:true});

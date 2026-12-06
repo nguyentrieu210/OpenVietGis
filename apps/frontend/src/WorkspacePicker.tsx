@@ -9,7 +9,7 @@ type Props={
   open:boolean; setOpen:(open:boolean)=>void;
   loadProjects:(org:string)=>Promise<ProjectItem[]>;
   select:(org:string,project?:string)=>void;
-  createOrg:()=>void; createProject:()=>void; permissions:()=>void;
+  createOrg:()=>void; createProject:()=>void; permissions:(scope:"organization"|"project")=>void;
   openPage?:(to:string)=>void;
 };
 
@@ -37,10 +37,11 @@ function OrganizationProjects(p:Props){
     </button>)}{!orgs.length&&<small>Không có tổ chức phù hợp</small>}</div>
     <button type="button" className="ovg-ws-new" onClick={()=>finish(p.createOrg)}>＋ Tạo tổ chức</button>
   </nav>;
-  const footer=current?<button type="button" disabled={!org} onClick={()=>finish(p.permissions)}><GisIcon name="lock" size={14}/> Phân quyền và thành viên</button>
+  const footer=current?<><button type="button" disabled={!org} onClick={()=>finish(()=>p.permissions("organization"))}><GisIcon name="lock" size={14}/> Thành viên và quyền tổ chức</button>{p.project&&<button type="button" onClick={()=>finish(()=>p.permissions("project"))}><GisIcon name="lock" size={14}/> Quyền truy cập dự án</button>}</>
     :<button type="button" onClick={()=>finish(()=>p.select(org))}>Mở tổ chức {orgName}</button>;
   const navigation=p.openPage&&<nav className="ovg-workspace-navigation" aria-label="Không gian tài khoản">
     <Button type="text" onClick={()=>finish(()=>p.openPage?.("/app/home"))}>Trang chủ</Button>
+    <Button type="text" onClick={()=>finish(()=>p.openPage?.("/app/organizations"))}>Tổ chức</Button>
     <Button type="text" onClick={()=>finish(()=>p.openPage?.("/app/projects"))}>Tất cả dự án</Button>
     <Button type="text" onClick={()=>finish(()=>p.openPage?.("/app/settings"))}>Cài đặt</Button>
   </nav>;
@@ -53,7 +54,7 @@ export function WorkspacePicker(p:Props){
   const org=p.orgs.find(o=>o.id===p.org),project=p.projects.find(x=>x.id===p.project);
   return <div className="ovg-workspace-picker">
     <ProjectSwitcherButton scope={org?.name??"Chọn tổ chức"} name={project?.name??"Chọn dự án"} open={p.open} title="Đổi tổ chức hoặc dự án" onClick={()=>p.setOpen(true)}/>
-    <button type="button" className="ovg-access-shortcut" title="Phân quyền tổ chức và dự án" aria-label="Phân quyền tổ chức và dự án" disabled={!p.org} onClick={p.permissions}><GisIcon name="lock" size={15}/><span>Phân quyền</span></button>
+    <button type="button" className="ovg-access-shortcut" title="Phân quyền tổ chức và dự án" aria-label="Phân quyền tổ chức và dự án" disabled={!p.org} onClick={()=>p.permissions(p.project?"project":"organization")}><GisIcon name="lock" size={15}/><span>Phân quyền</span></button>
     {p.open&&<OrganizationProjects {...p}/>}
   </div>;
 }
