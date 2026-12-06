@@ -3,11 +3,20 @@
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderName, HeaderValue, StatusCode, Uri};
 use axum::middleware::Next;
-use axum::response::Response;
-use std::time::Instant;
+use axum::response::{IntoResponse, Response};
+use futures_util::FutureExt;
+use ovg_core::AppError;
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
+use crate::error::ApiError;
 use crate::state::AppState;
+
+/// Longest a handler may run: nginx `proxy_read_timeout` (infra/prod/nginx.conf). By then the
+/// client has already been answered 504, so the work is dropped and its transaction rolls back.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub static REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
 
@@ -31,7 +40,7 @@ pub async fn request_id_and_metrics(
 
     req.extensions_mut().insert(RequestId(req_id.clone()));
     let started = Instant::now();
-    let mut response = next.run(req).await;
+    let mut response = guarded(next.run(req), REQUEST_TIMEOUT, &req_id).await;
     state
         .metrics
         .record_request(response.status().as_u16(), started.elapsed());
@@ -53,6 +62,17 @@ pub async fn request_id_and_metrics(
             .insert(REQUEST_ID_HEADER.clone(), val);
     }
     response
+}
+
+/// Run a handler so that a panic or a hang still answers with the JSON error envelope and the
+/// request ID, instead of a dropped connection or a request that never ends.
+async fn guarded(run: impl Future<Output = Response>, limit: Duration, req_id: &str) -> Response {
+    let error = match tokio::time::timeout(limit, AssertUnwindSafe(run).catch_unwind()).await {
+        Ok(Ok(response)) => return response,
+        Ok(Err(_)) => AppError::internal("request handler panicked"),
+        Err(_) => AppError::service_unavailable("REQUEST_TIMEOUT", "The request took too long."),
+    };
+    ApiError::new(error, Some(req_id.to_owned())).into_response()
 }
 
 /// Query keys that carry credentials (the OGC services refuse `access_token`; clients may still send it).
@@ -89,8 +109,52 @@ pub fn loggable_uri(uri: &Uri) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::loggable_uri;
-    use axum::http::Uri;
+    use super::{guarded, loggable_uri};
+    use axum::http::{StatusCode, Uri};
+    use axum::response::{IntoResponse, Response};
+    use std::time::Duration;
+
+    async fn envelope(response: Response) -> serde_json::Value {
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn panics_and_hangs_answer_with_the_error_envelope() {
+        let limit = Duration::from_millis(50);
+        let ok = guarded(async { StatusCode::ACCEPTED.into_response() }, limit, "r1").await;
+        assert_eq!(ok.status(), StatusCode::ACCEPTED);
+
+        fn handler_bug() -> Response {
+            panic!("handler bug")
+        }
+        let panicked = guarded(async { handler_bug() }, limit, "r2").await;
+        assert_eq!(panicked.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = envelope(panicked).await.to_string();
+        assert!(body.contains("r2"), "{body}");
+        assert!(
+            !body.contains("handler bug"),
+            "panic text must not reach the client: {body}"
+        );
+
+        let hung = guarded(
+            async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                StatusCode::OK.into_response()
+            },
+            limit,
+            "r3",
+        )
+        .await;
+        assert_eq!(hung.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = envelope(hung).await.to_string();
+        assert!(
+            body.contains("REQUEST_TIMEOUT") && body.contains("r3"),
+            "{body}"
+        );
+    }
 
     fn redact(uri: &str) -> String {
         loggable_uri(&uri.parse::<Uri>().expect("valid uri"))
