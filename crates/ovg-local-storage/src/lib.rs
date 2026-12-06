@@ -242,22 +242,23 @@ impl LocalStore {
         let geometry=match &m.wkb{Some(w)=>Some(pack(self.srid,&parse_geometry(self.srid,w)?.0)),None=>None};
         let payload=serde_json::to_vec(m).map_err(|_|Error::Invalid)?;
         let digest=Sha256::digest(&payload).to_vec();
-        let previous:Option<(Vec<u8>,u64)>=tx.query_row("SELECT payload_hash,revision FROM ovg_journal WHERE operation_id=?1",[m.operation_id.to_string()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        // Cached statements: this runs once per row of a batch of up to 4096.
+        let previous:Option<(Vec<u8>,u64)>=tx.prepare_cached("SELECT payload_hash,revision FROM ovg_journal WHERE operation_id=?1")?.query_row([m.operation_id.to_string()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         if let Some((old,revision))=previous{
             if old!=digest{return Err(Error::Reused);}
             return Ok(Receipt{revision,replayed:true});
         }
         let id=m.feature_id.to_string();
-        let prior:Option<(u64,bool)>=tx.query_row("SELECT revision,deleted FROM ovg_feature_revision WHERE stable_id=?1",[&id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        let prior:Option<(u64,bool)>=tx.prepare_cached("SELECT revision,deleted FROM ovg_feature_revision WHERE stable_id=?1")?.query_row([&id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         let current=prior.map_or(0,|x|x.0);
         if current!=m.expected_revision || (geometry.is_none() && prior.is_none_or(|x|x.1)){return Err(Error::Conflict);}
         let rev=current+1;
         if let Some(geometry)=geometry{
-            tx.execute("INSERT INTO features(stable_id,revision,geom,attributes) VALUES(?1,?2,?3,?4) ON CONFLICT(stable_id) DO UPDATE SET revision=excluded.revision,geom=excluded.geom,attributes=excluded.attributes",params![id,rev,geometry,attrs])?;
-        }else{tx.execute("DELETE FROM features WHERE stable_id=?1",[&id])?;}
-        tx.execute("INSERT INTO ovg_feature_revision(stable_id,revision,deleted) VALUES(?1,?2,?3) ON CONFLICT(stable_id) DO UPDATE SET revision=excluded.revision,deleted=excluded.deleted",params![id,rev,m.wkb.is_none()])?;
-        tx.execute("INSERT INTO ovg_journal(operation_id,stable_id,payload_hash,revision,payload) VALUES(?1,?2,?3,?4,?5)",params![m.operation_id.to_string(),id,digest,rev,payload])?;
-        tx.execute("UPDATE gpkg_contents SET last_change=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE table_name='features'",[])?;
+            tx.prepare_cached("INSERT INTO features(stable_id,revision,geom,attributes) VALUES(?1,?2,?3,?4) ON CONFLICT(stable_id) DO UPDATE SET revision=excluded.revision,geom=excluded.geom,attributes=excluded.attributes")?.execute(params![id,rev,geometry,attrs])?;
+        }else{tx.prepare_cached("DELETE FROM features WHERE stable_id=?1")?.execute([&id])?;}
+        tx.prepare_cached("INSERT INTO ovg_feature_revision(stable_id,revision,deleted) VALUES(?1,?2,?3) ON CONFLICT(stable_id) DO UPDATE SET revision=excluded.revision,deleted=excluded.deleted")?.execute(params![id,rev,m.wkb.is_none()])?;
+        tx.prepare_cached("INSERT INTO ovg_journal(operation_id,stable_id,payload_hash,revision,payload) VALUES(?1,?2,?3,?4,?5)")?.execute(params![m.operation_id.to_string(),id,digest,rev,payload])?;
+        tx.prepare_cached("UPDATE gpkg_contents SET last_change=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE table_name='features'")?.execute([])?;
         Ok(Receipt{revision:rev,replayed:false})
     }
     /// WGS 84 bbox in, WGS 84 geometries out, whatever the store CRS.

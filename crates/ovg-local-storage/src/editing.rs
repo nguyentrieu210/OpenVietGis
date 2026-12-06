@@ -21,7 +21,7 @@ fn read(tx:&Transaction<'_>,srid:u32,id:Uuid)->Result<(u64,Option<Image>),Error>
  Ok((rev,img))
 }
 pub(super) fn schema(tx:&Transaction<'_>)->Result<Option<Vec<attributes::Field>>,Error>{
- let s:Option<String>=tx.query_row("SELECT fields_json FROM ovg_attribute_schema WHERE singleton=1",[],|r|r.get(0)).optional()?;
+ let s:Option<String>=tx.prepare_cached("SELECT fields_json FROM ovg_attribute_schema WHERE singleton=1")?.query_row([],|r|r.get(0)).optional()?;
  s.map(|s|serde_json::from_str(&s).map_err(|_|Error::Invalid)).transpose()
 }
 impl LocalStore{

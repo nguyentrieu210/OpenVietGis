@@ -373,6 +373,12 @@ impl Host {
         }else{None};
         progress(0,total);
         let (mut done,mut after,mut pending)=(0u64,0i64,ids.as_slice());
+        // SC-008: commit up to apply_batch's limits (4096 rows, 16 MiB) at once, not once per page.
+        let (mut batch,mut bytes)=(Vec::new(),0usize);
+        let flush=|batch:&mut Vec<ovg_local_storage::Mutation>|->std::result::Result<(),String>{
+            if let Some((store,_))=&stage{if !batch.is_empty(){store.apply_batch(batch).map_err(store_err)?;}}
+            batch.clear();Ok(())
+        };
         loop{
             if cancel.load(std::sync::atomic::Ordering::Acquire){return Err("CANCELLED".into())}
             let mut page:Vec<(String,Vec<u8>,Value)>=Vec::new();
@@ -389,19 +395,22 @@ impl Host {
                 pending=rest;
             }
             if page.is_empty(){break}
-            let mut batch=Vec::with_capacity(page.len());
+            done+=page.len() as u64;
             for (id,wkb,attributes) in page{
                 // FR-003: the refusal names the code and the source feature.
                 let wkb=ovg_mobile_engine::crs::reproject_wkb(&wkb,srid,target).map_err(|e|{
                     let code=match e{ovg_mobile_engine::Error::Spatial(c)=>c,_=>"INVALID_GEOMETRY".into()};
                     format!("{code}: {}",id.split('@').next().unwrap_or(&id))
                 })?;
-                batch.push(ovg_local_storage::Mutation{operation_id:Uuid::new_v4(),feature_id:Uuid::new_v4(),expected_revision:0,attributes,wkb:Some(wkb)});
+                let size=wkb.len()+attributes.to_string().len();
+                if batch.len()==4096||bytes+size>16<<20{flush(&mut batch)?;bytes=0;}
+                bytes+=size;
+                // Time-ordered ids append to the new layer's id indexes instead of scattering writes.
+                batch.push(ovg_local_storage::Mutation{operation_id:Uuid::now_v7(),feature_id:Uuid::now_v7(),expected_revision:0,attributes,wkb:Some(wkb)});
             }
-            done+=batch.len() as u64;
-            if let Some((store,_))=&stage{store.apply_batch(&batch).map_err(store_err)?;}
             progress(done,total);
         }
+        flush(&mut batch)?;
         if done==0{return Err("EMPTY_PROCESSING_RESULT".into())}
         let Some((store,stage))=stage else{return Ok(json!({"count":done,"crs":target,"route":route}))};
         let scope=if ids.is_empty(){"layer"}else{"selection"};
@@ -1286,6 +1295,9 @@ mod tests{
             s.checkpoint().unwrap();
         }
         let fixture_ms=fixture.elapsed().as_millis();
+        let parcel=ovg_mobile_engine::edit::draft("polygon",&[105.6,20.9,105.6004,20.9,105.6004,20.9004,105.6,20.9004]).unwrap();
+        let t=Instant::now();for _ in 0..10_000{ovg_mobile_engine::crs::reproject_wkb(&parcel,4326,5897).unwrap();}
+        let transform_us=t.elapsed().as_secs_f64()*100.;
         let w=h.open(p.id).unwrap();
         let req:crate::local_processing::Request=serde_json::from_value(json!({"operation":"reproject","left":[],"right":[],"distance":null,"parameters":{"target_srid":5897},"name":"VN","layer":"root"})).unwrap();
         let before=memory("WorkingSet64");
@@ -1309,7 +1321,7 @@ mod tests{
         assert_eq!(h.reproject(w.handle,&req,true,&cancel,&|d:u64,_:u64|if d>=100_000{cancel.store(true,Ordering::Release)}).unwrap_err(),"CANCELLED");
         assert_eq!((h.list_layers(w.handle).unwrap().len(),fs::read_dir(h.layers_dir(p.id)).unwrap().count()),(1,1));
         println!("SPEC101_BENCH {}",json!({"features":200_000,"fixture_ms":fixture_ms,"reproject_s":elapsed,"added_memory_mib":added/(1024*1024),
-            "tiles":100,"tiles_4326_s":t4326,"tiles_vn2000_s":tvn,"tile_ratio":tvn/t4326,"tile_bytes":[b4326,bvn]}));
+            "transform_us_per_parcel":transform_us,"tiles":100,"tiles_4326_s":t4326,"tiles_vn2000_s":tvn,"tile_ratio":tvn/t4326,"tile_bytes":[b4326,bvn]}));
         assert!(elapsed<=60.,"{elapsed} s");
         assert!(!cfg!(windows)||(before>0&&added<=512*1024*1024),"{added} bytes");
         assert!(tvn/t4326<=1.5,"{tvn} / {t4326}");

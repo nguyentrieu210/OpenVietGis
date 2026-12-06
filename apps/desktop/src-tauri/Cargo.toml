@@ -31,7 +31,7 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-dialog = "2"
-uuid = { version = "1", features = ["v4", "serde"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
 ovg-mobile-engine = { path = "../../../crates/ovg-mobile-engine" }
 ovg-local-storage = { path = "../../../crates/ovg-local-storage" }
 ovg-spatial = { path = "../../../crates/ovg-spatial" }
