@@ -294,6 +294,9 @@ test('phone-width header stays one row and opens the same tools under a disclosu
  expect(await inline.evaluate(e=>{const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return e===hit||e.contains(hit)})).toBe(true);
  await tool.focus();await page.keyboard.press('Escape');
  await expect(toggle).toHaveAttribute('aria-expanded','false');await expect(toggle).toBeFocused();await expect(tool).toBeHidden();
+ // A tap outside (the map, a panel) closes the row instead of leaving it over the map.
+ await toggle.click();await expect(toggle).toHaveAttribute('aria-expanded','true');
+ await page.mouse.click(200,700);await expect(toggle).toHaveAttribute('aria-expanded','false');await expect(tool).toBeHidden();
  await page.setViewportSize({width:1280,height:800});
  await expect(toggle).toBeHidden();await expect(tool).toBeVisible();
 });

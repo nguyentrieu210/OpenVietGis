@@ -1,4 +1,4 @@
-import {useState,type ReactNode,type Ref,type ButtonHTMLAttributes,type KeyboardEvent} from "react";
+import {useEffect,useRef,useState,type ReactNode,type Ref,type ButtonHTMLAttributes,type KeyboardEvent} from "react";
 import {IconMore} from "../arco-icons";
 import "./frame.css";
 import "./chrome-theme.css";
@@ -9,14 +9,17 @@ export type WorkbenchFrameProps={
 };
 /** Shared shell; no GIS state, router, API or renderer ownership. */
 export function WorkbenchFrame({as:Root="div",className,brand,project,tools,storage,actions,children,adaptive=false,compactHeader=false,rail,railFallback,railHostRef,toolsLabel="Công cụ"}:WorkbenchFrameProps){
- const [toolsOpen,setToolsOpen]=useState(false);
+ const [toolsOpen,setToolsOpen]=useState(false),headerRef=useRef<HTMLElement>(null);
+ // Light dismiss: a tap on the map or a panel closes the phone tools row so it never stays over the
+ // map; taps inside the header or in a dialog/menu it opened (command palette, popovers) keep it.
+ useEffect(()=>{if(!toolsOpen)return;const away=(e:PointerEvent)=>{const t=e.target as Element|null;if(!t||headerRef.current?.contains(t)||t.closest('[role=dialog],[role=menu],[role=listbox],.arco-trigger'))return;setToolsOpen(false)};document.addEventListener('pointerdown',away);return()=>document.removeEventListener('pointerdown',away)},[toolsOpen]);
  // Phone width (CSS-gated): the same tool nodes open under a disclosure instead of wrapping the header; nothing is duplicated or remounted.
  const collapsible=adaptive&&compactHeader&&tools!=null;
  const toggle=collapsible?<WorkbenchHeaderAction className="ovg-header-tools-toggle" label={toolsLabel} icon={<IconMore/>} aria-expanded={toolsOpen} aria-controls="ovg-workspace-topbar" onClick={()=>setToolsOpen(v=>!v)}/>:null;
  const closeTools=collapsible?(e:KeyboardEvent<HTMLDivElement>)=>{const t=e.currentTarget.parentElement?.querySelector<HTMLElement>(".ovg-header-tools-toggle");
   // Wide screens hide the toggle and show the row inline; Escape must not drop focus to <body> there.
   if(e.key!=="Escape"||!toolsOpen||e.defaultPrevented||!t?.offsetParent)return;setToolsOpen(false);t.focus()}:undefined;
- const header=<header className="top ovg-project-header" data-header-layout={compactHeader?"compact":undefined}>{brand}{project}{storage}{toggle}<div id="ovg-workspace-topbar" data-open={collapsible&&toolsOpen?"":undefined} onKeyDown={closeTools}>{tools}</div><div className="top-right">{!adaptive&&actions}</div></header>;
+ const header=<header ref={headerRef} className="top ovg-project-header" data-header-layout={compactHeader?"compact":undefined}>{brand}{project}{storage}{toggle}<div id="ovg-workspace-topbar" data-open={collapsible&&toolsOpen?"":undefined} onKeyDown={closeTools}>{tools}</div><div className="top-right">{!adaptive&&actions}</div></header>;
  if(!adaptive)return <Root className={className+" ovg-workbench-frame"}>{header}{children}</Root>;
  return <Root className={className+" ovg-workbench-frame ovg-adaptive-frame"}>
   <aside className="ovg-activity-host">
