@@ -1,5 +1,5 @@
 # ADR-016: Per-layer storage CRS in Desktop GeoPackage projects
-**Status**: Proposed | **Date**: 2026-12-07 | **Spec**: [SPEC 101](../../specs/101-desktop-reproject-layer/spec.md)
+**Status**: Accepted (owner, 2026-12-07) | **Date**: 2026-12-07 | **Spec**: [SPEC 101](../../specs/101-desktop-reproject-layer/spec.md)
 
 ## Context
 Desktop GIS projects store each layer as its own `layers/<uuid>/workspace.gpkg`, with one `features` table and a `layer.json` sidecar (`apps/desktop/src-tauri/src/host.rs`).
@@ -15,8 +15,8 @@ For this reason SPEC 088 disables Reproject with `CANONICAL_WGS84_STORAGE`.
 
 The owner asked for a Reproject Layer that matches QGIS (SPEC 101). No ADR fixes the Desktop storage CRS. Constitution IV requires the source, storage and display CRS to be explicit, and the ROADMAP does not choose a storage CRS itself.
 
-## Decision (proposed)
-1. **One CRS per layer.** Each Desktop layer has exactly one storage CRS from the SPEC 086 storage set. It is recorded in the layer's GPKG (`gpkg_geometry_columns.srs_id` plus a `gpkg_spatial_ref_sys` definition) and in `layer.json`. The GPKG is the authority; a mismatch fails the integrity check.
+## Decision
+1. **One CRS per layer.** Each Desktop layer has exactly one storage CRS from the SPEC 086 exchange set, including WGS 84 UTM 48N/49N (SPEC 101 FR-001). It is recorded in the layer's GPKG (`gpkg_geometry_columns.srs_id` plus a `gpkg_spatial_ref_sys` definition) and in `layer.json`. The GPKG is the authority; a mismatch fails the integrity check.
 2. **4326 stays the default.** Layer creation, import, every existing file and every Mobile store use EPSG:4326. A store opened without an explicit CRS is 4326.
 3. **The store follows the layer CRS.** `ovg-local-storage` takes the layer CRS when it opens a store. The codec writes and checks that SRID. Coordinate-range checks and the R-tree functions use the CRS's valid extent instead of ±180/±90.
 4. **Transforms happen only at the boundaries.** All of them go through `ovg-spatial::transform_national` (the SPEC 086 routes):
@@ -47,4 +47,4 @@ The owner asked for a Reproject Layer that matches QGIS (SPEC 101). No ADR fixes
   - the same tool can reproject a non-4326 layer back to 4326;
   - the previous release refuses non-4326 layer files instead of misreading them;
   - backups keep the CRS.
-- Using UTM 48N/49N as a storage CRS depends on the SPEC 101 clarification and on amending SPEC 086 FR-001.
+- UTM 48N/49N becomes a storage CRS for Desktop project layers only (owner clarification, 2026-12-07). SPEC 086 FR-001 is amended for Desktop, and Web storage is unchanged.

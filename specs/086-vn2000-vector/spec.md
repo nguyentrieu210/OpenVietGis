@@ -2,6 +2,7 @@
 
 **Status:** Active. Implementation on branch `feat/086-vn2000-vector`; verified only by focused CI until integrated tests run.
 **Parent:** ROADMAP R003 (CRS) and R005 (vector transfer). Owner priority: Vietnamese land, planning and survey users.
+**Amended 2026-12-07 by [SPEC 101](../101-desktop-reproject-layer/spec.md):** Desktop project layers may also be stored in WGS 84 UTM 48N/49N (32648/32649). FR-001 and SC-004 are unchanged for Web storage and for import.
 
 ## Goal
 A user who holds VN-2000 data (geographic, national TM-3, provincial TM-3 or UTM) or WGS 84 UTM 48N/49N data can import it, see it on the map, edit it, convert it and export it in any of those systems, on Web and Desktop, with the coordinate operation and its accuracy recorded.

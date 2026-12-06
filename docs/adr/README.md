@@ -32,8 +32,8 @@ rewrite historical rationale as though the original decision was never made.
 - [ADR-012 — Deployment](ADR-012-deployment.md)
 - [ADR-013 — OIDC-backed application session](ADR-013-oidc-application-session.md)
 - [ADR-014 — Explicit tenant context + RLS](ADR-014-explicit-tenant-context-rls.md)
+- [ADR-016 — Per-layer storage CRS in Desktop GeoPackage projects](ADR-016-desktop-layer-crs.md) (accepted 2026-12-07 for SPEC 101)
 
 ## Proposed ADRs
 
 - [ADR-015 — Rust-native platform migration](ADR-015-rust-platform.md) (proposed; ADR-004 remains accepted)
-- [ADR-016 — Per-layer storage CRS in Desktop GeoPackage projects](ADR-016-desktop-layer-crs.md) (proposed for SPEC 101)

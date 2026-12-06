@@ -1,10 +1,15 @@
 # SPEC 101 — Desktop Reproject Layer (QGIS parity)
 
-**Status:** Draft for owner review. Branch `feat/101-desktop-reproject-layer`.
+**Status:** Accepted by the owner 2026-12-07 (spec, ADR-016, SC-008 budgets). Branch `feat/101-desktop-reproject-layer`.
 **Parent:** ROADMAP R008 (Processing & Jobs) and R003 (CRS), Group A (SPEC 086 + 089 + 095). Owner exception to the 2026-12-06 scope lock, approved 2026-12-07 for this item only.
 **Depends on:** SPEC 086 (national VN-2000 routes), SPEC 088 (Desktop GIS projects), SPEC 089/095 (shared registry, 31 tools), `#216` (Desktop local 30/31).
 **Architecture:** [ADR-016 — Per-layer storage CRS in Desktop projects](../../docs/adr/ADR-016-desktop-layer-crs.md) (Proposed).
-**Amends on acceptance:** SPEC 088 FR-004, the reproject clause of SPEC 088 SC-001 and its first out-of-scope line.
+**Amends:** SPEC 088 FR-004, the reproject clause of SPEC 088 SC-001 and its first out-of-scope line; SPEC 086 FR-001/SC-004 for Desktop layer storage only (adds 32648/32649).
+
+## Clarifications
+### Session 2026-12-07
+- Q: May WGS 84 UTM 48N/49N (32648/32649) be a Desktop layer storage CRS, as in QGIS? → A: Yes, for Desktop project layers only. Web storage CRS (SPEC 086 FR-001) is unchanged.
+- Q: Are ADR-016 and the SC-008 budgets approved? → A: Yes; ADR-016 is Accepted.
 
 ## Goal
 Desktop runs Reproject the way QGIS runs Reproject Layer (`native:reprojectlayer`). The user picks a layer and a target CRS. The result is a new project layer whose coordinates are stored in that CRS. It shows on the map in place over the source, and its attributes are unchanged. Desktop local processing reaches 31/31 registry tools.
@@ -14,7 +19,7 @@ Every Desktop project layer is stored in EPSG:4326 (`ovg-local-storage`). So SPE
 
 ## User workflows
 1. In a Desktop GIS project, open Processing → Reproject.
-   - Choose a layer (whole layer or selection) and a target CRS: VN-2000 zones named by province, VN-2000 geographic, Web Mercator or WGS 84.
+   - Choose a layer (whole layer or selection) and a target CRS: VN-2000 zones named by province, VN-2000 geographic, WGS 84 UTM 48N/49N, Web Mercator or WGS 84.
    - Preview, then publish. The new layer is named `<source> (EPSG:<code>)`.
 2. See the new layer on the map over the source. Its properties, the attribute table, identify and measure show coordinates in the layer CRS.
 3. Draw, reshape, split, merge and snap on the reprojected layer, with undo/redo.
@@ -23,7 +28,7 @@ Every Desktop project layer is stored in EPSG:4326 (`ovg-local-storage`). So SPE
 6. Save, close, back up, restore and reopen the project.
 
 ## Functional requirements
-- **FR-001** Desktop target CRS is the SPEC 086 storage set: 4326, 3857, 4756 and every VN-2000 zone in `NATIVE_VN2000_ZONES`. [NEEDS CLARIFICATION: should WGS 84 UTM 48N/49N (32648/32649) also be allowed as a Desktop layer CRS, as in QGIS? SPEC 086 FR-001 and `ovg-core` exclude them from storage today.]
+- **FR-001** Desktop target CRS is the SPEC 086 exchange set: 4326, 3857, 4756, every VN-2000 zone in `NATIVE_VN2000_ZONES` and WGS 84 UTM 48N/49N (32648/32649). All of them are valid Desktop layer storage CRSs. Web storage is unchanged.
 - **FR-002** Transformations use the shared `ovg-spatial` national routes (SPEC 086 FR-002/FR-003: EPSG:6960, area-of-use check on every vertex). No caller-supplied pipelines and no ballpark fallback.
 - **FR-003** A run transforms every vertex of every selected feature. If any vertex falls outside the operation's area of use, or a geometry becomes invalid, the run is refused. The refusal names the error code and the feature, and nothing is published.
 - **FR-004** Publishing creates one new layer atomically, and the source layer keeps its revision.
@@ -41,7 +46,7 @@ Every Desktop project layer is stored in EPSG:4326 (`ovg-local-storage`). So SPE
 - **FR-011** Backup, restore, snapshot and integrity check keep and verify each layer's CRS. Moving a project that has a non-4326 layer to the unified store is refused with a clear reason, never converted silently.
 - **FR-012** A Desktop build that predates this SPEC refuses a layer file stored in a non-4326 CRS with a clear error, without changing the file.
 - **FR-013** Mobile is unchanged: the shared `ovg-local-storage` keeps EPSG:4326 as the only CRS for Mobile stores.
-- **FR-014** One frontend: the Desktop processing panel offers Reproject with the Web target list (`REPROJECT_CRSS`) and province names, and the registry lists it as enabled.
+- **FR-014** One frontend: the Desktop processing panel offers Reproject with the shared target list (`REPROJECT_CRSS` plus 32648/32649 on Desktop) and province names, and the registry lists it as enabled.
 
 ## Success criteria
 - **SC-001** `desktop_processing_registry` lists 31/31 tools as enabled.
