@@ -61,7 +61,7 @@ try{
  await find.click();
  await search.waitFor();
  // The palette is measured once layout has settled after the resize; the bound itself is unchanged.
- await page.waitForFunction(el=>{const r=el.getBoundingClientRect();return r.x>=0&&r.right<=391;},await palette.elementHandle(),{timeout:5000}).catch(()=>{});
+ for(let i=0;i<50;i++){const b=await palette.boundingBox();if(b&&b.x>=0&&b.x+b.width<=391&&await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))break;await page.waitForTimeout(100)}
  const menuBox=await palette.boundingBox();
  assert.ok(menuBox.x>=0&&menuBox.x+menuBox.width<=391);
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
