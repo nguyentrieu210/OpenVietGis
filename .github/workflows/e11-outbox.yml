@@ -72,7 +72,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked -p ovg-storage --bin ovg-migrate
       - run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
-      - run: cargo run --locked -q -p ovg-ops -- run-with-test-database --probe-runtime
+      - run: cargo run --locked -q -p ovg-ops -- run-with-test-database true  # migrate only; no API binary needed
       - name: Apply candidate outbox, replay, roll back
         shell: bash
         run: |

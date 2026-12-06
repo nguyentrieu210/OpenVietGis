@@ -198,7 +198,7 @@ mod seeded {
         scope.commit().await.unwrap();
     }
 
-    async fn read(pool: &DbPool, t: &Tenant) -> ProjectRead {
+    async fn read<'a>(pool: &'a DbPool, t: &Tenant) -> ProjectRead<'a> {
         ProjectRead::begin(
             pool,
             t.org,

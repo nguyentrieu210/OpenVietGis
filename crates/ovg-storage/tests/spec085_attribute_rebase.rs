@@ -256,7 +256,8 @@ async fn atomic_attribute_rebase_seeded_two_editors_and_tenant_denial() {
     read.commit().await.unwrap();
     let source: Uuid = created["source_id"].as_str().unwrap().parse().unwrap();
 
-    let denied = EditScope::begin(
+    // Matched in place so the borrowed pool is released before it moves into the fixture.
+    match EditScope::begin(
         &pool,
         org.id,
         project.id,
@@ -264,8 +265,8 @@ async fn atomic_attribute_rebase_seeded_two_editors_and_tenant_denial() {
         outsider_session,
         Guard::ScopedAllowed,
     )
-    .await;
-    match denied {
+    .await
+    {
         Err(EditError::Detail(404, _)) => {}
         Err(other) => panic!("unexpected foreign-tenant response: {other:?}"),
         Ok(scope) => {
