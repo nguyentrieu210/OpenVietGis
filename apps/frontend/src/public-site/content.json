@@ -1,23 +1,24 @@
 {
   "schema_version": 1,
-  "source_sha": "fe25e00c700f724009dfb71592a31da353436ab8",
+  "source_sha": "a51947da2a5533798f343514e5f09daef6d6e150",
   "capabilities": [
     {
       "id": "gis",
       "title": {
-        "vi": "GIS Core",
-        "en": "GIS Core"
+        "vi": "GIS Core & VN-2000",
+        "en": "GIS Core & VN-2000"
       },
       "summary": {
-        "vi": "Biên tập, thuộc tính, CRS rõ ràng và phân tích dữ liệu.",
-        "en": "Edit geometry, inspect attributes, use explicit CRS and analyze spatial data."
+        "vi": "Biên tập vector VN-2000/WGS84, Data Branches, domains/subtypes/attribute rules, 31 công cụ phân tích (PostGIS; 7 offline trên Desktop), OGC API Features/WFS/WMS, đọc/ghi đa định dạng (ovg-formats) và in PDF/PNG thuần Rust.",
+        "en": "VN-2000 & WGS84 vector editing, Data Branches, domains/subtypes/rules, 31 analysis tools (PostGIS; 7 offline on Desktop), OGC API Features/WFS/WMS, multi-format I/O (ovg-formats) and Rust PDF/PNG cartography."
       },
       "platforms": [
         "web",
-        "desktop"
+        "desktop",
+        "mobile"
       ],
       "maturity": "implemented",
-      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/064-rust-platform/",
+      "evidence": "specs/086-vn2000-vector",
       "limitations": {
         "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
         "en": "Support depends on the build, permissions and qualification."
@@ -26,19 +27,19 @@
     {
       "id": "cad",
       "title": {
-        "vi": "CAD & precision",
-        "en": "CAD & precision"
+        "vi": "Cầu nối CAD / DXF",
+        "en": "CAD / DXF Bridge"
       },
       "summary": {
-        "vi": "Trao đổi DXF và thao tác chính xác theo phạm vi hỗ trợ.",
-        "en": "DXF interoperability and precision workflows within supported scope."
+        "vi": "Trao đổi DXF R2010, cầu nối georeference và kho bản vẽ dự án (biên tập CAD chuyên sâu giao cho OpenVietCAD).",
+        "en": "DXF R2010 interoperability, CAD georeferencing bridge and project drawing vault (advanced native CAD authoring is delegated to OpenVietCAD)."
       },
       "platforms": [
         "web",
         "desktop"
       ],
       "maturity": "implemented",
-      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/074-cross-platform-native-desktop/",
+      "evidence": "specs/084-product-architecture",
       "limitations": {
         "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
         "en": "Support depends on the build, permissions and qualification."
@@ -47,19 +48,19 @@
     {
       "id": "3d",
       "title": {
-        "vi": "3D, địa hình & Point Cloud",
-        "en": "3D, terrain & point clouds"
+        "vi": "3D, Địa hình & Point Cloud",
+        "en": "3D, Terrain & Point Clouds"
       },
       "summary": {
-        "vi": "Khám phá mô hình, LAS/LAZ/COPC và dữ liệu địa hình.",
-        "en": "Explore models, LAS/LAZ/COPC and terrain data."
+        "vi": "Mô hình 3D (GLB/OBJ/3D Tiles), phân tích đám mây điểm LAS 1.4/LAZ/COPC, xử lý raster và địa hình (ovg-terrain, ovg-raster-worker).",
+        "en": "3D models (GLB/OBJ/3D Tiles), LAS 1.4/LAZ/COPC point-cloud analytics, production raster and terrain analysis (ovg-terrain, ovg-raster-worker)."
       },
       "platforms": [
         "web",
         "desktop"
       ],
       "maturity": "implemented",
-      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/076-tile-native-photogrammetry/",
+      "evidence": "specs/094-pointcloud-3d",
       "limitations": {
         "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
         "en": "Support depends on the build, permissions and qualification."
@@ -68,18 +69,18 @@
     {
       "id": "photo",
       "title": {
-        "vi": "Ảnh Flycam",
-        "en": "Photogrammetry"
+        "vi": "Ảnh Flycam / UAV",
+        "en": "UAV Photogrammetry"
       },
       "summary": {
-        "vi": "Quy trình ảnh UAV, GCP, DSM/DTM và orthomosaic đang nghiệm thu.",
-        "en": "UAV, GCP, DSM/DTM and orthomosaic workflows under qualification."
+        "vi": "Đo ảnh UAV trên Desktop: georef khảo sát, xuất COG DSM/DTM/ortho, đường đồng mức, LAS 1.4/LAZ, mô hình 3D có texture và báo cáo PDF/JSON (COLMAP Linux NVIDIA; đang nối georef đầu-cuối).",
+        "en": "Desktop UAV photogrammetry: survey georeferencing, COG DSM/DTM/ortho, contours, LAS 1.4/LAZ, textured 3D mesh and Metashape-style PDF/JSON reports (COLMAP Linux NVIDIA; end-to-end georef integration in progress)."
       },
       "platforms": [
         "desktop"
       ],
       "maturity": "implemented",
-      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/076-tile-native-photogrammetry/",
+      "evidence": "specs/096-photo-georef",
       "limitations": {
         "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
         "en": "Support depends on the build, permissions and qualification."
@@ -88,19 +89,20 @@
     {
       "id": "field",
       "title": {
-        "vi": "Khảo sát & offline",
-        "en": "Field & offline"
+        "vi": "Desktop, Mobile & Đồng bộ",
+        "en": "Desktop, Mobile & Sync"
       },
       "summary": {
-        "vi": "Thu thập hiện trường, dữ liệu cục bộ và đồng bộ theo quyền.",
-        "en": "Field collection, local data and authorized synchronization."
+        "vi": "Thu thập hiện trường (Flutter + Rust FFI), gói GeoPackage offline, đồng bộ 2 chiều có kiểm soát với QGIS, đồng bộ Desktop GIS và cộng tác nhóm.",
+        "en": "Field collection (Flutter + Rust FFI), offline GeoPackage snapshots, QGIS two-way managed sync, Desktop GIS parity and team collaboration."
       },
       "platforms": [
         "web",
+        "desktop",
         "mobile"
       ],
       "maturity": "implemented",
-      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/073-native-mobile-platform/",
+      "evidence": "specs/088-desktop-gis-parity",
       "limitations": {
         "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
         "en": "Support depends on the build, permissions and qualification."
@@ -113,8 +115,8 @@
         "en": "AI & MCP"
       },
       "summary": {
-        "vi": "Copilot và công cụ hỗ trợ quy trình, giới hạn bởi quyền của người dùng.",
-        "en": "Copilot and tools bounded by user permissions."
+        "vi": "Máy chủ MCP thuần Rust (39 công cụ GIS/CAD đã chuẩn hóa) và AI Copilot giới hạn chặt theo quyền người dùng.",
+        "en": "Native Rust MCP server (39 validated GIS/CAD tools) and AI Copilot strictly bounded by user permissions."
       },
       "platforms": [
         "web",
@@ -122,7 +124,7 @@
         "mobile"
       ],
       "maturity": "implemented",
-      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/021-ai-copilot/",
+      "evidence": "specs/085-native-identity-kanidm",
       "limitations": {
         "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
         "en": "Support depends on the build, permissions and qualification."
@@ -131,12 +133,12 @@
     {
       "id": "plugins",
       "title": {
-        "vi": "Plugin & SDK",
-        "en": "Plugins & SDK"
+        "vi": "Plugin, SDK & Open Core",
+        "en": "Plugins, SDK & Open Core"
       },
       "summary": {
-        "vi": "Mở rộng nghiệp vụ bằng hợp đồng và SDK của nền tảng.",
-        "en": "Extend workflows through platform contracts and SDKs."
+        "vi": "Plugin SDK, sandbox Wasmtime, Marketplace ký Ed25519, module tham chiếu Số nhà và kiến trúc Open Core tách module Enterprise.",
+        "en": "Plugin SDK, Wasmtime sandbox, Ed25519-signed Marketplace, House Numbering reference module and Open Core Enterprise module boundary."
       },
       "platforms": [
         "web",
@@ -144,7 +146,7 @@
         "mobile"
       ],
       "maturity": "implemented",
-      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/075-universal-plugin-ecosystem/",
+      "evidence": "specs/085-native-identity-kanidm",
       "limitations": {
         "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
         "en": "Support depends on the build, permissions and qualification."

@@ -61,21 +61,17 @@ Status: 401 invalid/expired/revoked credential; 403 out-of-scope; 404 absent res
 
 The partner plugin SDK 1.0 private-catalog candidate is described in [Partner Plugin SDK](partner-plugin-sdk.md). It isolates external UI in a sandbox, requires tenant registration and project activation, and does not pass credentials to the plugin. The self-service Developer Portal, signed public Marketplace, native webhook journal/worker and downloadable signing/SDK tools are described in the same document. OAuth2 client registration, event-only credentials and billing remain separate follow-on work.
 
-## Integration Hub catalog candidate — R026 (2026-11-23)
+## OGC Server & Integration Hub status (2026-12-06 `main` baseline)
 
-The authorized project GET endpoint
-"/api/v1/organizations/{org}/projects/{project}/integration-hub/catalog"
-reports adapter lifecycle and required permissions. Only discovery is executable
-through this new endpoint. WMS/WFS/COG remains on the existing R010 read-only
-API. QGIS, ArcGIS, AutoCAD, MicroStation V8i, MapInfo, Vietnamese cadastral
-formats, PostGIS bridges and additional software are marked candidate/planned
-until accepted by independent tests. Do not interpret the catalog as a connected
-device, a valid license, or an authorization to synchronize.
+- **OGC Server Publishing (SPEC 090):** `apps/api-rust/src/ogc/` exposes **OGC API Features**, **WFS 2.0**, and **WMS 1.3.0** for published project layers. Bearer credentials are accepted strictly via HTTP `Authorization` headers (no query-string tokens).
+- **Executable Hub Adapters (`apps/api-rust/src/connectors/`):**
+  - **QGIS:** read-only GeoPackage / GeoJSON / PostGIS SQL export and revision-pinned two-way changeset sync (`managed_sync`, deletions blocked by default).
+  - **AutoCAD:** read-only DXF R2010 export in projected metre CRS (advanced CAD authoring lives in OpenVietCAD).
+  - **PostgreSQL / PostGIS:** read-only SQL and GeoPackage export without exposing internal DB credentials.
+  - **External Sources (R010):** allowlisted read-only WMS/WFS/COG/XYZ consumption (`external_sources.rs`).
+- **Multi-format vector I/O (SPEC 091):** `crates/ovg-formats/` provides pure-Rust read/write support for Shapefile/DBF, GeoPackage, GeoJSON, KML/KMZ, CSV/WKT, FlatGeobuf, GeoParquet, and DXF.
+- **Planned (`not_implemented`, discovery-only in catalog):** `arcgis`, `microstation_v8i` (Windows COM bridge candidate), `mapinfo`, `cadastral_vn` (`gCadas`/`FAMIS`/`TMV.Map`), `ogc_publisher` hub entry, `google_earth` hub entry, `excel` hub entry, and `survey_3d` remain catalog entries awaiting independent acceptance.
 
-**Extension contract:** introduce a reviewed adapter manifest, tenant-scoped
-binding and capability negotiation; enforce project + layer/feature/field rights,
-explicit CRS, origin allowlist, revision pins, idempotency and audit on every
-future data execution endpoint. Separate managed device credentials from user
-sessions; default deny writes and deletions. See
+**Extension contract:** every adapter enforces project + layer/feature/field rights, explicit CRS, origin allowlist, revision pins, idempotency, and audit; managed device credentials remain separated from user sessions with default-deny writes and deletions. See
 [archived spec](https://github.com/nguyentrieu210/OpenVietGis/blob/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/026-integration-hub-policy/spec.md) and
 [archived quickstart](https://github.com/nguyentrieu210/OpenVietGis/blob/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/026-integration-hub-policy/quickstart.md).
