@@ -248,6 +248,16 @@ pub struct Alignment {
     pub rotation: [[f64; 3]; 3],
     pub offset: [f64; 3],
 }
+impl Alignment {
+    /// Shift only: coordinates already in the target CRS, stored relative to `offset`.
+    pub fn translation(offset: [f64; 3]) -> Self {
+        Self {
+            scale: 1.,
+            rotation: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+            offset,
+        }
+    }
+}
 pub fn align(view: &View, a: Alignment) -> Result<Camera, Error> {
     if !a.scale.is_finite() || a.scale <= 0. {
         return Err(Error::Invalid);

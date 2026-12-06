@@ -17,7 +17,10 @@ export function validateCloudPreview(raw: unknown): PhotoCloudPreview {
   const value = raw as Partial<PhotoCloudPreview>;
   const count = value.total;
   const points = value.points;
-  if (value.frame !== "local reconstruction" || typeof count !== "number" ||
+  // Local reconstruction frame, or the product CRS of a "Tối ưu camera" run (SPEC 100).
+  const frame = value.frame;
+  if (typeof frame !== "string" || (frame !== "local reconstruction" && !/^EPSG:\d{4,5}$/.test(frame)) ||
+      typeof count !== "number" ||
       !Number.isSafeInteger(count) || count < 0 || !Array.isArray(points) ||
       points.length > Math.min(CLOUD_MAX_SAMPLE, count) || (count > 0 && points.length === 0)) {
     throw Error("INVALID_CLOUD_PREVIEW");
@@ -29,7 +32,7 @@ export function validateCloudPreview(raw: unknown): PhotoCloudPreview {
       throw Error("INVALID_CLOUD_POINT");
     }
   }
-  return {frame: value.frame, points, total: count};
+  return {frame, points, total: count};
 }
 
 export function cloudBounds(points: readonly CloudPoint[]): CloudBounds | null {

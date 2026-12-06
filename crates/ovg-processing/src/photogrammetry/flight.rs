@@ -439,6 +439,27 @@ pub fn render(
     s: &AlignedSurface,
     output: &Path,
     cancel: &AtomicBool,
+    progress: impl FnMut(Stage, u64, u64),
+) -> Result<pipeline::ResultSummary, Error> {
+    render_views(
+        flight,
+        s,
+        &flight.model.views,
+        None,
+        output,
+        cancel,
+        progress,
+    )
+}
+/// `render` with the views of another model of the same undistorted images. With
+/// `ground` the views are in its frame and `s.alignment` is the identity.
+fn render_views(
+    flight: &PreparedFlight,
+    s: &AlignedSurface,
+    views: &[colmap_model::View],
+    ground: Option<&ortho::Ground>,
+    output: &Path,
+    cancel: &AtomicBool,
     mut progress: impl FnMut(Stage, u64, u64),
 ) -> Result<pipeline::ResultSummary, Error> {
     if !output.is_absolute()
@@ -470,7 +491,7 @@ pub fn render(
         s.dem.clone(),
         s.grid.width,
         s.grid.height,
-        &flight.model.views,
+        views,
         s.alignment,
         &s.footprints,
         jpeg_source::Policy {
@@ -485,6 +506,9 @@ pub fn render(
         },
     )
     .map_err(Error::Render)?;
+    if let Some(g) = ground {
+        src = src.with_ground(g.clone());
+    }
     fs::create_dir(output)?;
     let store =
         disk_store::Store::open(output).map_err(|e| Error::Render(pipeline::Error::Store(e)))?;
@@ -538,8 +562,8 @@ impl QualifiedAlignment {
     pub fn vertical_datum(&self) -> &str {
         &self.vertical_datum
     }
-    #[cfg_attr(not(windows), allow(dead_code))] // callers are Windows-only
-    pub(super) fn transform(&self) -> colmap_model::Alignment {
+    /// The solved similarity, read-only.
+    pub fn transform(&self) -> colmap_model::Alignment {
         self.alignment
     }
 }
@@ -564,6 +588,26 @@ pub fn qualify_alignment(
         cancel,
     )
 }
+/// Undistorted views of a COLMAP text model folder (`cameras.txt`, `images.txt`),
+/// size-capped; a camera with distortion is refused.
+pub fn text_views(dir: &Path, max_images: usize) -> Result<Vec<colmap_model::View>, Error> {
+    let read = |name: &str, cap: u64| -> Result<String, Error> {
+        let path = dir.join(name);
+        let m = fs::symlink_metadata(&path)?;
+        if !m.file_type().is_file() || m.len() > cap {
+            return Err(Error::Limit);
+        }
+        let mut s = String::new();
+        File::open(path)?.take(cap + 1).read_to_string(&mut s)?;
+        if s.len() as u64 != m.len() {
+            return Err(Error::Invalid);
+        }
+        Ok(s)
+    };
+    let cameras = read("cameras.txt", 16 << 20)?;
+    let images = read("images.txt", 128 << 20)?;
+    colmap_model::parse(&cameras, &images, max_images).map_err(|_| Error::Invalid)
+}
 /// Reopen a verified persisted camera model without rerunning sparse reconstruction.
 /// Input identity is supplied by the existing trusted sparse receipt.
 pub fn reopen_model(
@@ -580,22 +624,7 @@ pub fn reopen_model(
             return Err(Error::Invalid);
         }
     }
-    let read = |name: &str, cap: u64| -> Result<String, Error> {
-        let path = root.join("model-text").join(name);
-        let m = fs::symlink_metadata(&path)?;
-        if !m.file_type().is_file() || m.len() > cap {
-            return Err(Error::Limit);
-        }
-        let mut s = String::new();
-        File::open(path)?.take(cap + 1).read_to_string(&mut s)?;
-        if s.len() as u64 != m.len() {
-            return Err(Error::Invalid);
-        }
-        Ok(s)
-    };
-    let cameras = read("cameras.txt", 16 << 20)?;
-    let images = read("images.txt", 128 << 20)?;
-    let views = colmap_model::parse(&cameras, &images, registered).map_err(|_| Error::Invalid)?;
+    let views = text_views(&root.join("model-text"), registered)?;
     if views.len() != registered || model_digest(root, &views, cancel)? != expected_model {
         return Err(Error::Invalid);
     }
@@ -790,8 +819,10 @@ fn qualify_model(
 /// model hash and vertical datum; a matching digest alone cannot prove geometry.
 /// Export a verified cloud in the qualified local camera frame. The
 /// fingerprint binds the registered model, not a claim about vertical accuracy.
+/// `alignment` is a qualified GCP transform, or the shift of a cloud already in
+/// the product CRS (SPEC 100).
 pub fn verified_cloud_dtm(
-    aligned: &QualifiedAlignment,
+    alignment: colmap_model::Alignment,
     cloud: &Path,
     expected_sha: &str,
     grid: ortho::Grid,
@@ -809,7 +840,7 @@ pub fn verified_cloud_dtm(
         File::open(cloud)?,
         out,
         grid,
-        aligned.alignment,
+        alignment,
         policy,
         ground,
         || cancel.load(Ordering::Acquire),
@@ -1092,23 +1123,26 @@ pub fn reconstruct_dense(
     Ok(DenseProduct { dsm, cloud, mosaic })
 }
 
-/// SPEC 100 slice 2b: dense cloud of a "Tối ưu camera" run. Its PINHOLE model
-/// (local east/north/up) replaces the flight's `dense/sparse` over the same
-/// undistorted images; the fused cloud is converted point by point into `crs`
-/// and written to `cloud_out` relative to the returned alignment offset.
-/// No DSM or ortho preview: they need the inverse mapping of slice 2c.
-/// The caller owns cleanup of `worker` and `cloud_out` on failure.
+/// SPEC 100 slice 2b/2c: dense cloud, DSM and preview of a "Tối ưu camera" run.
+/// Its PINHOLE model (local east/north/up) replaces the flight's `dense/sparse`
+/// over the same undistorted images. The fused cloud is converted point by point
+/// into `ground.crs` and written to `cloud_out` relative to the returned
+/// alignment offset; the DSM on `grid` is built from it, and the preview maps
+/// every grid point back into the run's cameras. The product CRS must be UTM,
+/// like every other preview. The caller owns cleanup of all four paths on failure.
 pub fn reconstruct_dense_optimized(
     flight: &PreparedFlight,
     model_text: &Path,
-    frame: &super::geodesy::Frame,
-    crs: super::geodesy::Crs,
-    geoid: super::geodesy::Geoid<'_>,
+    ground: &ortho::Ground,
     worker: &Path,
     cloud_out: &Path,
+    dem: &Path,
+    output: &Path,
+    grid: ortho::Grid,
     gpu: &super::cuda_candidate::Policy,
     source_views: u16,
     cache_gib: u16,
+    surface_policy: super::cloud_dsm::Policy,
     cancel: &AtomicBool,
     mut progress: impl FnMut(Stage, u64, u64),
 ) -> Result<OptimizedDense, Error> {
@@ -1119,19 +1153,35 @@ pub fn reconstruct_dense_optimized(
         return Err(Error::Unsupported);
     }
     let budget = flight.plan.admission.budget;
+    let epsg = u16::try_from(ground.crs.epsg).map_err(|_| Error::Invalid)?;
     if !worker.is_absolute()
         || worker.exists()
         || !cloud_out.is_absolute()
         || cloud_out.exists()
+        || !dem.is_absolute()
+        || dem.exists()
+        || !output.is_absolute()
+        || output.exists()
+        || dem == output
         || worker.starts_with(&flight.root)
-        || cloud_out.starts_with(worker)
-        || cloud_out.starts_with(&flight.root)
+        || [cloud_out, dem, output]
+            .iter()
+            .any(|p| p.starts_with(worker) || p.starts_with(&flight.root))
+        || !((32601..=32660).contains(&epsg) || (32701..=32760).contains(&epsg))
         || gpu.host_bytes > budget.host_bytes
         || gpu.threads > budget.threads
         || gpu.max_input_bytes > budget.scratch_bytes
         || gpu.cloud.max_bytes > budget.scratch_bytes
+        || surface_policy.max_work_bytes > budget.host_bytes / 2
     {
         return Err(Error::Invalid);
+    }
+    let n = u64::from(grid.width) * u64::from(grid.height);
+    if n == 0
+        || n > 16_000_000
+        || n.checked_mul(4).ok_or(Error::Limit)? > flight.plan.render.output_bytes
+    {
+        return Err(Error::Limit);
     }
     fs::create_dir(worker)?;
     for n in ["images", "sparse", "dense", "dense/images", "dense/sparse"] {
@@ -1139,10 +1189,14 @@ pub fn reconstruct_dense_optimized(
     }
     let model = super::colmap_bin::text_to_binary(model_text, &worker.join("dense/sparse"))
         .map_err(Error::Model)?;
+    let views = text_views(model_text, model.images.len())?;
     // Only images of the flight's registered, undistorted set may be densified.
     let known: std::collections::BTreeSet<&str> =
         flight.model.views.iter().map(|v| v.name.as_str()).collect();
-    if model.images.len() < 2 || model.images.iter().any(|n| !known.contains(n.as_str())) {
+    if model.images.len() < 2
+        || views.len() != model.images.len()
+        || model.images.iter().any(|n| !known.contains(n.as_str()))
+    {
         return Err(Error::Invalid);
     }
     let mut bytes = 0u64;
@@ -1185,12 +1239,13 @@ pub fn reconstruct_dense_optimized(
         }
     }
     progress(Stage::Surface, 0, 1);
+    let geoid = ground.geoid.as_deref().map(super::georef_io::Geoid::grid);
     let (alignment, converted) = super::frame_cloud::to_product_crs(
         File::open(worker.join("dense/fused.ply"))?,
         cloud_out,
-        frame,
-        crs,
-        geoid,
+        &ground.frame,
+        ground.crs,
+        geoid.as_ref(),
         gpu.cloud,
         || cancel.load(Ordering::Acquire),
     )
@@ -1199,13 +1254,44 @@ pub fn reconstruct_dense_optimized(
         e => Error::Cloud(e),
     })?;
     let sha256 = digest(cloud_out, gpu.cloud.max_bytes, cancel)?;
-    progress(Stage::Complete, 1, 1);
+    let dsm = super::cloud_dsm::build(
+        File::open(cloud_out)?,
+        dem,
+        grid,
+        alignment,
+        surface_policy,
+        || cancel.load(Ordering::Acquire),
+    )
+    .map_err(Error::Surface)?;
+    if digest(cloud_out, gpu.cloud.max_bytes, cancel)? != sha256 {
+        return Err(Error::Invalid);
+    }
+    let surface = AlignedSurface {
+        model_sha256: flight.model_sha256.clone(),
+        alignment: colmap_model::Alignment::translation([0.; 3]),
+        dem: dem.to_path_buf(),
+        dem_sha256: dsm.sha256.clone(),
+        grid,
+        epsg,
+        footprints: BTreeMap::new(),
+    };
+    let mosaic = render_views(
+        flight,
+        &surface,
+        &views,
+        Some(ground),
+        output,
+        cancel,
+        &mut progress,
+    )?;
     Ok(OptimizedDense {
         cloud,
         converted,
         alignment,
         sha256,
         images: model.images.len(),
+        dsm,
+        mosaic,
     })
 }
 pub struct OptimizedDense {
@@ -1217,6 +1303,9 @@ pub struct OptimizedDense {
     pub alignment: colmap_model::Alignment,
     pub sha256: String,
     pub images: usize,
+    /// DSM on the requested grid, in the product CRS.
+    pub dsm: super::cloud_dsm::Receipt,
+    pub mosaic: pipeline::ResultSummary,
 }
 
 /// Local multi-GPU clustered dense route with common camera registration.
