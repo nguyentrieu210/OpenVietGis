@@ -1,9 +1,10 @@
 //! Typed domain models mirroring OpenVietGIS multi-tenant GIS hierarchy.
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
+
+use crate::Timestamp;
 
 use crate::crs::CrsPolicy;
 use crate::error::AppError;
@@ -30,7 +31,7 @@ pub struct Organization {
     pub slug: String,
     pub name: String,
     pub status: OrganizationStatus,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,7 +48,7 @@ pub struct Workspace {
     pub organization_id: Uuid,
     pub name: String,
     pub status: WorkspaceStatus,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,7 +68,7 @@ pub struct Project {
     pub status: ProjectStatus,
     pub default_srid: u32,
     pub revision: RevisionId,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,7 +128,7 @@ pub struct Layer {
     pub crs_policy: CrsPolicy,
     pub capabilities: LayerCapabilities,
     pub revision: RevisionId,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -138,7 +139,7 @@ pub struct Feature {
     pub geometry_geojson: Value,
     pub properties: Value,
     pub revision: RevisionId,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,7 +150,7 @@ pub struct Revision {
     pub layer_id: Option<Uuid>,
     pub actor_id: Uuid,
     pub summary: String,
-    pub committed_at: DateTime<Utc>,
+    pub committed_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
