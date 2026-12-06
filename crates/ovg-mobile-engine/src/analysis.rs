@@ -257,18 +257,37 @@ pub(crate) fn run(
                 emit((g.clone(), attributes, id(r), id(&overlay[j])))?;
             }
             A::LineIntersections => {
+                let l = line(g)?;
                 for (j, h) in b.iter().enumerate() {
                     if !g.intersects(h) {
                         continue;
                     }
+                    let m = line(h)?;
+                    // Web keeps only the point parts of ST_Intersection: shared stretches are
+                    // line parts, and a touch on one (e.g. at its ends) is part of that line.
+                    let mut overlaps = Vec::new();
+                    for s in l.lines() {
+                        for t in m.lines() {
+                            if let Some(LineIntersection::Collinear { intersection }) =
+                                line_intersection(s, t)
+                            {
+                                // A zigzag pair could otherwise hold every segment pair here.
+                                if overlaps.len() >= MAX_PART_POINTS as usize {
+                                    return Err(Error::Limit);
+                                }
+                                overlaps.push(intersection);
+                            }
+                        }
+                    }
                     let mut points: Vec<Coord<f64>> = Vec::new();
-                    for s in line(g)?.lines() {
-                        for t in line(h)?.lines() {
-                            // Collinear overlaps are lines, not points (PostGIS drops them too).
+                    for s in l.lines() {
+                        for t in m.lines() {
                             if let Some(LineIntersection::SinglePoint { intersection, .. }) =
                                 line_intersection(s, t)
                             {
-                                if !points.contains(&intersection) {
+                                if !points.contains(&intersection)
+                                    && !overlaps.iter().any(|o| o.intersects(&intersection))
+                                {
                                     points.push(intersection);
                                     let attributes = json!({"input": r.attributes, "overlay": overlay[j].attributes});
                                     emit((

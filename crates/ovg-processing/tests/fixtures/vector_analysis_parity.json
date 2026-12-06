@@ -366,6 +366,43 @@
       ]
     },
     {
+      "name": "line intersections drop touches on a shared stretch",
+      "algorithm": "line_intersections",
+      "epsg": 3857,
+      "parameters": {},
+      "input": [
+        {
+          "id": "a1",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[0,0],[2,0],[3,1]]}
+        },
+        {
+          "id": "a2",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[10,0],[12,0],[13,1]]}
+        }
+      ],
+      "overlay": [
+        {
+          "id": "b1",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[1,-1],[1,0],[3,0]]}
+        },
+        {
+          "id": "b2",
+          "attributes": {},
+          "geometry": {"type": "LineString", "coordinates": [[11,-1],[11,0],[13,0],[13,2]]}
+        }
+      ],
+      "expected": [
+        {
+          "source": "a2",
+          "overlay": "b2",
+          "geometry": {"type": "Point", "coordinates": [13,1]}
+        }
+      ]
+    },
+    {
       "name": "count points including the boundary",
       "algorithm": "count_points_in_polygon",
       "epsg": 3857,
