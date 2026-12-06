@@ -424,7 +424,7 @@ mod tests {
         assert!(LEGACY.iter().chain(&ANALYSIS).chain(&[AlgorithmId::Reproject]).all(|a| enabled.contains(&json!(a))));
         assert!(reg.iter().all(|v| v["reason"].is_null()));
         let simplify = reg.iter().find(|v| v["id"] == "simplify").unwrap();
-        assert!(simplify["coordinate_model"].as_str().unwrap().contains("degrees, not metres"));
+        assert!(simplify["coordinate_model"].as_str().unwrap().contains("degrees for EPSG:4326/4756, metres for projected CRSs"));
         assert!(simplify["parameters_schema"]["tolerance"].is_object());
         let mut big = req(AlgorithmId::Buffer);
         big.left = vec![FeatureRef { layer: "root".into(), feature: Uuid::new_v4() }; MAX_FEATURES + 1];

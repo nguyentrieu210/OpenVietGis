@@ -253,13 +253,14 @@ async fn desktop_export(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,for
     let app=window.app_handle().clone();
     run(window,host.inner().clone(),move|h|{
         h.generation(handle)?;
-        let (label,ext)=match format.as_str(){"gpkg"=>("GeoPackage snapshot","gpkg"),"gpkg_layer"=>("GeoPackage feature layer","gpkg"),"geojson"=>("GeoJSON","geojson"),_=>return Err("UNSUPPORTED_FORMAT")};
+        let (label,ext)=match format.as_str(){"gpkg"=>("GeoPackage snapshot","gpkg"),"gpkg_layer"=>("GeoPackage feature layer","gpkg"),"geojson"=>("GeoJSON","geojson"),"shp"=>("Shapefile (ZIP)","zip"),_=>return Err("UNSUPPORTED_FORMAT")};
         let Some(file)=app.dialog().file().add_filter(label,&[ext]).set_file_name(format!("workspace.{ext}")).blocking_save_file() else{return Ok(false)};
         let path=file.into_path().map_err(|_|"INVALID_STORAGE")?;
         if path.extension().and_then(|x|x.to_str())!=Some(ext){return Err("UNSUPPORTED_FORMAT")}
         match format.as_str(){
             "gpkg_layer"=>h.export_feature_layer(handle,&path)?,
             "gpkg"=>h.snapshot(handle,&path)?,
+            "shp"=>h.export_shapefile(handle,&path)?,
             _=>h.export_geojson(handle,&path)?,
         }
         Ok(true)

@@ -17,7 +17,8 @@ export type Poll = {status:"pending"} | {status:"complete";xy:number[]};
 export type AssetInfo={id:string;kind:"cad"|"las"|"laz"|"copc"|"glb";count:number;epsg:number|null};
 export type Attributes = Record<string,unknown>;
 export type FeatureRow = {fid:string;id:string;revision:string;attributes:Attributes};
-export type FeatureRecord = {id:string;revision:string;attributes:Attributes;geometry:unknown;fields?:AttributeField[]|null};
+/** `native`: the stored geometry of a layer kept in another CRS (SPEC 101). */
+export type FeatureRecord = {id:string;revision:string;attributes:Attributes;geometry:unknown;fields?:AttributeField[]|null;native?:{crs:number;geometry:unknown}};
 export type Viewport = {generation:string;data:GeoJSON.FeatureCollection;truncated:boolean};
 export type EditInput = {command:string;id:string;revision:string;kind:"point"|"line"|"polygon"|null;xy:number[];attributes:Attributes};
 type Unlisten = () => void;
@@ -220,7 +221,7 @@ export const desktop={
   process:(handle:string,request:ProcessingRequest,publish:boolean,requestId:string)=>host().core.invoke<Omit<ProcessingResult,"revision">>("desktop_process",{handle,request,publish,requestId}),
   onProcessingProgress:(fn:(progress:ProcessingProgress)=>void)=>host().event?.listen<ProcessingProgress>("desktop-processing-progress",e=>fn(e.payload))??Promise.resolve(()=>{}),
   importGeoJSON:(handle:string)=>host().core.invoke<number|null>("desktop_import_geojson",{handle}),
-  exportFile:(handle:string,format:"geojson"|"gpkg"|"gpkg_layer")=>host().core.invoke<boolean>("desktop_export",{handle,format}),
+  exportFile:(handle:string,format:"geojson"|"gpkg"|"gpkg_layer"|"shp")=>host().core.invoke<boolean>("desktop_export",{handle,format}),
   exportLayoutPdf:(handle:string,layers:[string,string][],jpeg:number[])=>host().core.invoke<boolean>("desktop_export_layout_pdf",{handle,layers,jpeg}),
   openAsset:(handle:string,kind:"cad"|"las"|"laz"|"copc"|"glb",epsg:number|null)=>host().core.invoke<AssetInfo|null>("desktop_open_asset",{handle,kind,epsg}),
   cadViewport:async(handle:string,id:string,bbox:[number,number,number,number]):Promise<GeoJSON.FeatureCollection>=>{

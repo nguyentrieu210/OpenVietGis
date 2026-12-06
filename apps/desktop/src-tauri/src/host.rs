@@ -666,6 +666,29 @@ impl Host {
             Ok(())
         })
     }
+    /// Shapefile ZIP in the layer CRS with its `.prj` (SPEC 101 FR-010), through the shared writer.
+    pub fn export_shapefile(&self,handle:Uuid,path:&Path)->Result<()>{
+        use std::io::Write;
+        if path.exists(){return Err("DESTINATION_EXISTS")}
+        let name=path.file_stem().and_then(|s|s.to_str()).ok_or("INVALID_STORAGE")?;
+        let bytes=self.read(handle,|w|{
+            let mut features=Vec::new();let mut after=0;
+            loop{
+                let page=w._store.page_native(after,REPROJECT_PAGE).map_err(store_err)?;
+                let Some(last)=page.last().map(|r|r.0) else{break};
+                for (_,f) in page{
+                    if features.len()>=ovg_formats::MAX_FEATURES{return Err("RESOURCE_LIMIT")}
+                    features.push(ovg_formats::Feature{geometry:ovg_formats::Geometry::from_wkb(&f.wkb).ok_or("INVALID_GEOMETRY")?,properties:f.attributes.as_object().cloned().unwrap_or_default()});
+                }
+                after=last;
+            }
+            ovg_formats::write(ovg_formats::Format::ShapefileZip,name,&features,i32::try_from(w._store.srid()).map_err(|_|"UNSUPPORTED_CRS")?).map_err(|e|e.code)
+        })?;
+        let mut stage=tempfile::NamedTempFile::new_in(path.parent().ok_or("INVALID_STORAGE")?).map_err(|_|"STORAGE_UNAVAILABLE")?;
+        stage.write_all(&bytes).and_then(|_|stage.as_file().sync_all()).map_err(|_|"STORAGE_UNAVAILABLE")?;
+        stage.persist_noclobber(path).map_err(|_|"DESTINATION_UNAVAILABLE")?;
+        Ok(())
+    }
     pub fn checkpoint(&self,handle:Uuid)->Result<()>{
         self.read(handle,|w|w._store.checkpoint().map_err(store_err))
     }
@@ -1154,6 +1177,12 @@ mod tests{
         let report=h.integrity_report(o.handle).unwrap();
         assert_eq!((report["ok"].as_bool(),report["crs"].as_u64()),(Some(true),Some(5897)));
         assert_eq!(h.integrity_report(w.handle).unwrap()["crs"],4326);
+        // FR-010: Shapefile keeps the layer CRS (.prj EPSG:5897) and the stored coordinates.
+        let shp=files.path().join("vn.zip");h.export_shapefile(o.handle,&shp).unwrap();
+        let read=ovg_formats::read(ovg_formats::Format::ShapefileZip,&fs::read(&shp).unwrap(),None,ovg_formats::Limits::DESKTOP).unwrap();
+        assert_eq!((read.epsg,read.features.len(),read.features[0].properties["sau"].clone()),(Some(5897),1,json!(30.5)));
+        assert_eq!(&read.features[0].geometry.to_wkb()[5..21],&native[5..21]);
+        assert_eq!(h.export_shapefile(o.handle,&shp).err(),Some("DESTINATION_EXISTS"));
         let snap=files.path().join("vn.gpkg");h.snapshot(o.handle,&snap).unwrap();
         assert_eq!(h.restore_snapshot(&snap).err(),Some("SNAPSHOT_NOT_WGS84"));
         h.close(o.handle).unwrap();

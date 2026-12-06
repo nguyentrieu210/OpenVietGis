@@ -123,8 +123,14 @@ fn storage_keeps_native_coordinates_and_reads_speak_wgs84() {
     let s = LocalStore::create(&d.join("l.gpkg"), QUOTA, 5897).unwrap();
     let native: Vec<_> = PARCEL.iter().map(|&p| to(5897, p)).collect();
     let before = s.change_marker().unwrap();
-    insert(&s, polygon(&native)).unwrap();
+    let id = insert(&s, polygon(&native)).unwrap();
     assert!(s.change_marker().unwrap() > before);
+    // Identify returns WGS 84 for the map and the stored VN-2000 coordinates as they are.
+    let f: Value = serde_json::from_str(&s.feature_json(id).unwrap()).unwrap();
+    assert_eq!(f["native"]["crs"], 5897);
+    let ring = f["native"]["geometry"]["coordinates"][0].as_array().unwrap();
+    assert_eq!((ring[0][0].as_f64().unwrap(), ring[0][1].as_f64().unwrap()), native[0]);
+    assert!((f["geometry"]["coordinates"][0][0][0].as_f64().unwrap() - PARCEL[0].0).abs() < 1e-7);
     assert_eq!(coords(&s.page_native(0, 10).unwrap()[0].1.wkb), native);
     let rows = s.query([105.8, 21.0, 105.9, 21.1], 0, 10).unwrap();
     assert_eq!(rows.len(), 1);

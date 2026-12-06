@@ -82,8 +82,13 @@ impl LocalStore{
  pub fn feature_json(&self,id:Uuid)->Result<String,Error>{
     let mut db=self.lock()?;let tx=db.transaction()?;
     let (revision,img)=read(&tx,self.srid,id)?;let img=img.ok_or(Error::Conflict)?;
-    let geometry=ovg_spatial::parse_xy_wkb(&super::to_wgs84(self.srid,&img.wkb)?,&ovg_spatial::ValidationLimits::default()).map_err(|_|Error::Invalid)?;
-    Ok(json!({"id":id,"revision":revision,"geometry":ovg_spatial::to_geojson(&geometry.geometry),"attributes":img.attributes}).to_string())
+    let limits=ovg_spatial::ValidationLimits::default();
+    let geometry=ovg_spatial::parse_xy_wkb(&super::to_wgs84(self.srid,&img.wkb)?,&limits).map_err(|_|Error::Invalid)?;
+    // SPEC 101: identify also shows the coordinates a non-WGS 84 layer actually stores.
+    let native=if self.srid==4326{None}else{Some(ovg_spatial::parse_xy_wkb(&img.wkb,&limits).map_err(|_|Error::Invalid)?)};
+    let mut v=json!({"id":id,"revision":revision,"geometry":ovg_spatial::to_geojson(&geometry.geometry),"attributes":img.attributes});
+    if let Some(n)=native{v["native"]=json!({"crs":self.srid,"geometry":ovg_spatial::to_geojson(&n.geometry)});}
+    Ok(v.to_string())
  }
  /// Interactive edit from the map: geometry in WGS 84. A store in another CRS takes each
  /// moved vertex through the national route and keeps untouched vertices exactly.
