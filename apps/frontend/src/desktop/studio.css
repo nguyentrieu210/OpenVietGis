@@ -98,3 +98,8 @@
 .studio-diagnostics[hidden]{display:none!important;}
 /* The shared toolbar sizes its own icon actions to 26px; this host text action keeps its label. */
 .ovg-studio .studio-global-toolbar .qgis-tools-actions>.studio-ribbon-more{width:auto;min-width:0;height:25px;padding:0 8px;white-space:nowrap;font-size:12px;line-height:1}
+/* Menu titles read like the Web menu bar: regular weight (they inherited the legacy 650 button weight). */
+.ovg-studio .studio-menubar .core-ribbon-group>button{font-weight:400}
+/* Layer panel actions use the workbench's compact 28px/12px control like the Web layer toolbar. */
+.ovg-studio .ovg-project-layers>.arco-btn{height:28px;font-size:12px}
+@media (pointer:coarse){.ovg-studio .ovg-project-layers>.arco-btn{height:40px}}

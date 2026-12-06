@@ -237,7 +237,7 @@ export default function DesktopEntry(){
     if(!ready||advancedBusy)return "Hoàn tất thao tác hiện tại trước khi chuyển phân hệ.";
     if(area!=="home"&&registry.reason(workspaceCommands[area],commandContext()))return "Không khả dụng trong dự án hiện tại.";
   };
-  return <ProjectWorkbenchFrame className="ovg-desktop ovg-studio" adaptive
+  return <ProjectWorkbenchFrame className="ovg-desktop ovg-studio" adaptive compactHeader
     rail={<AdaptiveRail active={activeArea} unavailable={railReason} onChoose={area=>{
       if(area==="home")requestHome();
       else if(area!=="ai")nativeCommandRef.current(workspaceCommands[area]);
