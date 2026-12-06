@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::domain::EditError;
-use super::rules::{violation_error, Compiled, TopologyRule, Violation};
+use super::rules::{violation_error, Compiled, TopologyRule, Violation, REFERENCE_SQL};
 use super::{db_error, get, gis_denied, EditScope, Permission};
 
 /// Errors listed per rule by the on-demand check.
@@ -156,6 +156,32 @@ fn on_demand_sql(kind: &str) -> Option<String> {
 }
 
 impl EditScope<'_> {
+    /// The reference layer of a saved rule. A reference deleted (or no longer a same-CRS polygon
+    /// layer) since the rule was saved is refused by name: checking against it would pass or
+    /// fail features against a layer nobody can edit any more.
+    async fn reference(&mut self, source_id: Uuid, rule: &TopologyRule) -> Result<Uuid, EditError> {
+        let reference = rule.reference_source_id.unwrap_or_default();
+        let usable: bool = sqlx::query_scalar(REFERENCE_SQL)
+            .bind(self.organization_id())
+            .bind(self.project_id())
+            .bind(reference)
+            .bind(source_id)
+            .fetch_one(&mut **self.tx_mut())
+            .await
+            .map_err(db_error)?;
+        if usable {
+            return Ok(reference);
+        }
+        Err(EditError::conflict(
+            "DATA_RULES_STALE",
+            format!(
+                "Quy tắc topology '{}' tham chiếu lớp {reference} đã bị xóa hoặc không còn là lớp vùng cùng CRS. Người quản lý cần sửa hoặc bỏ quy tắc này.",
+                rule.id
+            ),
+        )
+        .with_details(json!({"draft_preserved": true})))
+    }
+
     /// Commit hook: at-commit topology rules over the features whose geometry changed.
     pub(super) async fn enforce_topology(
         &mut self,
@@ -177,7 +203,7 @@ impl EditScope<'_> {
                 .bind(source_id)
                 .bind(changed);
             if rule.kind == "must_be_covered_by" {
-                query = query.bind(rule.reference_source_id.unwrap_or_default());
+                query = query.bind(self.reference(source_id, rule).await?);
             }
             let rows = query
                 .fetch_all(&mut **self.tx_mut())
@@ -249,7 +275,7 @@ impl EditScope<'_> {
                 rule.kind.as_str(),
                 "must_not_have_gaps" | "must_be_covered_by"
             ) {
-                query = query.bind(rule.reference_source_id.unwrap_or_default());
+                query = query.bind(self.reference(source_id, rule).await?);
             }
             let rows = query
                 .fetch_all(&mut **self.tx_mut())

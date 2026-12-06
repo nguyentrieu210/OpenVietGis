@@ -256,6 +256,11 @@ fn features_items_query_bounds() {
         "bbox=1,2,3",
         "bbox=1,2,3,4,EPSG:4326",
         "bbox-crs=nonsense&bbox=1,2,3,4",
+        // Unimplemented options are refused, never silently ignored.
+        "filter=name%3D'x'",
+        "datetime=2024-01-01T00:00:00Z",
+        "properties=name",
+        "limit=5&sortby=name",
     ] {
         assert_eq!(
             bad_code(ItemsQuery::parse(&params(query), &l)),
@@ -263,6 +268,16 @@ fn features_items_query_bounds() {
             "{query}"
         );
     }
+    assert!(ItemsQuery::parse(&params("f=json&access_token=t&bbox-crs=CRS:84"), &l).is_ok());
+}
+
+#[test]
+fn next_links_never_point_past_the_offset_bound() {
+    assert_eq!(next_offset(true, 0, 100), Some(100));
+    assert_eq!(next_offset(true, MAX_OFFSET - 100, 100), Some(MAX_OFFSET));
+    assert_eq!(next_offset(true, MAX_OFFSET - 10, 100), None);
+    assert_eq!(next_offset(true, MAX_OFFSET, 1), None);
+    assert_eq!(next_offset(false, 0, 100), None);
 }
 
 #[test]
@@ -805,4 +820,33 @@ async fn every_ogc_route_requires_a_credential_before_anything_else() {
         status("GET", not_uuid, Some("ovgsvc_x")).await,
         StatusCode::BAD_REQUEST
     );
+}
+
+#[tokio::test]
+async fn a_non_bearer_authorization_header_does_not_hide_the_url_token() {
+    let base = format!(
+        "/api/v1/organizations/{}/projects/{}/ogc/features",
+        Uuid::from_u128(1),
+        Uuid::from_u128(2)
+    );
+    let basic = |uri: String| {
+        Request::builder()
+            .uri(uri)
+            .header("authorization", "Basic x")
+            .body(Body::empty())
+            .expect("request")
+    };
+    let app = crate::build_router(
+        crate::AppState::new(crate::AppConfig::default(), None).expect("state"),
+    );
+    // A proxy's or QGIS's Basic header: the URL token still reaches the read path (no database
+    // here), instead of the browser-session check.
+    let with_token = app
+        .clone()
+        .oneshot(basic(format!("{base}?access_token=ovgsvc_x")))
+        .await
+        .expect("response");
+    assert_eq!(with_token.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let without = app.oneshot(basic(base)).await.expect("response");
+    assert_eq!(without.status(), StatusCode::UNAUTHORIZED);
 }

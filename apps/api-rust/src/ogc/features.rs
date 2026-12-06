@@ -7,8 +7,8 @@ use chrono::{SecondsFormat, Utc};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::{open, parse_bbox, respond, swap_axes, Crs, Fail, Layer, Params, Service, CRS84};
-use super::{MAX_OFFSET, MAX_PAGE};
+use super::{next_offset, open, parse_bbox, respond, swap_axes, Crs, Fail, Layer, Params};
+use super::{Service, CRS84, MAX_OFFSET, MAX_PAGE, TOKEN_PARAM};
 use crate::AppState;
 
 const JSON: &str = "application/json";
@@ -161,9 +161,9 @@ pub(super) async fn items(
                 "href": svc.link(&path, &query.echo(query.offset)),
                 "rel": "self", "type": GEOJSON, "title": "This page",
             })];
-            if more {
+            if let Some(next) = next_offset(more, query.offset, query.limit) {
                 links.push(json!({
-                    "href": svc.link(&path, &query.echo(query.offset + query.limit as i64)),
+                    "href": svc.link(&path, &query.echo(next)),
                     "rel": "next", "type": GEOJSON, "title": "Next page",
                 }));
             }
@@ -190,6 +190,7 @@ pub(super) async fn item(
         async {
             let mut svc = open(&state, org, project, request).await?;
             let layer = published(&mut svc, &collection).await?;
+            known_only(&svc.params, &["crs"])?;
             let crs = output_crs(&svc.params, &layer)?;
             let valid_id = !feature_id.is_empty()
                 && feature_id.len() <= 128
@@ -275,6 +276,24 @@ fn collection_json(svc: &Service<'_>, layer: &Layer) -> Value {
     })
 }
 
+/// Part 1 `/req/core/query-param-unknown`: a parameter this server does not implement
+/// (`filter`, `datetime`, `properties`, ...) is refused, never silently ignored. `f` is only a
+/// format hint (GeoJSON is the one format served).
+fn known_only(params: &Params, known: &[&str]) -> Result<(), Fail> {
+    match params
+        .0
+        .iter()
+        .map(|(key, _)| key.as_str())
+        .find(|key| !known.contains(key) && !matches!(*key, TOKEN_PARAM | "f"))
+    {
+        None => Ok(()),
+        Some(key) => Err(Fail::Bad(
+            "InvalidParameterValue",
+            format!("unsupported query parameter: {key}"),
+        )),
+    }
+}
+
 fn output_crs(params: &Params, layer: &Layer) -> Result<Crs, Fail> {
     let crs = match params.get("crs") {
         None => Crs::Crs84,
@@ -300,6 +319,7 @@ pub(crate) struct ItemsQuery {
 impl ItemsQuery {
     pub(crate) fn parse(params: &Params, layer: &Layer) -> Result<Self, Fail> {
         let bad = |message: &str| Fail::Bad("InvalidParameterValue", message.to_owned());
+        known_only(params, &["crs", "limit", "offset", "bbox", "bbox-crs"])?;
         let crs = output_crs(params, layer)?;
         // Part 1: a limit above the maximum is served at the maximum.
         let limit = match params.get("limit") {

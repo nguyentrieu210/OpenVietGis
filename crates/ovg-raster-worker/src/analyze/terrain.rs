@@ -1,13 +1,19 @@
 //! Full-resolution DEM derivatives, viewshed, D8 hydrology and profiles. The algorithms
 //! come from the shared ovg-terrain crate or GDAL; this module adapts grids, CRS and limits.
 use super::{lonlat, param, reference, round_coords, Input, Result};
-use gdal::{spatial_ref::CoordTransform, Dataset};
+use gdal::{
+    spatial_ref::{AxisMappingStrategy, CoordTransform},
+    Dataset,
+};
 use ovg_terrain::{drainage, hydrology, terrain_derivatives as td, Grid};
 use serde_json::{json, Value};
 use std::ptr;
 
 /// D8 routing keeps about 80 bytes per cell inside the worker's 1 GiB address space.
 const MAX_ROUTED: usize = 4_000_000;
+/// UTM and VN-2000 TM-3 stay within 0.1% in their zones; Web Mercator is at least 0.67% off
+/// north-south even at the equator and about 7% at 21°N.
+const MAX_SCALE_ERROR: f64 = 0.005;
 
 /// Metres per cell (east-west, north-south) of a projected metre DEM, else `error`.
 pub(super) fn metric_cell(input: &Input, error: &str) -> Result<(f64, f64)> {
@@ -16,6 +22,48 @@ pub(super) fn metric_cell(input: &Input, error: &str) -> Result<(f64, f64)> {
         return Err(error.into());
     }
     Ok((input.geo[1], input.geo[5].abs()))
+}
+
+/// `metric_cell` for tools that report slopes, lengths, areas or volumes: also refuses a CRS
+/// whose map metres differ from ground metres at the DEM centre by over 0.5%. Hillshade,
+/// aspect and D8 directions only need the cell shape and still accept Web Mercator.
+pub(super) fn ground_cell(input: &Input, error: &str) -> Result<(f64, f64)> {
+    let cell = metric_cell(input, error)?;
+    let (w, h) = input.ds.raster_size();
+    let x = input.geo[0] + input.geo[1] * w as f64 / 2.;
+    let y = input.geo[3] + input.geo[5] * h as f64 / 2.;
+    let distortion = scale_error(input, x, y)?;
+    if distortion > MAX_SCALE_ERROR {
+        return Err(format!(
+            "This CRS distorts ground distances by {:.1}% here (as Web Mercator does); \
+             reproject the DEM to VN-2000 or UTM first",
+            distortion * 100.
+        )
+        .into());
+    }
+    Ok(cell)
+}
+
+/// Largest relative difference between 100 map metres east or north of (`x`, `y`) and their
+/// length on the CRS ellipsoid.
+fn scale_error(input: &Input, x: f64, y: f64) -> Result<f64> {
+    let mut geographic = input.srs.geog_cs()?;
+    geographic.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    let (mut xs, mut ys) = ([x, x + 100., x], [y, y, y + 100.]);
+    CoordTransform::new(&input.srs, &geographic)?.transform_coords(&mut xs, &mut ys, &mut [])?;
+    let rad = geographic.angular_units();
+    let a = input.srs.semi_major()?;
+    let e2 = 1. - (input.srs.semi_minor()? / a).powi(2);
+    let lat = ys[0] * rad;
+    let s = 1. - e2 * lat.sin().powi(2);
+    // Radii of the parallel and of the meridian at the centre.
+    let (parallel, meridian) = (a * lat.cos() / s.sqrt(), a * (1. - e2) / s.powf(1.5));
+    Ok((1..3)
+        .map(|i| {
+            let ground = (parallel * (xs[i] - xs[0]) * rad).hypot(meridian * (ys[i] - ys[0]) * rad);
+            (ground / 100. - 1.).abs()
+        })
+        .fold(0., f64::max))
 }
 
 fn square(cell: (f64, f64)) -> Result<f64> {
@@ -225,7 +273,7 @@ pub(super) fn viewshed(
     dem: &Dataset,
     params: &Value,
 ) -> Result<([f64; 6], (usize, usize), Vec<f32>)> {
-    metric_cell(
+    ground_cell(
         input,
         "Viewshed requires projected metre DEM (at least 3×3)",
     )?;
@@ -304,6 +352,10 @@ pub(super) fn viewshed(
 
 /// D8 stream reaches whose contributing area reaches `min_area_m2`, as WGS84 GeoJSON.
 pub(super) fn streams(input: &Input, index: usize, params: &Value) -> Result<Value> {
+    ground_cell(
+        input,
+        "Hydrology requires projected metre DEM (at least 3×3)",
+    )?;
     let (g, q) = route(input, index)?;
     let area = g.gsd * g.gsd;
     let min_area = param(params, "min_area_m2", area..=1e12, Some(1000. * area))?;
@@ -353,7 +405,7 @@ pub(super) fn streams(input: &Input, index: usize, params: &Value) -> Result<Val
 
 /// Bilinear DEM samples along a WGS84 polyline every `step` metres, end included.
 pub(super) fn profile(input: &Input, index: usize, params: &Value) -> Result<Value> {
-    let cell = metric_cell(input, "Profile requires projected metre DEM (at least 3×3)")?;
+    let cell = ground_cell(input, "Profile requires projected metre DEM (at least 3×3)")?;
     let gsd = square(cell)?;
     let line = params
         .get("line")

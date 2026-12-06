@@ -461,6 +461,15 @@ fn delta_for_layers_outside_the_snapshot_is_skipped_and_only_pinned_sources_conf
  assert_eq!(db.cursor(&c).unwrap(),13);
  assert_eq!(db.feature(&c,l,"feature1").unwrap().unwrap().properties["name"],"web-a");
  assert_eq!(db.state(&c,"layer-a-edit").unwrap(),"conflict");
+ // An unenrolled layer that shares A's source would leave A's queue on a stale base: that still resets.
+ assert!(matches!(db.apply_delta(&c,13,&page(14,vec![change(14,other_layer,src,"shared")])),Err(Error::Reset)));
+ // A skipped layer is still validated and counted against the page budget: the whole page is refused.
+ let mut duplicate=change(14,other_layer,other_source,"dup");duplicate["removals"]=json!(["feature1"]);
+ assert!(matches!(db.apply_delta(&c,13,&page(14,vec![duplicate])),Err(Error::Invalid)));
+ let many:Vec<String>=(0..5000).map(|i|format!("f{i}")).collect();
+ let mut huge=change(14,other_layer,other_source,"huge");huge["removals"]=json!(many);
+ assert!(matches!(db.apply_delta(&c,13,&page(14,vec![huge])),Err(Error::Limit)));
+ assert_eq!(db.cursor(&c).unwrap(),13);
  // A pinned layer reported under another source still requires a reset.
  assert!(matches!(db.apply_delta(&c,13,&page(14,vec![change(14,l,other_source,"moved")])),Err(Error::Reset)));
  drop(db);std::fs::remove_dir_all(d).unwrap();
@@ -518,6 +527,15 @@ fn uncertain_intent_is_resent_only_as_the_exact_same_operation(){
  assert_eq!(db.state(&c,"lost-ack").unwrap(),"sending");
  drop(db);let mut db=open(&p,&s,&b);
  assert_eq!(db.state(&c,"lost-ack").unwrap(),"unknown");
+ drop(db);
+ // A fresh signed package leaves the cache waiting for its snapshot: no resend, and no state change, until installed.
+ let mut pages:Vec<Bootstrap>=serde_json::from_slice(&b).unwrap();pages[0].cursor=12;
+ let newer=serde_json::to_vec(&pages).unwrap();
+ let mut db=open(&p,&s,&newer);
+ assert!(matches!(db.begin_resend(&c,"lost-ack"),Err(Error::Reset)));
+ assert_eq!(db.state(&c,"lost-ack").unwrap(),"unknown");
+ db.install_snapshot(&c,&newer).unwrap();
+ assert_eq!(db.begin_resend(&c,"lost-ack").unwrap(),first);
  drop(db);std::fs::remove_dir_all(d).unwrap();
 }
 

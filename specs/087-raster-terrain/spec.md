@@ -20,9 +20,10 @@ source resolution, through the existing pipeline: Web UI → `apps/api-rust` ras
 ## Functional requirements
 - **FR-001** The worker accepts any raster whose CRS resolves to an EPSG projected or geographic CRS, including
   VN-2000 (4756, 3405, 3406, 5896–5899, 9205–9218). A CRS whose definition differs from its EPSG code, or
-  that has no EPSG code, is refused. Geographic CRSs are refused for metric terrain tools.
+  that has no EPSG code, is refused. Geographic CRSs are refused for metric terrain tools; tools that report
+  slopes, lengths, areas or volumes also refuse a CRS whose scale error at the DEM exceeds 0.5% (Web Mercator).
 - **FR-002** `reproject` warps a raster to a user EPSG code with `near`, `bilinear`, `cubic`, `cubicspline`,
-  `lanczos`, `average` or `mode` resampling.
+  `lanczos`, `average` or `mode` resampling, keeping every band with its type and NoData.
 - **FR-003** Slope, aspect and hillshade use Horn's 3×3 method at full resolution; hillshade takes sun azimuth
   [0, 360) and altitude [0, 90]. Raster edges and incomplete neighbourhoods are NoData.
 - **FR-004** `curvature` returns the standard (ArcGIS) total curvature, in 1/100 z-units.
@@ -42,7 +43,8 @@ source resolution, through the existing pipeline: Web UI → `apps/api-rust` ras
 - **FR-011** Georeferencing supports affine, polynomial order 2 (≥ 6 points), order 3 (≥ 10 points) and thin
   plate spline, in EPSG:4326, EPSG:3857 or any projected EPSG CRS, and returns residuals in map units and pixels.
 - **FR-012** Stored layers keep a tile pyramid up to the native zoom for rasters within the 20 million pixel
-  limit (tile cap raised from 192 to 1024).
+  limit (tile cap raised from 192 to 1024). Tiles past 192 are made only while the job is under 50 s, so a
+  slow job keeps a lower maxzoom instead of exceeding the CPU limit.
 - **FR-013** All existing bounds remain: file sizes, pixel counts, CPU/memory limits, CSRF, project roles, quota.
 
 ## Success criteria

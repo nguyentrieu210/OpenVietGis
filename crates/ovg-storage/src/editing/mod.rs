@@ -173,6 +173,8 @@ pub struct ServiceAuth {
     organization_id: Uuid,
     principal_id: Uuid,
     credential_id: Uuid,
+    /// SPEC 090 OGC-only credential; only `authenticate_ogc_service` returns one.
+    ogc_only: bool,
 }
 
 impl ServiceAuth {
@@ -190,6 +192,10 @@ impl ServiceAuth {
     pub fn credential_id(&self) -> Uuid {
         self.credential_id
     }
+
+    pub(crate) fn ogc_only(&self) -> bool {
+        self.ogc_only
+    }
 }
 
 fn invalid_credential() -> EditError {
@@ -198,10 +204,31 @@ fn invalid_credential() -> EditError {
 
 /// Resolve a bearer against the canonical credential store before any project
 /// access. This provisional transaction has no human actor or project scope.
+/// An OGC-only credential is refused: it is valid on the OGC endpoints alone.
 pub async fn authenticate_service(
     pool: &DbPool,
     organization_id: Uuid,
     raw: &str,
+) -> Result<ServiceAuth, EditError> {
+    authenticate(pool, organization_id, raw, false).await
+}
+
+/// SPEC 090 OGC endpoints only: also accepts an OGC-only credential, one with an empty
+/// permission ceiling (no API permission, so every other route refuses it).
+/// `ProjectRead::begin_service` then opens a read through its project grant alone.
+pub async fn authenticate_ogc_service(
+    pool: &DbPool,
+    organization_id: Uuid,
+    raw: &str,
+) -> Result<ServiceAuth, EditError> {
+    authenticate(pool, organization_id, raw, true).await
+}
+
+async fn authenticate(
+    pool: &DbPool,
+    organization_id: Uuid,
+    raw: &str,
+    ogc: bool,
 ) -> Result<ServiceAuth, EditError> {
     let (prefix, _) = raw.split_once('_').ok_or_else(invalid_credential)?;
     let hex = prefix
@@ -220,7 +247,9 @@ pub async fn authenticate_service(
         .await
         .map_err(db_error)?;
     let row = sqlx::query(
-        "SELECT sp.id AS principal_id, c.secret_hash
+        "SELECT sp.id AS principal_id, c.secret_hash,
+                (c.permission_ceiling IS NOT NULL
+                 AND cardinality(c.permission_ceiling) = 0) AS ogc_only
          FROM org.service_credentials c
          JOIN org.service_principals sp ON sp.organization_id=c.organization_id
               AND sp.id=c.service_principal_id
@@ -240,12 +269,17 @@ pub async fn authenticate_service(
     if !bool::from(expected.as_slice().ct_eq(&actual[..])) {
         return Err(invalid_credential());
     }
+    let ogc_only: bool = get(&row, "ogc_only")?;
+    if ogc_only && !ogc {
+        return Err(invalid_credential());
+    }
     let principal_id = get(&row, "principal_id")?;
     tx.rollback().await.map_err(db_error)?;
     Ok(ServiceAuth {
         organization_id,
         principal_id,
         credential_id,
+        ogc_only,
     })
 }
 

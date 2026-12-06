@@ -1,7 +1,9 @@
 //! SPEC 090 OGC publishing: OGC API Features, WFS 2.0 and WMS 1.3.0 over the layers a project
 //! publishes. Every request authenticates and authorizes through the canonical `read_as`
 //! path (`ProjectReadPolicy::Unrestricted`), the same project grants, credential ceiling,
-//! tenant pinning and RLS as the REST API; GIS-scoped accounts are refused there.
+//! tenant pinning and RLS as the REST API; GIS-scoped accounts are refused there. Tokens the
+//! OGC page issues are OGC-only (empty ceiling): only this module accepts them, so they never
+//! reach the REST API and its unpublished layers.
 
 mod features;
 mod wfs;
@@ -14,6 +16,7 @@ use axum::routing::{get, put};
 use axum::{Json, Router};
 use ovg_core::AppError;
 use ovg_storage::catalog::{FeatureRequest, FeatureWindow, ProjectRead, ProjectReadPolicy};
+use ovg_storage::editing::authenticate_ogc_service;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -23,7 +26,7 @@ use crate::identity::{require_csrf, HumanSession, IdentityError};
 use crate::AppState;
 
 const BASE: &str = "/organizations/{organization_id}/projects/{project_id}/ogc";
-/// URL parameter for desktop GIS clients that cannot set a header; a header bearer wins.
+/// URL parameter for desktop GIS clients that cannot set a header; a bearer header wins.
 const TOKEN_PARAM: &str = "access_token";
 pub(crate) const CRS84: &str = "http://www.opengis.net/def/crs/OGC/1.3/CRS84";
 pub(crate) const MAX_PAGE: usize = 1000;
@@ -216,19 +219,22 @@ pub(crate) async fn open(
     let params = Params::parse(parts.uri.query());
     let actor = ogc_actor(state, &mut parts, &params).await?;
     let token = match &actor {
-        ReadActor::Bearer(raw) if !parts.headers.contains_key(header::AUTHORIZATION) => {
-            Some(raw.clone())
-        }
+        ReadActor::Bearer(raw) if !has_bearer(&parts) => Some(raw.clone()),
         _ => None,
     };
-    let read = read_as(
-        state,
-        &actor,
-        organization_id,
-        project_id,
-        ProjectReadPolicy::Unrestricted,
-    )
-    .await
+    let read = match &actor {
+        ReadActor::Bearer(raw) => service_read(state, raw, organization_id, project_id).await,
+        ReadActor::Human(_) => {
+            read_as(
+                state,
+                &actor,
+                organization_id,
+                project_id,
+                ProjectReadPolicy::Unrestricted,
+            )
+            .await
+        }
+    }
     .map_err(Fail::Access)?;
     let base = format!(
         "{}/api/v1/organizations/{organization_id}/projects/{project_id}/ogc",
@@ -242,8 +248,9 @@ pub(crate) async fn open(
     })
 }
 
-/// The OGC entry point for machine principals (SPEC 090): a service credential from the
-/// header, else from `access_token`, else the browser session. A header always wins.
+/// The OGC entry point for machine principals (SPEC 090): a service credential from a bearer
+/// header, else from `access_token`, else the browser session. A bearer header always wins;
+/// another scheme (Basic from a proxy or a QGIS auth config) does not hide the URL token.
 async fn ogc_actor(
     state: &AppState,
     parts: &mut Parts,
@@ -253,12 +260,47 @@ async fn ogc_actor(
         .get(TOKEN_PARAM)
         .map(str::trim)
         .filter(|t| !t.is_empty());
-    if let (false, Some(token)) = (parts.headers.contains_key(header::AUTHORIZATION), token) {
+    if let (false, Some(token)) = (has_bearer(parts), token) {
         return Ok(ReadActor::Bearer(token.to_owned()));
     }
     ReadActor::from_request_parts(parts, state)
         .await
         .map_err(|error| Fail::Identity(Box::new(error)))
+}
+
+/// `Authorization: Bearer ...`, matched as `ReadActor` matches it.
+fn has_bearer(parts: &Parts) -> bool {
+    parts
+        .headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.get(..7))
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("bearer "))
+}
+
+/// The service-credential read: like `read_as`, but it also accepts an OGC-only credential,
+/// which every other route refuses. Its scope is the published layers `Service` serves.
+async fn service_read<'a>(
+    state: &'a AppState,
+    raw: &str,
+    organization_id: Uuid,
+    project_id: Uuid,
+) -> Result<ProjectRead<'a>, CatalogError> {
+    let pool = state.db_pool.as_ref().ok_or_else(|| {
+        AppError::service_unavailable("DATABASE_UNAVAILABLE", "database unavailable")
+    })?;
+    let service = authenticate_ogc_service(pool, organization_id, raw)
+        .await
+        .map_err(crate::catalog_write::edit_to_catalog_error)?;
+    ProjectRead::begin_service(
+        pool,
+        organization_id,
+        project_id,
+        &service,
+        ProjectReadPolicy::Unrestricted,
+    )
+    .await
+    .map_err(CatalogError::spatial)
 }
 
 // ----- Published layers -----
@@ -527,6 +569,13 @@ pub(crate) fn window(
         offset,
         limit,
     })
+}
+
+/// The offset of a next-page link, when more rows exist and a client may request it: an
+/// offset past `MAX_OFFSET` would be refused, so no link points there.
+pub(crate) fn next_offset(more: bool, offset: i64, limit: usize) -> Option<i64> {
+    let next = offset + limit as i64;
+    (more && next <= MAX_OFFSET).then_some(next)
 }
 
 // ----- XML -----

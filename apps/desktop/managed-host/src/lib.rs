@@ -673,22 +673,19 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
                 self.store.conflict(&c, id)?;
                 Err(Error::Conflict)
             }
-            // Refused by a rule (read-only source, GIS scope) and rolled back: a first attempt is rejected, but a
-            // resend may be refused before the replay lookup. Only the session decides whether authority is gone.
+            // Refused and rolled back. Only a session that still holds edit rights proves a rule (read-only source,
+            // GIS scope) refused a first attempt. A lost session or edit right locks the view and leaves the intent
+            // `sending`, which reopens as unknown; an unverifiable session or a resend (possibly refused before the
+            // replay lookup) stays unknown.
             Ok(r) if r.status == 403 => {
-                if first {
+                let verified = self.preflight(true, false);
+                let c = self.checked_clock()?;
+                if first && verified.is_ok() {
                     self.store.conflict(&c, id)?;
-                } else {
-                    self.store.unknown(&c, id)?;
+                    return Err(Error::Conflict);
                 }
-                if let Err(Error::Locked) = self.preflight(false, false) {
-                    return Err(Error::Locked);
-                }
-                Err(if first {
-                    Error::Conflict
-                } else {
-                    Error::Unknown
-                })
+                self.store.unknown(&c, id)?;
+                Err(Error::Unknown)
             }
             _ => {
                 self.store.unknown(&c, id)?;
