@@ -673,6 +673,7 @@ async fn catalog(
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
+    use ovg_core::timestamp::Duration;
     use ovg_module_sdk::release_v2::canonical;
     fn fixture() -> (Catalog, Vec<CatalogRelease>, String, Profile) {
         let pk = SigningKey::from_bytes(&[3; 32]);

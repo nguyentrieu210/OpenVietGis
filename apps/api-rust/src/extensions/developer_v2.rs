@@ -20,7 +20,6 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::Signature;
 use ovg_core::AppError;
-use ovg_core::Timestamp;
 use ovg_module_sdk::{
     declarative::Document,
     host_profile::{read_only_policies, validate_read_only},
@@ -319,6 +318,7 @@ async fn export(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ovg_core::Timestamp;
     use uuid::Uuid;
     #[test]
     fn verifies_publisher_bundle_and_rejects_tampering() {
