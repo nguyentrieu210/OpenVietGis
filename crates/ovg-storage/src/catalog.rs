@@ -390,12 +390,16 @@ impl<'a> ProjectRead<'a> {
                    AND (c.expires_at IS NULL OR c.expires_at > clock_timestamp())
                    AND sp.status = 'active' AND sp.revoked_at IS NULL
                    AND g.revoked_at IS NULL AND g.role IN ({roles})
-                   AND (c.permission_ceiling IS NULL OR $6 = ANY(c.permission_ceiling))
+                   AND (c.permission_ceiling IS NULL OR $6 = ANY(c.permission_ceiling)
+                        OR ($7 AND cardinality(c.permission_ceiling) = 0))
                    AND (g.scope_kind = 'organization'
                         OR (g.scope_kind = 'workspace' AND g.workspace_id = $3)
                         OR (g.scope_kind = 'project' AND g.project_id = $4))
              )"
         );
+        // SPEC 090: an OGC-only credential (empty ceiling, accepted only by
+        // `authenticate_ogc_service`) reads through its grant; it never edits or manages.
+        let ogc_read = auth.ogc_only() && !edit;
         let allowed = sqlx::query_scalar::<_, bool>(&permission_sql)
             .bind(organization_id)
             .bind(auth.principal_id())
@@ -403,6 +407,7 @@ impl<'a> ProjectRead<'a> {
             .bind(project_id)
             .bind(auth.credential_id())
             .bind(permission)
+            .bind(ogc_read)
             .fetch_one(&mut **tx.tx_mut())
             .await
             .map_err(db_error)?;
@@ -1302,7 +1307,7 @@ fn render_supported(
         .is_some_and(ovg_core::crs::is_extended_native_vn2000)
     {
         // Technical rendering support only; every WGS84 read verifies the regional
-        // chain or the national EPSG:6960 area for the whole layer, or fails closed.
+        // chain or checks each feature read against the national EPSG:6960 area, or fails closed.
         return matches!(kind, "derived_processing" | "imported_file")
             && matches!(geometry_family, "Point" | "LineString" | "Polygon")
             && dimensions == "XY"

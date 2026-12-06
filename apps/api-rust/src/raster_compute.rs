@@ -831,6 +831,7 @@ async fn store(
             scratch.0.as_os_str(),
             config.as_os_str(),
         ],
+        // Covers the worker's 55-60 s CPU limit; past 192 tiles it stops tiling at 50 s to fit.
         65,
         4 * MIB,
     )

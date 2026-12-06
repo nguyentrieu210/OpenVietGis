@@ -43,7 +43,8 @@ export function localRow(layer:SpatialLayer,key:string,attributes:Record<string,
 export function styleFields(view:LayerView|undefined,names:readonly string[]):string[]{
  if(!view)return [];
  const out=new Set<string>();
- const add=(f:string|undefined)=>{if(f&&f!=="__expression__"&&f.length<=128)out.add(f)};
+ // The host bounds field names at 128 UTF-8 bytes.
+ const add=(f:string|undefined)=>{if(f&&f!=="__expression__"&&new TextEncoder().encode(f).length<=128)out.add(f)};
  const fromExpression=(e:string)=>{for(const n of names)if(e.includes(n))add(n)};
  if(view.renderer==="categorized")add(view.categoryField);
  if(view.renderer==="graduated")add(view.gradField);
@@ -56,11 +57,12 @@ export function styleFields(view:LayerView|undefined,names:readonly string[]):st
  return [...out].slice(0,MAX_STYLE_FIELDS);
 }
 
-export function featureColor(attrs:Record<string,unknown>,view:LayerView,fields:readonly SourceField[],fallback:string):string{
- if(view.renderer==="categorized")return categoryColor(categoryKey(attrs[view.categoryField]),view)??fallback;
+/** The renderer's color, or undefined for single/default styles and unmatched rules, which use the layer's own fill and stroke. */
+export function featureColor(attrs:Record<string,unknown>,view:LayerView,fields:readonly SourceField[]):string|undefined{
+ if(view.renderer==="categorized")return categoryColor(categoryKey(attrs[view.categoryField]),view);
  if(view.renderer==="graduated")return gradColor(gradClassIndex(attrs[view.gradField],view.gradBreaks),view);
- if(view.renderer==="rules")return ruleFor(attrs,view.rules??[],fields)?.color??fallback;
- return fallback;
+ if(view.renderer==="rules")return ruleFor(attrs,view.rules??[],fields)?.color;
+ return undefined;
 }
 
 /** Applies the style document to one viewport: drops filtered features, colors the rest, returns label rows. */
@@ -69,8 +71,10 @@ export function styleViewport(data:GeoJSON.FeatureCollection,layer:SpatialLayer,
  for(const f of data.features){
   const attrs=f.properties??{},row=localRow(layer,String(f.id),attrs,f.geometry);
   if(!matchesLayerView(row,view))continue;
-  row.color=featureColor(attrs,view,layer.source.schema.fields,fallback);
-  rows.push(row);features.push({...f,properties:{...attrs,[COLOR_PROPERTY]:row.color}});
+  // Only a computed color is written: the map paint falls back to the live layer style.
+  const color=featureColor(attrs,view,layer.source.schema.fields);
+  row.color=color??fallback;
+  rows.push(row);features.push(color===undefined?f:{...f,properties:{...attrs,[COLOR_PROPERTY]:color}});
  }
  return {data:{type:"FeatureCollection",features} as GeoJSON.FeatureCollection,rows};
 }

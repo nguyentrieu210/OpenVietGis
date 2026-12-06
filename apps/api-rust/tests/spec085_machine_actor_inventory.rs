@@ -61,7 +61,8 @@ const MACHINE_ALLOWED: &[&str] = &[
     "map_render.rs:display_extent",
     // SPEC 090 (Rust-only, no FastAPI route): OGC API Features, WFS and WMS exist for desktop GIS
     // and other agencies' service credentials. The extractor only picks the credential (header,
-    // else `access_token`); `read_as(Unrestricted)` applies the same grants, ceiling and RLS.
+    // else `access_token`); `open` applies the same grants, ceiling and RLS as `read_as`, and is
+    // the only route that also accepts an OGC-only credential (pinned below).
     "ogc/mod.rs:ogc_actor",
     // queries.py
     "queries.rs:execute_query",
@@ -398,4 +399,29 @@ fn organization_level_routes_authenticate_a_bearer_but_it_never_holds_the_permis
         !roles.contains("ORGANIZATION_"),
         "a resource role must never carry an organization.* permission"
     );
+}
+
+#[test]
+fn ogc_only_credentials_are_accepted_by_the_ogc_entry_alone() {
+    // SPEC 090: an OGC-only token (empty ceiling) reads published layers through the OGC
+    // endpoints; every other bearer route authenticates with `authenticate_service`, which
+    // refuses it, so it never reaches an unpublished layer through the REST API.
+    let root = src_root();
+    let mut files = Vec::new();
+    sources(&root, &mut files);
+    let callers: Vec<String> = files
+        .iter()
+        .filter(|file| {
+            std::fs::read_to_string(file)
+                .expect("read source")
+                .contains("authenticate_ogc_service")
+        })
+        .map(|file| {
+            file.strip_prefix(&root)
+                .expect("source under src")
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    assert_eq!(callers, ["ogc/mod.rs"]);
 }

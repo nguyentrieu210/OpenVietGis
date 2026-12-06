@@ -127,23 +127,69 @@ fn keeps_attributes_and_explicit_geographic_crs() {
 fn rejects_wrong_families_missing_overlay_and_bad_parameters() {
     let pts = [point("a", 0., 0.), point("b", 1., 1.)];
     let lines = [line("l", &[(0., 0.), (1., 0.)])];
-    let unsupported = |r: Result<ResultSet, Error>| {
-        matches!(r, Err(Error::Spatial(m)) if m == "UNSUPPORTED_LOCAL_PROCESSING_PROFILE")
-    };
+    let unsupported = |r: Result<ResultSet, Error>| matches!(r, Err(Error::Spatial(m)) if m == "UNSUPPORTED_LOCAL_PROCESSING_PROFILE");
     // Clustering needs points, count needs a Point overlay, merge needs equal families.
-    assert!(unsupported(run(AlgorithmId::Dbscan, 3857, &lines, &[], &json!({"eps": 1.0}), || false, |_| {})));
-    assert!(unsupported(run(AlgorithmId::ConvexHull, 3857, &pts, &[], &json!({}), || false, |_| {})));
-    assert!(unsupported(run(AlgorithmId::MergeLayers, 3857, &pts, &lines, &json!({}), || false, |_| {})));
+    assert!(unsupported(run(
+        AlgorithmId::Dbscan,
+        3857,
+        &lines,
+        &[],
+        &json!({"eps": 1.0}),
+        || false,
+        |_| {}
+    )));
+    assert!(unsupported(run(
+        AlgorithmId::ConvexHull,
+        3857,
+        &pts,
+        &[],
+        &json!({}),
+        || false,
+        |_| {}
+    )));
+    assert!(unsupported(run(
+        AlgorithmId::MergeLayers,
+        3857,
+        &pts,
+        &lines,
+        &json!({}),
+        || false,
+        |_| {}
+    )));
     assert!(matches!(
-        run(AlgorithmId::NearestNeighbour, 3857, &pts, &[], &json!({}), || false, |_| {}),
+        run(
+            AlgorithmId::NearestNeighbour,
+            3857,
+            &pts,
+            &[],
+            &json!({}),
+            || false,
+            |_| {}
+        ),
         Err(Error::InvalidBatch)
     ));
     assert!(matches!(
-        run(AlgorithmId::Simplify, 3857, &lines, &[], &json!({"tolerance": "1"}), || false, |_| {}),
+        run(
+            AlgorithmId::Simplify,
+            3857,
+            &lines,
+            &[],
+            &json!({"tolerance": "1"}),
+            || false,
+            |_| {}
+        ),
         Err(Error::Spatial(_))
     ));
     assert!(matches!(
-        run(AlgorithmId::Centroids, 3857, &pts, &[], &json!({}), || true, |_| {}),
+        run(
+            AlgorithmId::Centroids,
+            3857,
+            &pts,
+            &[],
+            &json!({}),
+            || true,
+            |_| {}
+        ),
         Err(Error::Cancelled)
     ));
 }
@@ -171,6 +217,21 @@ fn refuses_work_beyond_the_per_feature_vertex_bound() {
         |_| {},
     );
     assert!(matches!(along, Err(Error::Limit)));
+    // Each line is under the per-feature bound, but together they pass the 4096-row output limit.
+    let dense = [
+        line("a", &[(0., 0.), (3000., 0.)]),
+        line("b", &[(0., 1.), (3000., 1.)]),
+    ];
+    let many = run(
+        AlgorithmId::PointsAlongLines,
+        3857,
+        &dense,
+        &[],
+        &json!({"distance": 1.0}),
+        || false,
+        |_| {},
+    );
+    assert!(matches!(many, Err(Error::Limit)));
     let fine = run(
         AlgorithmId::PointsAlongLines,
         3857,
@@ -197,6 +258,10 @@ fn kmeans_caps_clusters_at_point_count() {
         |_| {},
     )
     .unwrap();
-    let ids: Vec<_> = r.rows.iter().map(|r| r.attributes["cluster_id"].clone()).collect();
+    let ids: Vec<_> = r
+        .rows
+        .iter()
+        .map(|r| r.attributes["cluster_id"].clone())
+        .collect();
     assert_eq!(ids, [json!(2), json!(1)]);
 }

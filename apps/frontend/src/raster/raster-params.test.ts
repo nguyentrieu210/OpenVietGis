@@ -12,6 +12,7 @@ describe("raster method parameters",()=>{
   for(const code of [3405,3406,4756,5896,5897,5898,5899,...Array.from({length:14},(_,i)=>9205+i)])expect(codes).toContain(code);
   expect(TARGET_CRS.find(c=>c.epsg===4756)?.metric).toBe(false);
   expect(TARGET_CRS.find(c=>c.epsg===9210)?.metric).toBe(true);
+  expect(TARGET_CRS.find(c=>c.epsg===3857)?.metric).toBe(false);
  });
  it("parses points and reclassification tables strictly",()=>{
   expect(parseLonLat("106.7, 10.8")).toEqual([106.7,10.8]);
@@ -35,6 +36,8 @@ describe("raster method parameters",()=>{
   expect(storeParams({...base,method:"watershed"})).toBeNull();
   expect(storeParams({...base,method:"cut_fill"})).toEqual({level:10,deadband_m:0});
   expect(storeParams({...base,method:"cut_fill",cut:"dem"})).toBeNull();
+  expect(storeParams({...base,method:"cut_fill",cut:"dem",level:NaN})).toBeNull();
+  expect(()=>storeParams({...base,method:"cut_fill",level:NaN})).toThrow();
   expect(storeParams({...base,method:"reclassify",classes:"0 1 5"})).toEqual({classes:[[0,1,5]]});
   expect(()=>storeParams({...base,method:"interpolate",points:[[0,0,1]]})).toThrow();
   expect(storeParams({...base,method:"interpolate",algorithm:"idw",points:[[0,0,1],[1,0,1],[0,1,1]]})).toMatchObject({algorithm:"idw",power:2,pixel_size:10});

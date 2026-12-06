@@ -161,6 +161,13 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  useEffect(()=>{onLifecycle?.({save:saveDocument,discard:discardDocument});return()=>onLifecycle?.(null)},[onLifecycle,saveDocument,discardDocument]);
  const nameOf=(id:string)=>id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id;
  const activeHandle=handles[active];
+ // Processing previews are pinned to the active layer's store generation; edits there run while the map is busy.
+ const [processingRevision,setProcessingRevision]=useState("");
+ useEffect(()=>{
+   if(!activeHandle||mapActivity.busy)return;let live=true;
+   void desktop.generation(activeHandle).then(g=>{if(live)setProcessingRevision(active+"@"+g)},()=>{if(live)setProcessingRevision("")});
+   return()=>{live=false};
+ },[active,activeHandle,mapActivity.busy]);
  useEffect(()=>{
    if(!activeHandle)return;let live=true;setActiveFields([]);
    void Promise.all([desktop.attributeSchema(activeHandle),desktop.attributes(activeHandle,"0",200,"")])
@@ -184,10 +191,16 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
    if(mapActivity.busy||mapActivity.dirty)throw Error("Hãy hoàn tất, lưu hoặc hủy bản nháp trước khi xóa lớp.");
    if(!window.confirm(`Xóa lớp “${nameOf(id)}” khỏi dự án? Có thể khôi phục lớp vừa xóa gần nhất; lần xóa tiếp theo sẽ xóa hẳn lớp này.`))return;
    setProperties(null);
-   if(id===active){layerViews.current[active]=view.current;setActive("root");setVisible(v=>v.includes("root")?v:[...v,"root"])}
+   const wasActive=id===active;
+   if(wasActive){layerViews.current[active]=view.current;setActive("root");setVisible(v=>v.includes("root")?v:[...v,"root"])}
    const handle=current.current[id];
    if(handle){const next={...current.current};delete next[id];current.current=next;setHandles(next);setVisible(v=>v.filter(x=>x!==id));await desktop.close(handle)}
-   await desktop.deleteLayer(rootHandle,id,true);
+   try{await desktop.deleteLayer(rootHandle,id,true)}
+   catch(e){
+    // The layer is still in the project: reopen and show what was closed for the delete.
+    if(handle&&await ensure(id).then(()=>true,()=>false)){setVisible(v=>v.includes(id)?v:[...v,id]);if(wasActive){view.current=layerViews.current[id]??view.current;setActive(id)}}
+    throw e;
+   }
    const drop=(s:ProjectState|undefined)=>s&&{...s,active:s.active===id?"root":s.active,layers:s.layers.filter(l=>l.id!==id)};
    setPresentation(drop);setSavedPresentation(drop);await reload();
  };
@@ -266,7 +279,7 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
    </div>;
 // Whole-layer input reads one bounded attribute page; the engine accepts at most 128 rows per side.
  const activeFeatures=async():Promise<ProcessingRef[]>=>{const handle=current.current[active];if(!handle)throw Error("Lớp đang làm việc chưa mở.");const page=await desktop.attributes(handle,"0",128,"");if(page.next)throw Error("Lớp vượt 128 đối tượng; hãy chọn từng đối tượng.");return page.rows.map(r=>({layer:active,feature:r.id}))};
- const processingPanel=presentation?<ProcessingPanel open backend={localProcessing(rootHandle,"gpkg",activeFeatures)} revision="gpkg" picked={pickedFeature?{layer:active,feature:pickedFeature}:undefined} onPreview={setProcessingPreview} onCommit={async id=>{await reload();try{await ensure(id);setVisible(v=>v.includes(id)?v:[...v,id])}catch{/* The layer stays listed when the open-layer limit is reached. */}}}/>:null;
+ const processingPanel=presentation?<ProcessingPanel open backend={localProcessing(rootHandle,processingRevision,activeFeatures)} revision={processingRevision} picked={pickedFeature?{layer:active,feature:pickedFeature}:undefined} onPreview={setProcessingPreview} onCommit={async id=>{await reload();try{await ensure(id);setVisible(v=>v.includes(id)?v:[...v,id])}catch{/* The layer stays listed when the open-layer limit is reached. */}}}/>:null;
  const photoPanel=presentation?<PhotoWorkspacePanel key={rootHandle} handle={rootHandle} selected={photoPreview} onSelect={setPhotoPreview} expanded={mode==="photo"} onActivity={setPhotoActivity} onLifecycle={api=>{photoLifecycle.current=api}}/>:null;
  const mapPanel=presentation&&handles[active]?<><nav className="studio-layer-tabs" aria-label="Lớp đang mở">{ordered.filter(id=>!!handles[id]).map(id=><button key={id} aria-pressed={id===active} disabled={busy||(mapActivity.busy||mapActivity.dirty)&&id!==active} onClick={()=>void run(()=>select(id))}>{id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id}</button>)}</nav><LocalWorkbench key={handles[active]} projectId={projectId} handle={handles[active]!} activeName={active==="root"?"Lớp mặc định":layers.find(l=>l.id===active)?.name??active} overlays={overlays} photoPreview={photoPreview?{handle:rootHandle,id:photoPreview}:undefined} attributeHost={attributeHost} toolbarHost={toolbarHost} onActivity={setMapActivity} onLifecycle={api=>{mapLifecycle.current=api}} onStatus={onStatus} initialView={view.current} onView={v=>{view.current=v;layerViews.current[active]=v}} onSelect={setPickedFeature} preview={processingPreview} layerStyle={styleFor(active)} symbology={symbology} jumpTo={jumpTo} layerOrder={ordered.map(id=>id===active?"active":handles[id]).filter((id):id is string=>!!id)}/></>:<p role="status">Đang mở bản đồ…</p>;
  return <StudioPanels.Provider value={{layers:layerPanel,map:mapPanel,photo:photoPanel,processing:processingPanel,attributeRef:setAttributeHost}}><div className="studio-project-frame"><div className="studio-toolstrip"><div className="studio-global-toolbar" ref={setToolbarHost}/><div className="studio-panel-shortcuts"><button onClick={()=>workbenchApi.current?.getPanel("layers")?.api.setActive()}>Lớp</button><button onClick={()=>workbenchApi.current?.getPanel("inspector")?.api.setActive()}>Flycam</button><button onClick={showAttributes}>Bảng thuộc tính</button><div ref={setControlsHost}/></div></div><Workbench scope={{account:"local",project:projectId,workspace:"studio-qgis-v2"}} panels={panels} visiblePanels={defaultPanels} preset="studio" locale="vi" compact controlsHost={controlsHost} locked={mapActivity.busy||photoActivity.busy||busy} canReset={()=>!mapActivity.busy&&!photoActivity.busy&&!busy} onReady={api=>{workbenchApi.current=api;api.getPanel(mode==="photo"?"inspector":"layers")?.api.setActive()}}/></div></StudioPanels.Provider>;

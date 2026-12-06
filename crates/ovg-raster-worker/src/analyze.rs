@@ -6,7 +6,7 @@ use super::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use gdal::{
-    raster::{Buffer, ColorInterpretation, RasterCreationOptions},
+    raster::{Buffer, ColorInterpretation, GdalDataType, RasterCreationOptions},
     spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef},
     Dataset, DriverManager,
 };
@@ -336,22 +336,19 @@ fn preview_bounds(source: &Dataset) -> Result<[f64; 4]> {
     Ok(bounds)
 }
 
-// One native GDAL Warp adapter for preview, resample, mosaic and tiles.
-// All options are constructed by the caller from validated scalar values.
+// One native GDAL Warp adapter for preview, resample, mosaic, reproject and tiles.
+// All options are constructed by the caller from validated scalar values. Source NoData, masks
+// and alpha bands mark empty cells. The result is a MEM Float32 grid with NoData -9999, or with
+// `native` a tiled GTiff written there that keeps every band's type and NoData.
 fn warp_grid(
     sources: &[&Dataset],
     bounds: [f64; 4],
     size: (usize, usize),
     target: &str,
     resampling: &str,
+    native: Option<&Path>,
 ) -> Result<Dataset> {
-    let mut args = vec![
-        "-of".into(),
-        "MEM".into(),
-        "-t_srs".into(),
-        target.to_owned(),
-        "-te".into(),
-    ];
+    let mut args = vec!["-t_srs".into(), target.to_owned(), "-te".into()];
     args.extend(bounds.map(|x| x.to_string()));
     args.extend([
         "-ts".into(),
@@ -359,11 +356,30 @@ fn warp_grid(
         size.1.to_string(),
         "-r".into(),
         resampling.to_owned(),
-        "-srcnodata".into(),
-        "-9999".into(),
-        "-dstnodata".into(),
-        "-9999".into(),
     ]);
+    let output = match native {
+        None => "-of MEM -ot Float32 -dstnodata -9999",
+        Some(_) => {
+            // Cells outside the warped footprint must stay empty even without source NoData.
+            let band = sources[0].rasterband(1)?;
+            if band.no_data_value().is_some() {
+                "-of GTiff -co TILED=YES -co COMPRESS=DEFLATE"
+            } else if matches!(band.band_type(), GdalDataType::UInt8 | GdalDataType::UInt16) {
+                // GDAL reads an 8 or 16-bit alpha band as the mask of the other bands.
+                "-of GTiff -co TILED=YES -co COMPRESS=DEFLATE -dstalpha"
+            } else {
+                // shortcut: Int8 and 32/64-bit unsigned bands without NoData clamp -9999,
+                // give them an alpha band when such rasters appear.
+                "-of GTiff -co TILED=YES -co COMPRESS=DEFLATE -dstnodata -9999"
+            }
+        }
+    };
+    args.extend(output.split(' ').map(str::to_owned));
+    let dest = CString::new(
+        native
+            .map_or(Some(""), Path::to_str)
+            .ok_or("Invalid raster workspace")?,
+    )?;
     let args = args
         .into_iter()
         .map(CString::new)
@@ -382,7 +398,7 @@ fn warp_grid(
         }
         let mut usage = 0;
         let raw = gdal_sys::GDALWarp(
-            c"".as_ptr(),
+            dest.as_ptr(),
             ptr::null_mut(),
             src.len() as i32,
             src.as_mut_ptr(),
@@ -408,6 +424,7 @@ fn preview_grid(source: &Dataset, bounds: [f64; 4]) -> Result<Dataset> {
         (PREVIEW_SIDE, PREVIEW_SIDE),
         "EPSG:3857",
         "near",
+        None,
     )
     .map_err(|_| "Cannot render raster preview".into())
 }
