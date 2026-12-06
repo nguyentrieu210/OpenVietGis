@@ -1057,7 +1057,7 @@ impl EditScope<'_> {
             .await
             .map_err(db_error)?;
         let truncated = rows.len() > AUDIT_MAX_FEATURES as usize;
-        let now = expr::now_rfc3339(Timestamp::now().into());
+        let now = expr::now_rfc3339(Timestamp::now());
         let mut items = Vec::new();
         for row in rows.iter().take(AUDIT_MAX_FEATURES as usize) {
             let feature_id: String = get(row, "feature_id")?;

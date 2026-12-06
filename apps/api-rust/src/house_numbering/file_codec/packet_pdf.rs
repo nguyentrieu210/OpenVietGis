@@ -3,7 +3,7 @@ pub(super) mod document;
 pub(super) mod plates;
 use super::export::{invalid_record, too_large};
 use crate::cartography::renderer::{noto_sans, NOTO_SANS_BYTES};
-use ovg_core::timestamp::{SecondsFormat, Timestamp};
+use ovg_core::timestamp::{Duration, SecondsFormat, Timestamp};
 use ovg_core::AppError;
 use pdf_writer::types::{CidFontType, FontFlags, SystemInfo, TextRenderingMode, UnicodeCmap};
 use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref, Str, TextStr};
@@ -280,8 +280,8 @@ pub(super) fn decision(request: &Value, limit: usize) -> Result<Vec<u8>, AppErro
         "DỰ THẢO QUYẾT ĐỊNH CẤP SỐ NHÀ",
         "DỰ THẢO – CHƯA KÝ – KHÔNG CÓ GIÁ TRỊ PHÁP LÝ",
     )?;
-    // shortcut: the server clock's date in UTC, as Local gave with no TZ set; use Vietnam time if drafts get dated wrong before 07:00.
-    let now = Timestamp::now().to_rfc3339_opts(SecondsFormat::Secs, true); // YYYY-MM-DDTHH:MM:SSZ
+    // The draft is dated in Vietnam time (UTC+7, no daylight saving), whatever the server's TZ.
+    let now = (Timestamp::now() + Duration::hours(7)).to_rfc3339_opts(SecondsFormat::Secs, true); // YYYY-MM-DDTHH:MM:SSZ
     let date = format!(
         "Ngày soạn mẫu: {}/{}/{}",
         &now[8..10],

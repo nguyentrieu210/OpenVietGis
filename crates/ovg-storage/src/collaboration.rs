@@ -1,6 +1,6 @@
 //! Project activity history: committed edits merged with review events, keyset paged.
 
-use ovg_core::timestamp::{Duration, Timestamp};
+use ovg_core::timestamp::Timestamp;
 use ovg_core::AppError;
 use serde_json::{json, Value};
 use sqlx::postgres::{PgListener, PgPool};
@@ -221,6 +221,8 @@ fn unavailable(error: sqlx::Error) -> AppError {
 
 #[cfg(test)]
 mod tests {
+    use ovg_core::timestamp::Duration;
+
     use super::*;
 
     #[test]

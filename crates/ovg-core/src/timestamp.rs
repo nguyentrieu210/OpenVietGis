@@ -423,10 +423,10 @@ fn strptime(mut s: &str, fmt: &str) -> Option<Fields> {
                 s = &fraction[digits..];
             }
         } else if let Some(after) = rest.strip_prefix('%') {
-            let spec = *after.as_bytes().first()?;
-            rest = &after[1..];
+            let spec = after.chars().next()?;
+            rest = &after[spec.len_utf8()..];
             s = s.trim_start();
-            let width = if spec == b'Y' { 4 } else { 2 };
+            let width = if spec == 'Y' { 4 } else { 2 };
             let digits = s.bytes().take(width).take_while(u8::is_ascii_digit).count();
             if digits == 0 {
                 return None;
@@ -434,12 +434,12 @@ fn strptime(mut s: &str, fmt: &str) -> Option<Fields> {
             let value: u32 = s[..digits].parse().ok()?;
             s = &s[digits..];
             match spec {
-                b'Y' => f.year = Some(i32::try_from(value).ok()?),
-                b'm' => f.month = Some(value),
-                b'd' => f.day = Some(value),
-                b'H' => f.hour = Some(value),
-                b'M' => f.minute = Some(value),
-                b'S' => f.second = Some(value),
+                'Y' => f.year = Some(i32::try_from(value).ok()?),
+                'm' => f.month = Some(value),
+                'd' => f.day = Some(value),
+                'H' => f.hour = Some(value),
+                'M' => f.minute = Some(value),
+                'S' => f.second = Some(value),
                 _ => return None,
             }
         } else if c.is_whitespace() {
@@ -791,6 +791,8 @@ mod tests {
             ("0000-01-01", "%Y-%m-%d"),
             ("2026-12-06x", "%Y-%m-%d"),
             ("", "%Y-%m-%d"),
+            ("2026", "%é"),
+            ("2026", "%"),
         ];
         for (s, fmt) in date_inputs {
             assert_eq!(

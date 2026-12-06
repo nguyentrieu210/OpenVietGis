@@ -1679,7 +1679,7 @@ impl<'a> EditScope<'a> {
             }
         }
         if let Some(rules) = rules.as_ref().filter(|r| !r.is_empty()) {
-            let at = ovg_core::expr::now_rfc3339(now.into());
+            let at = ovg_core::expr::now_rfc3339(now);
             self.enforce_rules(rules, &mut prepared, &fields, &at)
                 .await?;
             // Calculated values are part of the content the revision fingerprints.
