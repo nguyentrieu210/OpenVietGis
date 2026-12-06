@@ -172,7 +172,7 @@ async fn create_job(
         return Ok((StatusCode::CREATED, Json(submitted.wire)));
     }
 
-    let executed = execute_job_bounded(&state, &actor, &organization, &project, job_id).await?;
+    let executed = execute_job_bounded(&state, actor, &organization, &project, job_id).await?;
     Ok((StatusCode::CREATED, Json(executed)))
 }
 
@@ -248,36 +248,66 @@ async fn retry_job(
     }
     scope.commit().await?;
 
-    let executed = execute_job_bounded(&state, &actor, &organization, &project, job_id).await?;
+    let executed = execute_job_bounded(&state, actor, &organization, &project, job_id).await?;
     Ok(Json(executed))
 }
 
 /// Claim, run and publish in two short transactions: no job row or input source stays locked
-/// while the CPU work runs, so cancel, retry, editing and other requests are not blocked by it.
+/// while the CPU work runs, so cancelling the job or editing its inputs is not blocked by it.
 async fn execute_job_bounded(
     state: &AppState,
-    actor: &Actor,
+    actor: Actor,
     organization: &str,
     project: &str,
     job_id: Uuid,
 ) -> Result<Value, Failure> {
-    let mut scope = edit_scope(state, actor, organization, project).await?;
+    let mut scope = edit_scope(state, &actor, organization, project).await?;
     let claimed = processing_jobs::lock_and_prepare_execution(&mut scope, job_id).await?;
     scope.commit().await?;
     let inputs = match claimed {
         ExecutionLockState::Terminal(wire) => return Ok(wire),
         ExecutionLockState::Ready(inputs) => inputs,
     };
-    let outcome = run_cpu(state, &inputs).await;
+    // The claim is committed. Finish in a task of its own, so a dropped request (client gone,
+    // request timeout) cannot leave the job running with nothing working on it.
+    let state = state.clone();
+    let (organization, project) = (organization.to_owned(), project.to_owned());
+    tokio::spawn(async move {
+        let outcome = run_cpu(&state, &inputs).await;
+        let finished = finish(&state, &actor, &organization, &project, &inputs, outcome).await;
+        if finished.is_err() {
+            // Best effort: record a failure rather than leave the claim to expire.
+            let lost = Err((
+                "PROCESSING_FAILED".to_owned(),
+                "the job result could not be recorded".to_owned(),
+            ));
+            let _ = finish(&state, &actor, &organization, &project, &inputs, lost).await;
+        }
+        finished
+    })
+    .await
+    .map_err(|_| EditError::Internal("processing task ended unexpectedly".into()))?
+}
 
+/// Publish or fail a claimed job, unless a cancel or retry has replaced the claim.
+async fn finish(
+    state: &AppState,
+    actor: &Actor,
+    organization: &str,
+    project: &str,
+    inputs: &processing_jobs::ExecutionInputs,
+    outcome: Result<processing_jobs::CpuValidatedOutput, (String, String)>,
+) -> Result<Value, Failure> {
     let mut scope = edit_scope(state, actor, organization, project).await?;
-    if let Some(current) = processing_jobs::reclaim_execution(&mut scope, &inputs).await? {
+    if let Some(current) = processing_jobs::reclaim_execution(&mut scope, inputs).await? {
         scope.commit().await?;
         return Ok(current);
     }
     let wire = match outcome {
-        Ok(output) => processing_jobs::publish_execution(&mut scope, &inputs, &output).await?,
-        Err((code, msg)) => processing_jobs::fail_job(&mut scope, job_id, &code, &msg).await?,
+        Ok(output) => processing_jobs::publish_execution(&mut scope, inputs, &output).await?,
+        Err((code, msg)) => {
+            processing_jobs::fail_job(&mut scope, inputs.job_id, &code, &msg).await?
+        }
     };
     scope.commit().await?;
     Ok(wire)

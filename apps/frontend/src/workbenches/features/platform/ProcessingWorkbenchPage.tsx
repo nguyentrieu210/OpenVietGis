@@ -299,7 +299,7 @@ export function ProcessingWorkbenchPanel({organizationId, projectId, algorithm: 
                   <td>{j.feature_count ?? "—"}</td>
                   <td>{j.engine_version}<br/><small>EPSG:{j.output_crs}</small>{j.error_message&&<p role="alert">{j.error_message}</p>}</td>
                   <td>
-                    {j.status === "queued" && (
+                    {(j.status === "queued" || j.status === "running") && (
                       <button
                         type="button"
                         className="ovg-btn ovg-btn-secondary"

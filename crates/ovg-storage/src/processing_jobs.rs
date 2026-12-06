@@ -88,9 +88,10 @@ fn now_micros() -> Timestamp {
     Timestamp::now().trunc_subsecs(6)
 }
 
-/// How long a `running` claim protects a job from a second execution. The executor times work
-/// out after a minute, so an older claim belongs to a request that died before it finished.
-const CLAIM_LEASE_MINUTES: i64 = 10;
+/// How long a `running` claim protects a job from a second execution. The default executor
+/// queues 16 jobs, runs 2 at a time and times each out after a minute, so a claimed job finishes
+/// within about 8 minutes; an older claim belongs to an API process that died first.
+const CLAIM_LEASE_MINUTES: i64 = 15;
 
 /// Whether another request is still running this job (see [`CLAIM_LEASE_MINUTES`]).
 fn claim_is_live(row: &PgRow, status: &str) -> Result<bool, EditError> {
@@ -2928,6 +2929,12 @@ pub async fn reclaim_execution(
     scope: &mut EditScope<'_>,
     inputs: &ExecutionInputs,
 ) -> Result<Option<Value>, EditError> {
+    // The claim's transaction set this too; publishing runs in a new one.
+    sqlx::query("SELECT set_config('statement_timeout', $1, true)")
+        .bind(PROCESSING_STATEMENT_TIMEOUT)
+        .execute(&mut **scope.tx_mut())
+        .await
+        .map_err(edit_db_error)?;
     let row = sqlx::query(
         "SELECT * FROM processing.jobs
          WHERE organization_id = $1 AND project_id = $2 AND id = $3
