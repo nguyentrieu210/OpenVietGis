@@ -222,6 +222,58 @@ fn map_edits_keep_untouched_vertices_and_undo_exactly() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
+fn line(points: &[(f64, f64)]) -> Vec<u8> {
+    let mut w = vec![1, 2, 0, 0, 0];
+    w.extend((points.len() as u32).to_le_bytes());
+    for (x, y) in points {
+        w.extend(x.to_le_bytes());
+        w.extend(y.to_le_bytes());
+    }
+    w
+}
+fn line_coords(wkb: &[u8]) -> Vec<(f64, f64)> {
+    let f = |i: usize| f64::from_le_bytes(wkb[i..i + 8].try_into().unwrap());
+    (0..u32::from_le_bytes(wkb[5..9].try_into().unwrap()) as usize)
+        .map(|i| (f(9 + 16 * i), f(17 + 16 * i)))
+        .collect()
+}
+
+#[test]
+fn queries_read_past_index_false_positives() {
+    let d = dir();
+    let s = LocalStore::create(&d.join("l.gpkg"), QUOTA, 5897).unwrap();
+    // Twenty points about 5 m east of the box come first: inside the padded index box only.
+    let point = |x: f64, y: f64| {
+        let (x, y) = to(5897, (x, y));
+        vec![1, 1, 0, 0, 0].into_iter().chain(x.to_le_bytes()).chain(y.to_le_bytes()).collect::<Vec<u8>>()
+    };
+    for _ in 0..20 {
+        insert(&s, point(105.85105, 21.0305)).unwrap();
+    }
+    let inside = insert(&s, point(105.8505, 21.0305)).unwrap();
+    let rows = s.query([105.85, 21.03, 105.851, 21.031], 0, 5).unwrap();
+    assert_eq!(rows.iter().map(|(_, f)| f.feature_id).collect::<Vec<_>>(), vec![inside]);
+    assert!(s.query([105.85, 21.03, 105.851, 21.031], rows[0].0, 1).unwrap().is_empty());
+    assert_eq!(s.query([105.85, 21.03, 105.8512, 21.031], 0, 30).unwrap().len(), 21);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn split_and_merge_on_a_projected_layer_keep_stored_vertices() {
+    let d = dir();
+    let s = LocalStore::create(&d.join("l.gpkg"), QUOTA, 5897).unwrap();
+    let road: Vec<_> = [(105.85, 21.03), (105.851, 21.031), (105.852, 21.03)].iter().map(|&p| to(5897, p)).collect();
+    let id = insert(&s, line(&road)).unwrap();
+    let child = s.split_feature(id, 1, 1).unwrap();
+    let rows = s.page_native(0, 10).unwrap();
+    let part = |f: Uuid| line_coords(&rows.iter().find(|(_, r)| r.feature_id == f).unwrap().1.wkb);
+    assert_eq!((part(id), part(child)), (road[..2].to_vec(), road[1..].to_vec()));
+    s.merge_features(id, 2, child, 1).unwrap();
+    let rows = s.page_native(0, 10).unwrap();
+    assert_eq!((rows.len(), line_coords(&rows[0].1.wkb)), (1, road));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
 /// SC-009: writes the VN-2000 layer file that the release before SPEC 101 must refuse.
 /// Run by CI with `--ignored` and OVG_SC009_FIXTURE set; see tests/pre101/sc009.rs.
 #[test]

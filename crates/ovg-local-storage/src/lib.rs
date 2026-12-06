@@ -95,8 +95,10 @@ fn native_envelope(srid:u32,b:[f64;4])->Result<Option<[f64;4]>,Error>{
             e=[e[0].min(p.x),e[1].min(p.y),e[2].max(p.x),e[3].max(p.y)];
         }
     }
-    // Covers MARGIN (~550 m or 0.005°) plus the sag of sampled edges.
-    let pad=if srid==4756 {0.01} else {1000.};
+    // Covers the sag of sampled edges (1 %) and float noise, plus MARGIN (~550 m or 0.005°)
+    // when the box was clamped to the route area.
+    let clamped=[x0,y0,x1,y1]!=b;
+    let pad=match (srid==4756,clamped) {(true,true)=>0.01,(true,false)=>1e-4,(false,true)=>1000.,(false,false)=>10.};
     let (px,py)=((e[2]-e[0])*0.01+pad,(e[3]-e[1])*0.01+pad);
     Ok(Some([e[0]-px,e[1]-py,e[2]+px,e[3]+py]))
 }
@@ -268,19 +270,25 @@ impl LocalStore {
         if !bbox.iter().all(|n|n.is_finite())||minx>maxx||miny>maxy||after_fid<0||limit==0||limit>4096{return Err(Error::Invalid);}
         let Some([nminx,nminy,nmaxx,nmaxy])=native_envelope(self.srid,bbox)? else{return Ok(Vec::new())};
         let mut stmt=db.prepare("SELECT f.fid,f.stable_id,f.revision,f.geom,f.attributes FROM rtree_features_geom r JOIN features f ON f.fid=r.id WHERE r.maxx>=?1 AND r.minx<=?2 AND r.maxy>=?3 AND r.miny<=?4 AND f.fid>?5 AND ST_MaxX(f.geom)>=?1 AND ST_MinX(f.geom)<=?2 AND ST_MaxY(f.geom)>=?3 AND ST_MinY(f.geom)<=?4 ORDER BY f.fid LIMIT ?6")?;
-        let mut rows=stmt.query(params![nminx,nmaxx,nminy,nmaxy,after_fid,limit])?;
-        let mut out=Vec::new();let mut bytes=0usize;
-        while let Some(row)=rows.next()?{
-            let blob:Vec<u8>=row.get(3)?;let attr:String=row.get(4)?;
-            if bytes+blob.len()+attr.len()>4*1024*1024 {if out.is_empty(){return Err(Error::Limit);}break;}
-            let (wkb,b)=if self.srid==4326{let wkb=unpack(4326,&blob)?.to_vec();let b=parse_geometry(4326,&wkb)?.1;(wkb,b)}
-                else{let wkb=to_wgs84(self.srid,unpack(self.srid,&blob)?)?;let b=wkb_bbox(&wkb)?;(wkb,b)};
-            // SQLite RTree outward float rounding may return false positives.
-            if b.max_x<minx||b.min_x>maxx||b.max_y<miny||b.min_y>maxy{continue;}
-            bytes+=blob.len()+attr.len();
-            out.push((row.get(0)?,Feature{feature_id:Uuid::parse_str(&row.get::<_,String>(1)?).map_err(|_|Error::Invalid)?,revision:row.get(2)?,wkb,attributes:serde_json::from_str(&attr).map_err(|_|Error::Invalid)?}));
+        let mut out=Vec::new();let mut bytes=0usize;let mut cursor=after_fid;
+        // The index box is wider than the request (RTree float rounding; the native envelope of
+        // another CRS). Read on in fid order until `limit` rows pass the exact WGS 84 test, so a
+        // short page always means the end and a one-row probe never misses a later feature.
+        loop{
+            let mut rows=stmt.query(params![nminx,nmaxx,nminy,nmaxy,cursor,limit])?;let mut seen=0u32;
+            while let Some(row)=rows.next()?{
+                seen+=1;cursor=row.get(0)?;
+                let blob:Vec<u8>=row.get(3)?;let attr:String=row.get(4)?;
+                if bytes+blob.len()+attr.len()>4*1024*1024 {if out.is_empty(){return Err(Error::Limit);}return Ok(out);}
+                let (wkb,b)=if self.srid==4326{let wkb=unpack(4326,&blob)?.to_vec();let b=parse_geometry(4326,&wkb)?.1;(wkb,b)}
+                    else{let wkb=to_wgs84(self.srid,unpack(self.srid,&blob)?)?;let b=wkb_bbox(&wkb)?;(wkb,b)};
+                if b.max_x<minx||b.min_x>maxx||b.max_y<miny||b.min_y>maxy{continue;}
+                bytes+=blob.len()+attr.len();
+                out.push((cursor,Feature{feature_id:Uuid::parse_str(&row.get::<_,String>(1)?).map_err(|_|Error::Invalid)?,revision:row.get(2)?,wkb,attributes:serde_json::from_str(&attr).map_err(|_|Error::Invalid)?}));
+                if out.len()==limit as usize{return Ok(out);}
+            }
+            if seen<limit{return Ok(out);}
         }
-        Ok(out)
     }
     /// Whole-layer page in fid order, geometry in the store CRS, for streaming copies
     /// such as Reproject (SPEC 101 FR-009).

@@ -679,19 +679,22 @@ impl Host {
         use std::io::Write;
         if path.exists(){return Err("DESTINATION_EXISTS")}
         let name=path.file_stem().and_then(|s|s.to_str()).ok_or("INVALID_STORAGE")?;
-        let bytes=self.read(handle,|w|{
-            let mut features=Vec::new();let mut after=0;
-            loop{
-                let page=w._store.page_native(after,REPROJECT_PAGE).map_err(store_err)?;
-                let Some(last)=page.last().map(|r|r.0) else{break};
-                for (_,f) in page{
-                    if features.len()>=ovg_formats::MAX_FEATURES{return Err("RESOURCE_LIMIT")}
-                    features.push(ovg_formats::Feature{geometry:ovg_formats::Geometry::from_wkb(&f.wkb).ok_or("INVALID_GEOMETRY")?,properties:f.attributes.as_object().cloned().unwrap_or_default()});
-                }
-                after=last;
+        // Short host locks per page, as Reproject does; an edit in between refuses the export.
+        let (marker,srid)=self.read(handle,|w|Ok((w._store.change_marker().map_err(store_err)?,w._store.srid())))?;
+        let mut features=Vec::new();let mut after=0;
+        loop{
+            let page=self.read(handle,|w|{
+                if w._store.change_marker().map_err(store_err)?!=marker{return Err("SOURCE_CHANGED")}
+                w._store.page_native(after,REPROJECT_PAGE).map_err(store_err)
+            })?;
+            let Some(last)=page.last().map(|r|r.0) else{break};
+            for (_,f) in page{
+                if features.len()>=ovg_formats::MAX_FEATURES{return Err("RESOURCE_LIMIT")}
+                features.push(ovg_formats::Feature{geometry:ovg_formats::Geometry::from_wkb(&f.wkb).ok_or("INVALID_GEOMETRY")?,properties:f.attributes.as_object().cloned().unwrap_or_default()});
             }
-            ovg_formats::write(ovg_formats::Format::ShapefileZip,name,&features,i32::try_from(w._store.srid()).map_err(|_|"UNSUPPORTED_CRS")?).map_err(|e|e.code)
-        })?;
+            after=last;
+        }
+        let bytes=ovg_formats::write(ovg_formats::Format::ShapefileZip,name,&features,i32::try_from(srid).map_err(|_|"UNSUPPORTED_CRS")?).map_err(|e|e.code)?;
         let mut stage=tempfile::NamedTempFile::new_in(path.parent().ok_or("INVALID_STORAGE")?).map_err(|_|"STORAGE_UNAVAILABLE")?;
         stage.write_all(&bytes).and_then(|_|stage.as_file().sync_all()).map_err(|_|"STORAGE_UNAVAILABLE")?;
         stage.persist_noclobber(path).map_err(|_|"DESTINATION_UNAVAILABLE")?;
