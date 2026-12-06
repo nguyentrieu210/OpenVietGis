@@ -228,6 +228,24 @@ test('phone width collapses side docks to edge strips, restores them when widene
  expect(layers.x).toBeLessThan(mapBox.x);expect(inspector.x).toBeGreaterThan(mapBox.x);
  await expect(map).toHaveAttribute('data-mount',mount!);await expect(map.getByRole('button',{name:'Edit 1'})).toBeVisible();
 });
+test('a locked phone viewport never overwrites the saved wide layout',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});
+ await page.goto('/?workbench');
+ const key=layoutKey({account:'a',project:'p1',workspace:'gis'});
+ await expect.poll(()=>page.evaluate(k=>localStorage.getItem(k),key)).not.toBeNull();
+ await page.getByRole('button',{name:'Lock layout'}).click();
+ const saved=await page.evaluate(k=>localStorage.getItem(k),key);
+
+ await page.setViewportSize({width:390,height:800});
+ await expect(page.getByTestId('map-panel')).toBeVisible();
+ await page.waitForTimeout(500);
+ expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe(saved);
+
+ await page.reload();
+ await expect(page.getByRole('button',{name:'Unlock layout'})).toBeVisible();
+ await page.waitForTimeout(500);
+ expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe(saved);
+});
 test('opening directly at phone width keeps the wide layout for the next wide session',async({page})=>{
  await page.setViewportSize({width:390,height:800});await page.goto('/?workbench');
  await expect(page.getByTestId('map-panel')).toBeVisible();await expect(page.locator('.dv-edge-group')).toHaveCount(2);

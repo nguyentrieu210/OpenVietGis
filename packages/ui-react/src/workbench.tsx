@@ -349,7 +349,7 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  const narrowed=useRef<NarrowedDocks>(new Map()),narrowMode=useRef(false),seen=useRef(new Set<string>());
  // A layout loaded from JSON or reset replaces the one the narrow state was derived from.
  const forgetNarrow=(a:DockviewApi)=>{narrowMode.current=false;narrowed.current.clear();seen.current.clear();wideLayouts.delete(a)};
- const persist=(a:DockviewApi)=>{if(windowFlight.current||a.getPopouts().length||hidden.current.size||narrowMode.current)return;live.current.onSettledLayout?.(a);if(!persistLayout||fixedState.current)return;try{const saved=saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
+ const persist=(a:DockviewApi)=>{if(windowFlight.current||a.getPopouts().length||hidden.current.size||narrowMode.current||(bodyRef.current&&bodyRef.current.clientWidth<NARROW_WORKBENCH_WIDTH))return;live.current.onSettledLayout?.(a);if(!persistLayout||fixedState.current)return;try{const saved=saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
  // Constraints and persistence run after the gesture/host resize settles, never
  // while Dockview is applying a pointer delta. A constraint cannot schedule itself.
  const settle=(a:DockviewApi)=>{clearTimeout(timer.current);timer.current=setTimeout(()=>{const host=bodyRef.current;if(!host||dragging.current||sizing.current||!host.clientWidth||!host.clientHeight)return;sizing.current=true;try{
@@ -357,11 +357,19 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
   // A lock blocks narrowing, never the way back to the user's wide layout.
   if(!fixedState.current&&!fixedDockOrder){
    const narrow=host.clientWidth<NARROW_WORKBENCH_WIDTH,drawer=narrowDrawerWidth(host.clientWidth),free=!liveLock.current;
-   if(!narrow&&narrowMode.current){narrowMode.current=false;wideLayouts.delete(a);seen.current.clear();restoreSideDocks(a,narrowed.current)}
-   else if(narrow&&free&&!narrowMode.current){narrowMode.current=true;wideLayouts.set(a,a.toJSON());collapseSideDocks(a,live.current.panels,narrowed.current,drawer);seen.current=new Set(a.panels.map(p=>p.id))}
+   if(narrow&&!wideLayouts.has(a))wideLayouts.set(a,a.toJSON());
+   if(!narrow){
+    wideLayouts.delete(a);
+    if(narrowMode.current){
+     narrowMode.current=false;
+     seen.current.clear();
+     restoreSideDocks(a,narrowed.current);
+    }
+   }
+   else if(free&&!narrowMode.current){narrowMode.current=true;collapseSideDocks(a,live.current.panels,narrowed.current,drawer);seen.current=new Set(a.panels.map(p=>p.id))}
    // A tool opened on a phone (added, or a hidden managed group shown) becomes an open drawer
    // instead of squeezing the map.
-   else if(narrow&&free){
+   else if(free){
     const map=a.getPanel('map')?.group;
     const opened=new Set(a.groups.filter(g=>g!==map&&g.api.location.type==='grid'&&g.api.isVisible).flatMap(g=>g.panels.map(p=>p.id)).filter(id=>!seen.current.has(id)));
     if(opened.size)collapseSideDocks(a,live.current.panels,narrowed.current,drawer,opened);
@@ -421,7 +429,7 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  useEffect(()=>()=>{clearTimeout(timer.current);for(const d of disposables.current)d.dispose();disposables.current=[]},[]);
  // Dockview's renderer overlays must be laid out when the host shrinks as well as grows.
  useEffect(()=>{const host=bodyRef.current;if(!api||!host)return;let frame=0,lastWidth=-1,lastHeight=-1;
-  const resize=()=>{if(frame)return;frame=requestAnimationFrame(()=>{frame=0;const w=host.clientWidth,h=host.clientHeight;if(!w||!h||(w===lastWidth&&h===lastHeight))return;lastWidth=w;lastHeight=h;api.layout(w,h);settle(api)})};
+  const resize=()=>{if(frame)return;frame=requestAnimationFrame(()=>{frame=0;const w=host.clientWidth,h=host.clientHeight;if(!w||!h||(w===lastWidth&&h===lastHeight))return;if(!fixedState.current&&!fixedDockOrder&&lastWidth>=NARROW_WORKBENCH_WIDTH&&w<NARROW_WORKBENCH_WIDTH&&!wideLayouts.has(api))wideLayouts.set(api,api.toJSON());lastWidth=w;lastHeight=h;api.layout(w,h);settle(api)})};
   const start=(e:PointerEvent)=>{if(e.button!==0||!(e.target instanceof Element)||!e.target.closest('.dv-sash'))return;if(liveLock.current){e.preventDefault();e.stopImmediatePropagation();return}dragging.current=true;dragAxis.current=e.target.closest('.dv-split-view-container')?.classList.contains('dv-horizontal')?'width':'height';clearTimeout(timer.current)};
   const finish=()=>{
    if(!dragging.current)return;
