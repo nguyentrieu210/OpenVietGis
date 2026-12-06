@@ -48,10 +48,10 @@ impl Drop for Guard {
         }
     }
 }
-// shortcut: own slot, so a model job may overlap a photo_workspace job; the UI blocks both, share the slot if the host ever runs them headless.
+// shortcut: own slot; a model job refuses to start beside a photo_workspace job, but those jobs do not check this slot (the UI blocks them), share one slot if the host ever runs them headless.
 fn acquire(handle: Uuid, id: Uuid) -> Result<Guard, &'static str> {
     let mut s = active().lock().map_err(|_| "SESSION_FAILED")?;
-    if s.is_some() {
+    if s.is_some() || photo_workspace::job_running() {
         return Err("PHOTO_JOB_BUSY");
     }
     let job = Arc::new(Job {
@@ -93,21 +93,42 @@ fn code(e: model3d::Error) -> &'static str {
         }
     }
 }
-fn uuid_entries(base: &Path) -> Result<Vec<Uuid>, &'static str> {
+/// Published model ids; only model folders count. With `sweep` the caller
+/// holds the job slot, so `.model-*` staging and `.delete-*` trash belong to
+/// no running job: a crash or a failed delete left them, and they are removed.
+fn uuid_entries(base: &Path, sweep: bool) -> Result<Vec<Uuid>, &'static str> {
     let mut out = Vec::new();
-    for (i, e) in fs::read_dir(base)
-        .map_err(|_| "STORAGE_UNAVAILABLE")?
-        .enumerate()
-    {
-        if i >= 32 {
-            return Err("PHOTO_MODEL_LIMIT");
-        }
+    for e in fs::read_dir(base).map_err(|_| "STORAGE_UNAVAILABLE")? {
         let e = e.map_err(|_| "STORAGE_UNAVAILABLE")?;
-        if let Some(id) = e.file_name().to_str().and_then(|n| Uuid::parse_str(n).ok()) {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if let Ok(id) = Uuid::parse_str(&name) {
+            if out.len() >= 32 {
+                return Err("PHOTO_MODEL_LIMIT");
+            }
             out.push(id);
+        } else if sweep && (name.starts_with(".model-") || name.starts_with(".delete-")) {
+            // Best effort: a folder still locked is retried by the next job.
+            let _ = fs::remove_dir_all(e.path());
         }
     }
     Ok(out)
+}
+/// Models folder with room for one more model; the caller holds the job slot.
+fn room(project: &Path) -> Result<PathBuf, &'static str> {
+    let base = project.join(MODELS);
+    fs::create_dir_all(&base).map_err(|_| "STORAGE_UNAVAILABLE")?;
+    if !fs::symlink_metadata(&base)
+        .map_err(|_| "STORAGE_UNAVAILABLE")?
+        .file_type()
+        .is_dir()
+    {
+        return Err("INVALID_PHOTO_ROOT");
+    }
+    if uuid_entries(&base, true)?.len() >= MAX_MODELS {
+        return Err("PHOTO_MODEL_LIMIT");
+    }
+    Ok(base)
 }
 fn open_model(project: &Path, id: Uuid) -> Result<(PathBuf, Receipt), &'static str> {
     let base = project.join(MODELS);
@@ -131,18 +152,7 @@ fn publish(
     stop: &dyn Fn() -> bool,
     make: impl FnOnce(&Path) -> Result<Receipt, model3d::Error>,
 ) -> Result<Receipt, &'static str> {
-    let base = project.join(MODELS);
-    fs::create_dir_all(&base).map_err(|_| "STORAGE_UNAVAILABLE")?;
-    if !fs::symlink_metadata(&base)
-        .map_err(|_| "STORAGE_UNAVAILABLE")?
-        .file_type()
-        .is_dir()
-    {
-        return Err("INVALID_PHOTO_ROOT");
-    }
-    if uuid_entries(&base)?.len() >= MAX_MODELS {
-        return Err("PHOTO_MODEL_LIMIT");
-    }
+    let base = room(project)?;
     let dest = base.join(id.to_string());
     if dest.exists() {
         return Err("PHOTO_JOB_EXISTS");
@@ -222,6 +232,8 @@ pub async fn desktop_photo_model_build(
         let guard = acquire(handle, id)?;
         let job = &guard.0;
         let stop = || job.cancel.load(Ordering::Acquire) || h.generation(handle).is_err();
+        // Refuse a full library before hashing the DSM and qualifying GCPs.
+        room(&project)?;
         let src = photo_workspace::model_source(&project, product_id, &job.cancel)?;
         if stop() {
             return Err("CANCELLED");
@@ -291,15 +303,20 @@ pub async fn desktop_photo_models(
             _ => return Err("INVALID_PHOTO_ROOT"),
         }
         let mut out = Vec::new();
-        for id in uuid_entries(&base)? {
+        for id in uuid_entries(&base, false)? {
             // A damaged model is left out of the list rather than hiding the others.
-            if let Ok((_, r)) = open_model(&project, id) {
-                out.push(r);
+            if let Ok((dir, r)) = open_model(&project, id) {
+                // Nothing is written into a published folder, so its mtime is the build time.
+                let built = fs::symlink_metadata(&dir)
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                out.push((built, r));
             }
         }
-        out.sort_by_key(|r| r.job_id);
+        // Oldest first, so the UI's "Mô hình {n}" labels stay put across builds.
+        out.sort_by_key(|(t, r)| (*t, r.job_id));
         h.generation(handle)?;
-        Ok(out)
+        Ok(out.into_iter().map(|(_, r)| r).collect())
     })
     .await
 }
@@ -372,16 +389,22 @@ pub async fn desktop_photo_model_export(
             .map_err(|_| "INVALID_EXPORT")?;
         let inside = project.canonicalize().map_err(|_| "INVALID_EXPORT")?;
         let dest = parent.join(format!("OpenVietGIS-model-{model_id}"));
-        if dest.exists() || parent.starts_with(&inside) {
+        if parent.starts_with(&inside) {
             return Err("INVALID_EXPORT");
+        }
+        if dest.exists() {
+            return Err("DESTINATION_EXISTS");
         }
         let stage = tempfile::Builder::new()
             .prefix(".photo-model-")
             .tempdir_in(&parent)
             .map_err(|_| "STORAGE_UNAVAILABLE")?;
         model3d::copy_package(&dir, &r, stage.path(), stop).map_err(code)?;
-        if stop() || dest.exists() {
+        if stop() {
             return Err("CANCELLED");
+        }
+        if dest.exists() {
+            return Err("DESTINATION_EXISTS");
         }
         fs::rename(stage.path(), &dest).map_err(|_| "STORAGE_UNAVAILABLE")?;
         Ok(Some(
@@ -392,4 +415,28 @@ pub async fn desktop_photo_model_export(
         ))
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn counts_only_models_and_sweeps_leftovers_when_slot_is_held() {
+        let base = tempfile::tempdir().unwrap();
+        let ids: Vec<Uuid> = (1..=3).map(Uuid::from_u128).collect();
+        for id in &ids {
+            fs::create_dir(base.path().join(id.to_string())).unwrap();
+        }
+        // More leftovers than the 32-entry cap: crashed builds and failed deletes.
+        for i in 0..40 {
+            fs::create_dir_all(base.path().join(format!(".model-{i}/x"))).unwrap();
+            fs::create_dir(base.path().join(format!(".delete-{}", Uuid::from_u128(i)))).unwrap();
+        }
+        assert_eq!(uuid_entries(base.path(), false).unwrap().len(), 3);
+        assert_eq!(fs::read_dir(base.path()).unwrap().count(), 83);
+        let mut kept = uuid_entries(base.path(), true).unwrap();
+        kept.sort();
+        assert_eq!(kept, ids);
+        assert_eq!(fs::read_dir(base.path()).unwrap().count(), 3);
+    }
 }

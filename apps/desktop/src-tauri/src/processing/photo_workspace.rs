@@ -955,3 +955,5 @@ pub(crate) fn model_source(project:&std::path::Path,product_id:Uuid,cancel:&Atom
  let grid=ortho::Grid{origin_x:p.grid.origin_x,origin_y:p.grid.origin_y,gsd:p.grid.gsd,width:p.grid.width,height:p.grid.height};
  Ok(ModelSource{grid,z,epsg:p.epsg,vertical_datum:p.vertical_datum,views,images})
 }
+/// A model job must not start beside a photo job: both can need gigabytes of RAM.
+pub(crate) fn job_running()->bool{active().lock().map_or(true,|s|s.is_some())}
