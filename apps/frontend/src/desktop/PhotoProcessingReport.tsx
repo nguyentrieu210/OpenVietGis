@@ -113,11 +113,12 @@ export default function PhotoProcessingReport({handle,sparse,alignment,product,b
   // A product joins the report only when it was made from the same georeference.
   const same=chosen?product?.optimized_id===chosen:!!alignment&&product?.alignment_id===alignment.job_id;
   const pid=same?product!.job_id:null;
+  const note=product&&!same?"Sản phẩm đang chọn không cùng nguồn tham chiếu nên không đưa vào báo cáo.":"";
   const m=chosen?await desktop.photoReport(handle,id,sparse.job_id,null,pid,chosen,pdf)
    :await desktop.photoReport(handle,id,sparse.job_id,alignment?.job_id??null,pid,null,pdf);
   if(!m)return;
   setModel(m);
-  if(pdf)setNotice("Đã lưu báo cáo xử lý PDF.");else dialog.current?.showModal();
+  if(pdf)setNotice(("Đã lưu báo cáo xử lý PDF. "+note).trim());else{setNotice(note);dialog.current?.showModal()}
  })};
  return <>{runs.length>0&&<label>Nguồn sai số <select value={chosen} disabled={busy} onChange={e=>setOptimized(e.target.value)}>
   <option value="">{alignment?"Căn chỉnh GCP đang chọn":"Không dùng kết quả tối ưu camera"}</option>

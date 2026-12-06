@@ -44,7 +44,7 @@ const REASONS:Record<string,string>={
  PHOTO_OPTIMIZED_DISTORTION_UNSUPPORTED:"Kết quả tối ưu camera có giải méo ống kính (k/p) chưa dựng dense được; tối ưu lại không giải méo",
  GEOREF_GEOID_MISSING:"Thiếu hoặc sai lưới geoid mà kết quả tối ưu camera đã ghi",
  PHOTO_CLOUD_EXTENT_LIMIT:"Đám mây điểm trải rộng quá 8 km, vượt giới hạn lưu tọa độ",
- PHOTO_MODEL_MISMATCH:"Mô hình, nguồn tham chiếu và sản phẩm không còn khớp nhau",
+ PHOTO_MODEL_MISMATCH:"Dữ liệu không còn khớp biên nhận xử lý (bộ ảnh, mô hình, nguồn tham chiếu hoặc sản phẩm)",
  DESTINATION_UNAVAILABLE:"Tệp đích đã tồn tại hoặc không ghi được, hãy chọn tên tệp khác",
  CANCELLED:"Đã hủy xử lý",
  ...PRODUCT_REASONS,
@@ -71,7 +71,7 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  const [modelBusy,setModelBusy]=useState(false),[georefBusy,setGeorefBusy]=useState(false);
  useEffect(()=>onBusy(!!stage||modelBusy||georefBusy),[stage,modelBusy,georefBusy,onBusy]);
  // Runs are made by the camera-optimization panel; reread them whenever it goes idle.
- useEffect(()=>{if(georefBusy)return;let live=true;void photoGeoref.list(handle).then(r=>{if(live)setRuns(r)},()=>{if(live)setRuns([])});return()=>{live=false}},[handle,georefBusy]);
+ useEffect(()=>{if(georefBusy)return;let live=true;void photoGeoref.list(handle).then(r=>{if(live)setRuns(r)},()=>{if(live){setRuns([]);setNotice("Không đọc được danh sách kết quả tối ưu camera.")}});return()=>{live=false}},[handle,georefBusy]);
  const viewer=useRef<HTMLDialogElement>(null);
  const markReview=useRef<PhotoMarkReview>(null);
 
@@ -122,7 +122,7 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
   <option value="" disabled={!currentAlignment}>{currentAlignment?"Căn chỉnh GCP đang chọn · EPSG:"+currentAlignment.epsg:"Căn chỉnh GCP (chưa có)"}</option>
   {matchingRuns.map(r=><option key={r.job_id} value={r.job_id}>{runLabel(r)}</option>)}
  </select></label>}
- <Button disabled={busy||!(denseRun||currentAlignment)||!caps?.photo_dense} onClick={()=>void run(DENSE_STAGE,async id=>{const r=await desktop.photoDense(handle,id,denseRun?null:currentAlignment!.job_id,denseRun?.job_id??null,parseGrid(grid));if(alive.current)onPreview(r)},id=>desktop.photoDenseStatus(handle,id))}>Tạo sản phẩm</Button>
+ <Button disabled={busy||!(denseRun||currentAlignment)||!caps?.photo_dense} onClick={()=>void run(DENSE_STAGE,async id=>{const r=await desktop.photoDense(handle,id,denseRun?null:currentAlignment!.job_id,denseRun?.job_id??null,parseGrid(grid));if(alive.current){setProductId(r.job_id);onPreview(r)}},id=>desktop.photoDenseStatus(handle,id))}>Tạo sản phẩm</Button>
  </section>
  <section id={stagePrefix+"-products"}><h3>Xem và xuất sản phẩm</h3><label>Sản phẩm <select value={productId} onChange={e=>{setProductId(e.target.value);setView("none")}} disabled={busy}>{products.map((r,i)=><option key={r.job_id} value={r.job_id}>Sản phẩm {i+1} · EPSG:{r.epsg} · {r.points.toLocaleString("vi-VN")} điểm{r.optimized_id?" · Tối ưu camera":""}</option>)}</select></label>
  {currentProduct&&<p>Tham chiếu: {productSource(currentProduct)}</p>}
@@ -135,7 +135,8 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  <Button disabled={busy||!productId} onClick={()=>void run("Xuất DSM/DTM",async id=>{const r=await desktop.photoExportProducts(handle,id,productId,dtm,tiles);if(r)setNotice("Đã xuất "+r)})}>Xuất GeoTIFF / sản phẩm</Button><p>Xuất nhanh DSM/DTM GeoTIFF như trước; sản phẩm đo đạc COG, LAS/LAZ và đường đồng mức ở phần dưới. Mesh có texture chưa có export.</p>
  <PhotoProductsPanel handle={handle} productId={productId} busy={busy} run={run}/>
  </section>
- {productId&&<PhotoModelPanel handle={handle} productId={productId} blocked={busy} onBusy={setModelBusy}/>}
+ {productId&&(currentProduct?.optimized_id?<p>Mô hình 3D có texture hiện chỉ dựng từ sản phẩm của căn chỉnh GCP.</p>
+  :<PhotoModelPanel handle={handle} productId={productId} blocked={busy} onBusy={setModelBusy}/>)}
  {stage&&<div role="status">{stage} · {progress?<>{phases[progress.phase]??"Đang xử lý"}{progress.total>0&&<> <progress aria-label="Tiến độ xử lý" max={progress.total} value={progress.completed}/> {phases===SPARSE_PHASES&&progress.phase===1?`${(progress.completed/1024**2).toFixed(1)}/${(progress.total/1024**2).toFixed(1)} MiB`:`${progress.completed}/${progress.total}`}</>}</>:"Đang xử lý…"}<Button disabled={cancelling} onClick={()=>{if(request.current){setCancelling(true);void desktop.photoCancel(handle,request.current).catch(e=>{setCancelling(false);setError(explain(String(e)))})}}}>{cancelling?"Đang hủy…":"Hủy xử lý"}</Button></div>}
  {notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}
  </div>;

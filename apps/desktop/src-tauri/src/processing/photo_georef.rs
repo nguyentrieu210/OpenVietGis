@@ -402,14 +402,20 @@ pub(crate) struct OptimizedRun {
     pub epsg: u16,
     pub vertical_datum: String,
 }
-pub(crate) fn optimized_run(project: &Path, id: Uuid) -> Result<OptimizedRun, &'static str> {
-    let (q, _) = completed(project, id)?;
-    let root = project.join(RUNS).join(id.to_string());
-    // georef.json must be this receipt's manifest; its digest binds dense and products to the run.
-    let manifest = georef_io::read_file(&root.join("georef.json"), 1 << 20, false).map_err(georef_io::Error::code)?;
+/// SHA-256 of a completed run's georef.json, which must be its receipt's manifest;
+/// the digest binds dense jobs, products and reports to the run.
+pub(crate) fn georef_sha256(project: &Path, q: &Receipt) -> Result<String, &'static str> {
+    let path = project.join(RUNS).join(q.job_id.to_string()).join("georef.json");
+    let manifest = georef_io::read_file(&path, 1 << 20, false).map_err(georef_io::Error::code)?;
     if manifest != json(&q.report.manifest())? {
         return Err("INVALID_PHOTO_RECEIPT");
     }
+    Ok(georef_io::sha256(&manifest))
+}
+pub(crate) fn optimized_run(project: &Path, id: Uuid) -> Result<OptimizedRun, &'static str> {
+    let (q, _) = completed(project, id)?;
+    let root = project.join(RUNS).join(id.to_string());
+    let georef_sha256 = georef_sha256(project, &q)?;
     let crs = q.report.output_crs;
     // Like every dense preview and product, the output must be a WGS 84 / UTM zone.
     let epsg = u16::try_from(crs.epsg)
@@ -431,7 +437,7 @@ pub(crate) fn optimized_run(project: &Path, id: Uuid) -> Result<OptimizedRun, &'
         model_sha256: q.model_sha256,
         text: root.join("model-text"),
         ground: Ground { frame: q.report.frame, crs, geoid },
-        georef_sha256: georef_io::sha256(&manifest),
+        georef_sha256,
         epsg,
         vertical_datum,
     })
