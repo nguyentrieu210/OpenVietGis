@@ -237,6 +237,15 @@ test('opening directly at phone width keeps the wide layout for the next wide se
  await page.setViewportSize({width:1280,height:800});await page.reload();
  await expect(page.getByTestId('layers-panel')).toBeVisible();await expect(page.locator('.dv-edge-group')).toHaveCount(0);
 });
+test('tab context menu paints above always-rendered panels and its actions are clickable',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?workbench');
+ await expect(page.getByTestId('inspector-panel')).toBeVisible();
+ await page.locator('.dv-tab',{hasText:'Layers'}).first().click({button:'right'});
+ const item=page.getByRole('menuitem',{name:'Maximize / restore'});
+ expect(await item.evaluate(e=>{const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return e===hit||e.contains(hit)})).toBe(true);
+ await item.click({timeout:3000});
+ await expect(page.getByTestId('map-panel')).toBeHidden();await expect(page.getByTestId('layers-panel')).toBeVisible();
+});
 test('holding a sash does not persist or snap the layout until release',async({page})=>{
  await page.setViewportSize({width:1280,height:800});await page.goto('/?workbench&studioPreset');const map=page.getByTestId('map-panel');await expect(map).toBeVisible();await page.waitForTimeout(400);
  await page.evaluate(()=>{const original=Storage.prototype.setItem;const writes:string[]=[];(window as any).__layoutWrites=writes;Storage.prototype.setItem=function(key,value){if(key.startsWith('ovg:workbench:')&&!key.endsWith(':locked'))writes.push(key);return original.call(this,key,value)}});
