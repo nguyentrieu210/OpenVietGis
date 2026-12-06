@@ -104,7 +104,8 @@ final class NativeIdentityClient {
  }
  Future<void> revoke(MobileCredentials credentials)async{
   if(credentials.scope.origin.origin!=origin.origin||credentials.scope.issuer!=origin.origin)throw ArgumentError('INVALID_SCOPE');
-  try{final data=await _request('revoke',access:credentials.access);if(data['revoked']!=true)throw StateError('REVOCATION_UNCONFIRMED');}
+  // An expiring access token cannot authenticate; the refresh token alone still ends the session.
+  try{final data=credentials.expiring?await _request('revoke',payload:{'client_id':'openvietgis-mobile','refresh_token':credentials.refresh}):await _request('revoke',access:credentials.access);if(data['revoked']!=true)throw StateError('REVOCATION_UNCONFIRMED');}
   finally{close();}
  }
 }

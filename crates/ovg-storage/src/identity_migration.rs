@@ -680,6 +680,8 @@ pub struct SessionRetirement {
     pub web_sessions: u64,
     pub native_sessions: u64,
     pub native_grants: u64,
+    /// False for a preview: the same statements ran and were rolled back.
+    pub applied: bool,
 }
 
 /// Cutover step after `apply`, once the source issuer is removed from the
@@ -688,12 +690,14 @@ pub struct SessionRetirement {
 /// every unused native grant, so no old-issuer token outlives the switch even
 /// if the issuer were configured again. Links and internal user IDs are kept,
 /// so `rollback` still works; users sign in again through the target issuer.
-/// Revocation itself is not reversible.
+/// Revocation itself is not reversible. With `apply == false` the same
+/// statements run and are rolled back: a preview of the counts, no audit row.
 pub async fn retire_source_sessions(
     pool: &DbPool,
     receipt: &MigrationReceipt,
     operator: Uuid,
     context: &serde_json::Value,
+    apply: bool,
 ) -> Result<SessionRetirement, MigrationError> {
     if !valid_issuer(&receipt.target_issuer)
         || !valid_issuer(&receipt.source_issuer)
@@ -733,6 +737,17 @@ pub async fn retire_source_sessions(
     .execute(&mut *tx)
     .await?
     .rows_affected();
+    if !apply {
+        tx.rollback().await?;
+        return Ok(SessionRetirement {
+            batch_id: receipt.batch_id,
+            source_issuer: source.clone(),
+            web_sessions,
+            native_sessions,
+            native_grants,
+            applied: false,
+        });
+    }
     audit(
         &mut tx,
         operator,
@@ -753,6 +768,7 @@ pub async fn retire_source_sessions(
         web_sessions,
         native_sessions,
         native_grants,
+        applied: true,
     })
 }
 

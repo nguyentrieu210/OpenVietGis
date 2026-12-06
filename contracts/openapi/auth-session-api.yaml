@@ -351,15 +351,26 @@ paths:
     post:
       operationId: revokeMobileSession
       x-openvietgis-candidate-feature: mobile-auth-candidate
+      description: >-
+        Revoke with the access token, or, once it expired, with the refresh token alone
+        (body, no Authorization). Requests carrying Cookie or Origin are rejected. An
+        unknown, rotated or already revoked refresh token also answers 200.
       security:
         - nativeAccess: []
+        - {}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NativeRefreshRequest"
       responses:
         "200":
           description: Native session revoked
           content:
             application/json:
               schema: { $ref: "#/components/schemas/NativeRevocation" }
-        "401": { description: "Invalid, expired or revoked credential" }
+        "401": { description: "Invalid, expired or revoked access token, or malformed refresh request" }
         "503": { description: Native identity unavailable }
   /desktop/auth/grant:
     post:
@@ -447,15 +458,26 @@ paths:
     post:
       operationId: revokeDesktopSession
       x-openvietgis-candidate-feature: desktop-auth-candidate
+      description: >-
+        Revoke with the access token, or, once it expired, with the refresh token alone
+        (body, no Authorization). Requests carrying Cookie or Origin are rejected. An
+        unknown, rotated or already revoked refresh token also answers 200.
       security:
         - nativeAccess: []
+        - {}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NativeRefreshRequest"
       responses:
         "200":
           description: Native session revoked
           content:
             application/json:
               schema: { $ref: "#/components/schemas/NativeRevocation" }
-        "401": { description: "Invalid, expired or revoked credential" }
+        "401": { description: "Invalid, expired or revoked access token, or malformed refresh request" }
         "503": { description: Native identity unavailable }
 components:
   securitySchemes:

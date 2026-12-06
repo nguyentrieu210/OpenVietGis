@@ -241,6 +241,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Revoke with the access token, or, once it expired, with the refresh token alone (body, no Authorization). Requests carrying Cookie or Origin are rejected. An unknown, rotated or already revoked refresh token also answers 200. */
         post: operations["revokeMobileSession"];
         delete?: never;
         options?: never;
@@ -324,6 +325,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Revoke with the access token, or, once it expired, with the refresh token alone (body, no Authorization). Requests carrying Cookie or Origin are rejected. An unknown, rotated or already revoked refresh token also answers 200. */
         post: operations["revokeDesktopSession"];
         delete?: never;
         options?: never;
@@ -1237,7 +1239,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["NativeRefreshRequest"];
+            };
+        };
         responses: {
             /** @description Native session revoked */
             200: {
@@ -1248,7 +1254,7 @@ export interface operations {
                     "application/json": components["schemas"]["NativeRevocation"];
                 };
             };
-            /** @description Invalid, expired or revoked credential */
+            /** @description Invalid, expired or revoked access token, or malformed refresh request */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1470,7 +1476,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["NativeRefreshRequest"];
+            };
+        };
         responses: {
             /** @description Native session revoked */
             200: {
@@ -1481,7 +1491,7 @@ export interface operations {
                     "application/json": components["schemas"]["NativeRevocation"];
                 };
             };
-            /** @description Invalid, expired or revoked credential */
+            /** @description Invalid, expired or revoked access token, or malformed refresh request */
             401: {
                 headers: {
                     [name: string]: unknown;

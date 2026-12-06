@@ -30,6 +30,15 @@ void main(){
   final b=await c.rotate(a,device:uid);expect(b.scope.same(a.scope),true);expect(b.refresh,isNot(a.refresh));
   await c.revoke(b);await expectLater(exchange(c),throwsStateError);expect(calls.length,4);
  });
+ test('revoke after access expiry uses the refresh token, never the expired bearer',()async{
+  final c=NativeIdentityClient(origin,MockClient((r)async{
+   if(r.url.path.endsWith('/exchange'))return json({...reply(),'expires_in':1});
+   expect(r.url.path.endsWith('/revoke'),true);expect(r.headers.containsKey('authorization'),false);
+   expect(jsonDecode(r.body),{'client_id':'openvietgis-mobile','refresh_token':token('ovg_mr_','a')});
+   return json({'revoked':true});
+  }));
+  final a=await exchange(c);expect(a.expiring,true);await c.revoke(a);
+ });
  test('wrong device or issuer fails closed',()async{
   for(final bad in [reply(device:other),reply(issuer:'https://other.example.invalid')]){
    var calls=0;final c=NativeIdentityClient(origin,MockClient((_)async{calls++;return json(bad);}));

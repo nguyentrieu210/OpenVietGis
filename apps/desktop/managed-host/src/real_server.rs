@@ -190,6 +190,15 @@ fn sign_in(f: &Fixture, actor_index: usize, device: Uuid, verify_bad_pkce: bool)
             NativeSession::exchange_using(bad, test_agent(f)),
             Err(Error::Locked)
         ));
+        // A wrong verifier burns the code: the right one is refused too, so sign in again.
+        assert!(
+            matches!(
+                NativeSession::exchange_using(exchange, test_agent(f)),
+                Err(Error::Locked)
+            ),
+            "burned code refused"
+        );
+        return sign_in(f, actor_index, device, false);
     }
     let replay = Exchange {
         code: exchange.code.clone(),

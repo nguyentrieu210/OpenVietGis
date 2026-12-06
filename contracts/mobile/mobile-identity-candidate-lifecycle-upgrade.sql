@@ -1,5 +1,5 @@
 -- SUPERSEDED by apps/api/migrations/sql/0077_native_identity (final lifecycle shape; native rows also cascade with their user). Kept for history.
--- Migration 0077 refuses a database where these candidate tables were hand-applied.
+-- Migration 0077 adopts a database where this candidate was hand-applied (rows kept).
 -- Optional forward upgrade for the native identity candidate. Apply once as
 -- the schema owner, with psql --single-transaction and ON_ERROR_STOP=1.
 -- Accept the original NO ACTION constraints and PR #169's CASCADE constraints.

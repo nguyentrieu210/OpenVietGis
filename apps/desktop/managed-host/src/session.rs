@@ -33,14 +33,14 @@ const SNAPSHOT_LIMIT: usize = 10 * 1024 * 1024;
 
 /// Maximum server-side revoke attempts after a local Unlink.
 pub const REVOKE_ATTEMPTS: u8 = 5;
-/// Server-side revoke of a session that was just unlinked locally. In memory only: the bearer is never persisted,
-/// logged or printed, so a lost process simply lets the token expire. The bearer is held as a zeroizing string and
-/// the sensitive header is rebuilt for each attempt (an HTTP header value cannot be wiped in place; it only lives
+/// Server-side revoke of a session that was just unlinked locally. In memory only: the credential is never
+/// persisted, logged or printed, so a lost process simply lets the session expire. It is held zeroizing and a
+/// sensitive bearer header is rebuilt for each attempt (an HTTP header value cannot be wiped in place; it only lives
 /// for that request, like every other request in this crate).
-/// shortcut: no durable retry queue, because retrying needs the bearer and persisting it would store a secret.
+/// shortcut: no durable retry queue, because retrying needs the credential and persisting it would store a secret.
 pub struct PendingRevoke {
     url: Url,
-    token: Option<Zeroizing<String>>,
+    token: Option<RevokeCredential>,
     agent: Agent,
     attempts: u8,
 }
@@ -49,14 +49,17 @@ impl PendingRevoke {
     /// up. Offline, 408, 429 and 5xx are retried. The credential is dropped as soon as it is finished.
     pub fn attempt_with(
         &mut self,
-        send: impl FnOnce(&Url, &ureq::http::HeaderValue) -> R<u16>,
+        send: impl FnOnce(&Url, Option<&ureq::http::HeaderValue>, &[u8]) -> R<u16>,
     ) -> bool {
         let Some(token) = self.token.as_ref() else {
             return true;
         };
         self.attempts += 1;
-        let done = match authorization(token) {
-            Ok(auth) => !matches!(send(&self.url, &auth), Err(_) | Ok(408 | 429 | 500..=599)),
+        let done = match token.parts() {
+            Ok((auth, body)) => !matches!(
+                send(&self.url, auth.as_ref(), body),
+                Err(_) | Ok(408 | 429 | 500..=599)
+            ),
             Err(_) => true, // A malformed credential can never succeed.
         };
         if done || self.attempts >= REVOKE_ATTEMPTS {
@@ -71,7 +74,7 @@ impl PendingRevoke {
     /// Bounded loop with 1, 2, 4, 8 s waits between attempts (at most 15 s in total).
     pub fn run_with(
         &mut self,
-        mut send: impl FnMut(&Url, &ureq::http::HeaderValue) -> R<u16>,
+        mut send: impl FnMut(&Url, Option<&ureq::http::HeaderValue>, &[u8]) -> R<u16>,
         mut wait: impl FnMut(Duration),
     ) {
         while !self.attempt_with(&mut send) {
@@ -81,12 +84,27 @@ impl PendingRevoke {
     pub fn run(&mut self, wait: impl FnMut(Duration)) {
         let agent = self.agent.clone();
         self.run_with(
-            |url, auth| {
-                json_request(&agent, url.clone(), Some(auth.clone()), Some(b"{}"), AUTH_LIMIT)
+            |url, auth, body| {
+                json_request(&agent, url.clone(), auth.cloned(), Some(body), AUTH_LIMIT)
                     .map(|r| r.status)
             },
             wait,
         );
+    }
+}
+
+/// What ends the server session: the live access token, or once it expired the refresh token alone (body, no
+/// Authorization), which the revoke endpoint also accepts.
+enum RevokeCredential {
+    Bearer(Zeroizing<String>),
+    Refresh(Zeroizing<Vec<u8>>),
+}
+impl RevokeCredential {
+    fn parts(&self) -> R<(Option<ureq::http::HeaderValue>, &[u8])> {
+        match self {
+            Self::Bearer(token) => Ok((Some(authorization(token)?), b"{}")),
+            Self::Refresh(body) => Ok((None, body)),
+        }
     }
 }
 
@@ -322,14 +340,30 @@ impl NativeSession {
         *self = next;
         Ok(())
     }
+    /// Captured before local invalidation: the bearer while it is live, otherwise the unused refresh token.
+    fn revoke_credential(&mut self) -> R<RevokeCredential> {
+        if self.header().is_ok() {
+            let access = self.access.as_ref().ok_or(Error::Locked)?;
+            return Ok(RevokeCredential::Bearer(Zeroizing::new(access.to_string())));
+        }
+        let refresh = self.refresh.as_ref().ok_or(Error::Locked)?;
+        serde_json::to_vec(&RefreshBody {
+            client_id: CLIENT_ID,
+            refresh_token: refresh,
+        })
+        .map(|body| RevokeCredential::Refresh(Zeroizing::new(body)))
+        .map_err(|_| Error::Invalid)
+    }
     pub fn revoke(&mut self) -> R<()> {
-        let auth = self.header();
+        let credential = self.revoke_credential();
         let url = self.auth_url("revoke")?;
         let invalidated = self.authority.invalidate_checked();
         self.access.take();
         self.refresh.take();
         invalidated?;
-        let response = json_request(&self.agent, url, Some(auth?), Some(b"{}"), AUTH_LIMIT)?;
+        let credential = credential?;
+        let (auth, body) = credential.parts()?;
+        let response = json_request(&self.agent, url, auth, Some(body), AUTH_LIMIT)?;
         if response.status == 200 {
             Ok(())
         } else {
@@ -339,8 +373,7 @@ impl NativeSession {
     /// Explicit Unlink: capture the server credential for one final revoke, then invalidate and drop every local
     /// token exactly like `revoke`, but without any network I/O here. The caller retries the returned value in memory.
     pub fn begin_revoke(&mut self) -> R<PendingRevoke> {
-        self.header()?;
-        let token = Zeroizing::new(self.access.as_ref().ok_or(Error::Locked)?.to_string());
+        let token = self.revoke_credential()?;
         let url = self.auth_url("revoke")?;
         let invalidated = self.authority.invalidate_checked();
         self.access.take();
@@ -770,10 +803,15 @@ mod tests {
         let seen = std::cell::RefCell::new(Vec::new());
         let waits = std::cell::RefCell::new(Vec::new());
         // Offline twice, then a 503, then the server confirms.
-        let mut script = vec![Err(Error::Offline), Err(Error::Offline), Ok(503), Ok(200)].into_iter();
+        let mut script =
+            vec![Err(Error::Offline), Err(Error::Offline), Ok(503), Ok(200)].into_iter();
         pending.run_with(
-            |url, auth| {
-                assert!(auth.is_sensitive(), "bearer must never be printable");
+            |url, auth, body| {
+                assert!(
+                    auth.unwrap().is_sensitive(),
+                    "bearer must never be printable"
+                );
+                assert_eq!(body, b"{}");
                 seen.borrow_mut().push(url.path().to_owned());
                 script.next().unwrap()
             },
@@ -782,7 +820,38 @@ mod tests {
         assert_eq!(*seen.borrow(), vec!["/api/v1/desktop/auth/revoke"; 4]);
         assert_eq!(*waits.borrow(), vec![1, 2, 4]);
         // Finished: the credential is dropped and nothing more is sent.
-        assert!(pending.attempt_with(|_, _| panic!("no further request")));
+        assert!(pending.attempt_with(|_, _, _| panic!("no further request")));
+    }
+    #[test]
+    fn revoke_after_access_expiry_sends_only_the_refresh_token() {
+        let value = reply();
+        let device = serde_json::from_value(value["device_id"].clone()).unwrap();
+        let mut session = NativeSession::from_reply(
+            Zeroizing::new(serde_json::to_vec(&value).unwrap()),
+            "https://gis.example.invalid",
+            device,
+            None,
+            agent(),
+            Instant::now(),
+            crate::clock::wall().unwrap(),
+        )
+        .unwrap();
+        session.lifetime = Duration::ZERO; // the access token has expired
+        let mut pending = session.begin_revoke().unwrap();
+        assert!(session.refresh.is_none() && session.access.is_none());
+        let mut sent = 0;
+        pending.run_with(
+            |_, auth, body| {
+                sent += 1;
+                assert!(auth.is_none(), "an expired bearer is never sent");
+                let body: Value = serde_json::from_slice(body).unwrap();
+                assert_eq!(body["client_id"], CLIENT_ID);
+                assert_eq!(body["refresh_token"], value["refresh_token"]);
+                Ok(200)
+            },
+            |_| {},
+        );
+        assert_eq!(sent, 1);
     }
     #[test]
     fn unlink_revoke_gives_up_after_the_attempt_bound_and_treats_gone_as_done() {
@@ -804,7 +873,7 @@ mod tests {
         };
         let mut sent = 0;
         make().run_with(
-            |_, _| {
+            |_, _, _| {
                 sent += 1;
                 Err(Error::Offline)
             },
@@ -814,7 +883,7 @@ mod tests {
         for gone in [401, 403, 404, 410] {
             let mut calls = 0;
             make().run_with(
-                |_, _| {
+                |_, _, _| {
                     calls += 1;
                     Ok(gone)
                 },

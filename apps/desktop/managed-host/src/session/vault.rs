@@ -698,8 +698,8 @@ impl Handler for WorkspaceHandler {
         // re-checks, then locks. A refusal leaves the generation and the encrypted store untouched.
         if matches!(&command, ipc::Command::Unlink {}) {
             owner.data.unlink_ready()?;
-            // The server credential must be captured before the shared authority is invalidated. If it cannot be
-            // (expired token) the local Unlink still proceeds; the server session then simply expires.
+            // The server credential (live bearer, else the refresh token) must be captured before the shared
+            // authority is invalidated. If neither exists the local Unlink still proceeds; the session then expires.
             let pending = owner.session.begin_revoke().ok();
             owner.generation.invalidate()?;
             let result = owner.data.dispatch(command);

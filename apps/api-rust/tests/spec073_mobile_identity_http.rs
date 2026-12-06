@@ -250,7 +250,7 @@ async fn isolated_http_grant_exchange_rotation_revocation() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-    // Wrong client id or a cookie on the body path is refused.
+    // A refresh token presented for another client is refused.
     let wrong = json!({"client_id":"openvietgis-desktop","refresh_token":c["refresh_token"]});
     let res = app
         .oneshot(req("/api/v1/mobile/auth/revoke", &wrong))

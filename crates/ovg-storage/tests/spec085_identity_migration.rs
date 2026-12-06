@@ -3,6 +3,7 @@
 //! continuity, idempotent re-plan and rollback with session invalidation.
 //! Requires a disposable migrated database (never live data):
 //! OVG085_TEST_ISOLATED=1 OVG085_TEST_RUNTIME_URL=postgres://openvietgis_runtime@...
+//! Run with --test-threads=1: one test asserts the global user count.
 use ovg_storage::identity::{
     authenticate_session, complete_oidc_link, complete_oidc_login, ExternalIdentityClaims,
     OidcIdentityError, VerifiedSession,
@@ -426,9 +427,28 @@ async fn retiring_the_source_issuer_ends_its_browser_and_native_sessions() {
         .await
         .unwrap();
 
-    let retired = retire_source_sessions(&pool, &receipt, operator, &ctx)
+    // Preview: same counts, nothing written.
+    let preview = retire_source_sessions(&pool, &receipt, operator, &ctx, false)
         .await
         .unwrap();
+    assert!(!preview.applied);
+    assert_eq!(
+        (
+            preview.web_sessions,
+            preview.native_sessions,
+            preview.native_grants
+        ),
+        (1, 1, 1)
+    );
+    assert!(authenticate_session(&pool, &old_session).await.is_ok());
+    assert!(native::authenticate(&pool, &client, &old_native.access)
+        .await
+        .is_ok());
+
+    let retired = retire_source_sessions(&pool, &receipt, operator, &ctx, true)
+        .await
+        .unwrap();
+    assert!(retired.applied);
     assert_eq!(
         (
             retired.web_sessions,
@@ -465,7 +485,7 @@ async fn retiring_the_source_issuer_ends_its_browser_and_native_sessions() {
     assert_eq!(actor.user_id, user);
     // Idempotent, and an invalid receipt is refused. (The platform audit row is
     // written in the same transaction; RLS hides it from the runtime role.)
-    let again = retire_source_sessions(&pool, &receipt, operator, &ctx)
+    let again = retire_source_sessions(&pool, &receipt, operator, &ctx, true)
         .await
         .unwrap();
     assert_eq!(
@@ -479,7 +499,7 @@ async fn retiring_the_source_issuer_ends_its_browser_and_native_sessions() {
     let mut forged = receipt;
     forged.source_issuer = forged.target_issuer.clone();
     assert!(matches!(
-        retire_source_sessions(&pool, &forged, operator, &ctx).await,
+        retire_source_sessions(&pool, &forged, operator, &ctx, false).await,
         Err(MigrationError::Invalid(_))
     ));
     println!("PASS retired issuer: 1 browser, 1 native session, 1 grant revoked; user kept");
