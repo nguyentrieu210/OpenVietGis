@@ -1,6 +1,7 @@
 # SPEC 088 — Desktop GIS parity with Web
 
 **Status:** Active requirement. Implementation tracked on `feat/088-desktop-gis-parity`.
+**Amended 2026-12-07 by [SPEC 101](../101-desktop-reproject-layer/spec.md):** these parts are superseded: FR-004 (reproject disabled on the WGS84 store), the reproject clause of SC-001, and the first out-of-scope line (non-WGS84 coordinates in GeoPackage projects). Desktop layers get a per-layer storage CRS ([ADR-016](../../docs/adr/ADR-016-desktop-layer-crs.md)). They stay in force until SPEC 101 is delivered.
 **Owner goal:** Desktop (Tauri, GeoPackage projects) and Web offer the same everyday GIS capabilities.
 **Constraint:** one frontend. Desktop reuses the Web React components and TypeScript modules; no forked copy.
 

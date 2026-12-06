@@ -18,7 +18,7 @@ mod versions;
 
 use std::collections::HashSet;
 
-use ovg_core::timestamp::Timestamp;
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_core::{ActorContext, ActorType, TenantScope};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -482,21 +482,22 @@ impl<'a> EditScope<'a> {
         })
     }
 
-    /// Recheck the native human credential and cap a signed offline lease to
-    /// all current credential/browser deadlines inside this tenant transaction.
-    pub async fn native_authority_expires_at(
+    /// Recheck the native human credential inside this tenant transaction and
+    /// return the time left on it and its browser session, by the database clock.
+    /// A signed offline lease must not outlive it.
+    pub async fn native_authority_remaining(
         &mut self,
         client: &crate::mobile_identity::Client,
         raw: &str,
         session_id: Uuid,
-    ) -> Result<Timestamp, EditError> {
+    ) -> Result<Duration, EditError> {
         if self.credential_id.is_some() {
             return Err(EditError::detail(
                 401,
                 "native human authentication required",
             ));
         }
-        crate::mobile_identity::authority_expiry_in_transaction(
+        crate::mobile_identity::authority_remaining_in_transaction(
             self.tx.tx_mut(),
             client,
             raw,

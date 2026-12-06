@@ -9,7 +9,7 @@
 | **086** | VN-2000 vector import, export, display and editing end to end | Integrated | [spec.md](086-vn2000-vector/spec.md) |
 | **087** | Production raster and terrain analysis (`ovg-raster-worker`, `ovg-terrain`) | Integrated | [spec.md](087-raster-terrain/spec.md) |
 | **088** | Desktop GIS parity with Web (`apps/desktop`, unified frontend) | Integrated | [spec.md](088-desktop-gis-parity/spec.md) |
-| **089** | Vector analysis toolbox (PostGIS on Web + `ovg-mobile-engine`) | Integrated (Desktop local: 7/31 ops) | [spec.md](089-vector-analysis/spec.md) |
+| **089** | Vector analysis toolbox (PostGIS on Web + `ovg-mobile-engine`) | Integrated (Desktop local: 31/31 ops; `reproject` via SPEC 101) | [spec.md](089-vector-analysis/spec.md) |
 | **090** | OGC publishing (OGC API Features, WFS 2.0, WMS 1.3.0; header bearer auth) | Integrated | [spec.md](090-ogc-services/spec.md) |
 | **091** | Wider vector formats on Web and Desktop (`ovg-formats`) | Integrated | [spec.md](091-formats/spec.md) |
 | **092** | Data rules and editing power (domains, subtypes, attribute rules, field calc) | Integrated | [spec.md](092-data-rules-editing/spec.md) |
@@ -20,8 +20,9 @@
 | **097** | Photogrammetry deliverables (COG DSM/DTM/ortho, contours, LAS 1.4/LAZ/PLY) | Integrated | [spec.md](097-photo-products/spec.md) |
 | **098** | Flycam textured 3D model (mesh, texture, OBJ/GLB/3D Tiles, Desktop view) | Integrated | [spec.md](098-photo-mesh/spec.md) |
 | **099** | Metashape-style photogrammetry processing report (PDF + JSON) | Integrated (end-to-end `georef.json` wiring in SPEC 100) | [spec.md](099-photo-report/spec.md) |
+| **101** | Desktop Reproject Layer with QGIS semantics (per-layer storage CRS, ADR-016) | Integrated 2026-12-07 (`#224`; SC-008 measurement pending) — the one owner-approved exception to the 2026-12-06 scope lock | [spec.md](101-desktop-reproject-layer/spec.md) |
 
-> **Honest qualification boundaries:** Source integration on `main` is not production certification. Desktop local processing currently exposes 7/31 vector ops (the remaining 23 await Desktop parameter IPC wiring to `ovg-mobile-engine::analysis`); COLMAP photogrammetry execution targets Linux with NVIDIA GPU; `desktop-auth-candidate`, `mobile-auth-candidate`, `spec085-rebase-candidate`, `e11-candidate`, and `mlt-tiles-candidate` remain opt-in Cargo features in `infra/rust-platform/Dockerfile.api-rust`.
+> **Honest qualification boundaries:** Source integration on `main` is not production certification. Desktop local processing exposes 31/31 vector ops (Reproject stores a new layer in the target CRS, SPEC 101; its SC-008 measurement is pending); COLMAP photogrammetry execution targets Linux with NVIDIA GPU; `desktop-auth-candidate`, `mobile-auth-candidate`, `spec085-rebase-candidate`, `e11-candidate`, and `mlt-tiles-candidate` remain opt-in Cargo features in `infra/rust-platform/Dockerfile.api-rust`.
 
 ---
 

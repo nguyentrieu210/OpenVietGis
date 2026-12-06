@@ -147,6 +147,8 @@ pub fn open_local_workspace(root_path:String,workspace_id:String)->Result<Native
     let dir=root(&root_path)?.join(&workspace_id);
     if !fs::symlink_metadata(&dir).is_ok_and(|m|m.is_dir()) || !fs::symlink_metadata(dir.join("workspace.gpkg")).is_ok_and(|m|m.file_type().is_file()){return Err("WORKSPACE_NOT_FOUND".into());}
     let store=LocalStore::open(&dir.join("workspace.gpkg"),QUOTA).map_err(|e|e.to_string())?;
+    // SPEC 101 FR-013: Mobile stores are WGS 84; a Desktop layer file in another CRS is refused.
+    if store.srid()!=4326{return Err(ovg_local_storage::Error::Unsupported.to_string());}
     let engine=Engine::default();
     let session=engine.open_session().map_err(|e|e.to_string())?;
     let workspace=engine.open_workspace(session).map_err(|e|e.to_string())?;
@@ -580,6 +582,16 @@ mod unified_bridge_tests{
 #[cfg(test)]
 mod unified_map_tests{
  use super::*;
+ #[test]fn local_workspace_opens_wgs84_stores_only(){
+  let dir=std::env::temp_dir().join(format!("ovg-mobile-crs-{}",Uuid::new_v4()));std::fs::create_dir_all(&dir).unwrap();
+  let root=dir.to_string_lossy().to_string();
+  let id=create_local_workspace(root.clone()).unwrap();
+  drop(open_local_workspace(root.clone(),id.clone()).unwrap());
+  let file=dir.join(&id).join("workspace.gpkg");std::fs::remove_file(&file).unwrap();
+  drop(LocalStore::create(&file,QUOTA,5897).unwrap());
+  assert_eq!(open_local_workspace(root,id).err(),Some("UNSUPPORTED_DATABASE".to_owned()));
+  std::fs::remove_dir_all(dir).unwrap();
+ }
  #[test]fn viewport_edit_delete_and_stale_revision(){
   let dir=std::env::temp_dir().join(format!("ovg-unified-map-{}",Uuid::new_v4()));
   let root=dir.to_string_lossy().to_string();

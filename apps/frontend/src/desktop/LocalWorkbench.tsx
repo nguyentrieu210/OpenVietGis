@@ -38,7 +38,7 @@ import {measureLength,measureArea,formatDistance,formatArea} from "../measure";
 const lineVertices=(g:unknown)=>{const x=g as {type?:unknown;coordinates?:unknown}|null;return x?.type==="LineString"&&Array.isArray(x.coordinates)?x.coordinates.length:0};
 import type {AttributeUpdate} from "./local-attribute-tools";
 // shortcut: the style document colors the GeoJSON viewport only; MVT tiles and overlays carry no attributes and stay single-symbol, upgrade when tiles encode style fields.
-import {EXCHANGE_CRS} from "../crs-display";
+import {EXCHANGE_CRS,displayInEpsg} from "../crs-display";
 type Kind="point"|"line"|"polygon";
 const empty=():GeoJSON.FeatureCollection=>({type:"FeatureCollection",features:[]});
 type Overlay={id:string;handle:string;name:string;style:LayerStyle};
@@ -56,7 +56,7 @@ function acquireLocalProtocol(){
  return ()=>{if(--localProtocolUsers===0)maplibregl.removeProtocol("ovg")};
 }
 
-export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc định",overlays=[],layerOrder=[],initialView,onView,layerStyle,photoPreview,attributeHost,toolbarHost,onActivity,onLifecycle,onStatus,onSelect,preview,symbology,jumpTo}:{projectId:string;handle:string;symbology?:{layer:SpatialLayer;view:LayerView};jumpTo?:ViewState;onSelect?:(id:string|undefined)=>void;preview?:GeoJSON.FeatureCollection;activeName?:string;toolbarHost?:HTMLDivElement|null;attributeHost?:HTMLDivElement|null;onActivity?:(state:StudioDocumentActivity)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void;onStatus?:(status:StudioMapStatus)=>void;photoPreview?:{handle:string;id:string};overlays?:Overlay[];layerOrder?:string[];initialView?:ViewState;onView?:(v:ViewState)=>void;layerStyle?:LayerStyle}){
+export default function LocalWorkbench({projectId,handle,layerCrs=4326,activeName="Lớp mặc định",overlays=[],layerOrder=[],initialView,onView,layerStyle,photoPreview,attributeHost,toolbarHost,onActivity,onLifecycle,onStatus,onSelect,preview,symbology,jumpTo}:{projectId:string;handle:string;layerCrs?:number;symbology?:{layer:SpatialLayer;view:LayerView};jumpTo?:ViewState;onSelect?:(id:string|undefined)=>void;preview?:GeoJSON.FeatureCollection;activeName?:string;toolbarHost?:HTMLDivElement|null;attributeHost?:HTMLDivElement|null;onActivity?:(state:StudioDocumentActivity)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void;onStatus?:(status:StudioMapStatus)=>void;photoPreview?:{handle:string;id:string};overlays?:Overlay[];layerOrder?:string[];initialView?:ViewState;onView?:(v:ViewState)=>void;layerStyle?:LayerStyle}){
   const viewAtStart=useRef(initialView);const viewCallback=useRef(onView);viewCallback.current=onView;
   const statusCallback=useRef(onStatus);statusCallback.current=onStatus;const statusRef=useRef<StudioMapStatus>({crs:"EPSG:4326",selection:0,snap:"Tắt"});
   const emitStatus=(partial:Partial<StudioMapStatus>)=>{statusRef.current={...statusRef.current,...partial};statusCallback.current?.({...statusRef.current})};
@@ -198,7 +198,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     displayedGenerations.current.set(handle,rev);
     applyLayerOrder(m);setNotice("MVT · Tile theo revision "+rev);
   };
-  const [measuring,setMeasuring]=useState<"distance"|"area"|null>(null);const measureRef=useRef(measuring);measureRef.current=measuring;const measurePoints=useRef<[number,number][]>([]);
+  const [measuring,setMeasuring]=useState<"distance"|"area"|null>(null);const measureRef=useRef(measuring);measureRef.current=measuring;const measurePoints=useRef<[number,number][]>([]);const crsRef=useRef(layerCrs);crsRef.current=layerCrs;
   const toggleMeasure=(next:"distance"|"area")=>{const on=measureRef.current===next?null:next;measurePoints.current=[];draftSource()?.setData(empty());setMeasuring(on);setNotice(on?"Nhấp bản đồ để đo; nhấp lại nút đo để kết thúc.":"")};
   const [splitIndex,setSplitIndex]=useState("1"),[mergePin,setMergePin]=useState<{id:string;revision:string}>();
   useEffect(()=>setSplitIndex("1"),[selected?.id,selected?.revision]);
@@ -233,7 +233,10 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
           const pts=[...measurePoints.current,[e.lngLat.lng,e.lngLat.lat] as [number,number]].slice(-1000),area=measureRef.current==="area";measurePoints.current=pts;
           const shape:GeoJSON.Geometry|null=area&&pts.length>=3?{type:"Polygon",coordinates:[[...pts,pts[0]!]]}:pts.length>=2?{type:"LineString",coordinates:pts}:null;
           draftSource()?.setData({type:"FeatureCollection",features:[...pts.map(p=>({type:"Feature" as const,properties:{},geometry:{type:"Point" as const,coordinates:p}})),...(shape?[{type:"Feature" as const,properties:{},geometry:shape}]:[])]});
-          setNotice(area?"Diện tích: "+formatArea(measureArea(pts)):"Khoảng cách: "+formatDistance(measureLength(pts)));
+          // SPEC 101: on a layer stored in another CRS, also show the clicked point in that CRS.
+          const crs=crsRef.current,at=crs!==4326?displayInEpsg(e.lngLat.lng,e.lngLat.lat,crs):undefined,deg=crs===4756;
+          const where=at?" · điểm vừa chọn EPSG:"+crs+": "+at.map(n=>n.toFixed(deg?8:2)).join(", ")+(deg?"°":" m"):"";
+          setNotice((area?"Diện tích: "+formatArea(measureArea(pts)):"Khoảng cách: "+formatDistance(measureLength(pts)))+where);
           return;
         }
         const k=mode.current;
@@ -592,7 +595,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
         {Array.from(formIssues??[]).filter(([name])=>!selected.fields?.some(f=>f.name===name)).map(([name,error])=><p key={name} role="alert">{name} · {error}</p>)}
         {attrError&&<p role="alert">{attrError}</p>}
       </AttributeEditorDialog>}
-      {selected&&<details className="ovg-feature-inspector" hidden={editingAttributes}><summary>Thuộc tính và hình học</summary><LocalAttributeForm key={selected.id} record={selected} draft={attributeDraft} parsed={parsedAttributes} disabled={busy} change={setAttributeDraft}/><label>Tọa độ hình học GeoJSON<Textarea disabled={busy} rows={4} value={geometryText} onChange={e=>setGeometryText(e.target.value)}/></label><Button disabled={busy||!!kind||!!measuring} aria-pressed={vertexMode} onClick={()=>setVertexMode(!vertexMode)}>Kéo đỉnh trên bản đồ</Button>{lineVertices(selected.geometry)>=3&&<span className="ovg-line-tools"><label>Tách tại đỉnh<input type="number" aria-label="Đỉnh tách" min={1} max={lineVertices(selected.geometry)-2} value={splitIndex} onChange={e=>setSplitIndex(e.target.value)}/></label><Button disabled={busy||!!kind||vertexMode} onClick={()=>void splitSelected()}>Tách đường</Button></span>}{lineVertices(selected.geometry)>=2&&<span className="ovg-line-tools"><Button disabled={busy} aria-pressed={mergePin?.id===selected.id} onClick={()=>setMergePin(mergePin?.id===selected.id?undefined:{id:selected.id,revision:selected.revision})}>Ghim đường để gộp</Button>{mergePin&&mergePin.id!==selected.id&&<Button disabled={busy||!!kind||vertexMode} onClick={()=>void mergeSelected()}>Gộp đường đã ghim với đường này</Button>}</span>}<Button disabled={busy||!dirtyFields||!!parsedAttributes.problem} onClick={()=>void run(saveSelected)}>Ghi thay đổi đối tượng</Button><Button disabled={busy} onClick={()=>{setVertexMode(false);setAttrs(JSON.stringify(selected.attributes,null,2));resetGeometryText(JSON.stringify(selected.geometry,null,2))}}>Hủy bản nháp</Button><Button disabled={busy} onClick={()=>void remove()}>Xóa đối tượng</Button></details>}
+      {selected&&<details className="ovg-feature-inspector" hidden={editingAttributes}><summary>Thuộc tính và hình học</summary><LocalAttributeForm key={selected.id} record={selected} draft={attributeDraft} parsed={parsedAttributes} disabled={busy} change={setAttributeDraft}/><label>Tọa độ hình học GeoJSON<Textarea disabled={busy} rows={4} value={geometryText} onChange={e=>setGeometryText(e.target.value)}/></label>{selected.native&&<label>Tọa độ đang lưu theo EPSG:{selected.native.crs} (chỉ đọc)<Textarea readOnly rows={3} value={JSON.stringify(selected.native.geometry)}/></label>}<Button disabled={busy||!!kind||!!measuring} aria-pressed={vertexMode} onClick={()=>setVertexMode(!vertexMode)}>Kéo đỉnh trên bản đồ</Button>{lineVertices(selected.geometry)>=3&&<span className="ovg-line-tools"><label>Tách tại đỉnh<input type="number" aria-label="Đỉnh tách" min={1} max={lineVertices(selected.geometry)-2} value={splitIndex} onChange={e=>setSplitIndex(e.target.value)}/></label><Button disabled={busy||!!kind||vertexMode} onClick={()=>void splitSelected()}>Tách đường</Button></span>}{lineVertices(selected.geometry)>=2&&<span className="ovg-line-tools"><Button disabled={busy} aria-pressed={mergePin?.id===selected.id} onClick={()=>setMergePin(mergePin?.id===selected.id?undefined:{id:selected.id,revision:selected.revision})}>Ghim đường để gộp</Button>{mergePin&&mergePin.id!==selected.id&&<Button disabled={busy||!!kind||vertexMode} onClick={()=>void mergeSelected()}>Gộp đường đã ghim với đường này</Button>}</span>}<Button disabled={busy||!dirtyFields||!!parsedAttributes.problem} onClick={()=>void run(saveSelected)}>Ghi thay đổi đối tượng</Button><Button disabled={busy} onClick={()=>{setVertexMode(false);setAttrs(JSON.stringify(selected.attributes,null,2));resetGeometryText(JSON.stringify(selected.geometry,null,2))}}>Hủy bản nháp</Button><Button disabled={busy} onClick={()=>void remove()}>Xóa đối tượng</Button></details>}
     </section>;
   const printMap=()=>run(async()=>{
     const m=map.current;
@@ -675,6 +678,7 @@ history:<div className="studio-ribbon-group"><span>Lịch sử</span><Button dis
           throw error;
         }
       })}>Xuất lớp GeoPackage</button>
+      <button disabled={busy} title="Giữ CRS lưu trữ của lớp, kèm tệp .prj" onClick={()=>void run(async()=>{if(await desktop.exportFile(handle,"shp"))setNotice("Đã xuất lớp Shapefile (ZIP)");})}>Xuất lớp Shapefile</button>
       <button disabled={busy} onClick={()=>void run(async()=>{await desktop.exportFile(handle,"geojson")})}>Xuất GeoJSON</button>
       <button disabled={busy} aria-expanded={schemaOpen} onClick={()=>setSchemaOpen(!schemaOpen)}>Trường thuộc tính</button>
     </div>

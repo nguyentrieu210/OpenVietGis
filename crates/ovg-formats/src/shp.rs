@@ -16,13 +16,7 @@ const INVALID: Error = Error::invalid(
 );
 
 /// EPSG code, name and WKT for every CRS the platform can write to a `.prj`.
-pub fn crs_definitions() -> impl Iterator<Item = (i32, &'static str, &'static str)> {
-    include_str!("crs.tsv").lines().filter_map(|row| {
-        let (code, rest) = row.split_once('\t')?;
-        let (name, wkt) = rest.split_once('\t')?;
-        Some((code.parse().ok()?, name, wkt))
-    })
-}
+pub use ovg_core::crs::crs_definitions;
 
 /// Shapefile members of a ZIP grouped by path stem and lower-case extension.
 pub fn unpack(data: &[u8], max_entries: usize, max_bytes: usize) -> Result<Groups, Error> {

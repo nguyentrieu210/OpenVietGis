@@ -6,7 +6,7 @@ use std::fmt::Write;
 use ovg_core::crs::{
     native_storage_coordinate_wire, native_storage_profile_wire, reference_profile_wire,
 };
-use ovg_core::timestamp::{SecondsFormat, Timestamp};
+use ovg_core::timestamp::{Duration, SecondsFormat, Timestamp};
 use ovg_core::{ActorContext, ActorType, AppError, TenantScope};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -685,6 +685,36 @@ impl<'a> ProjectRead<'a> {
             items.push(self.layer_wire(layer, source).await?);
         }
         Ok(self.page(items, next))
+    }
+
+    /// Recheck the mobile credential inside this transaction and return the time
+    /// left on it and its browser session, by the database clock. A signed
+    /// offline lease must not outlive it.
+    pub async fn mobile_authority_remaining(
+        &mut self,
+        client: &crate::mobile_identity::Client,
+        raw: &str,
+        session_id: Uuid,
+    ) -> Result<Duration, AppError> {
+        if self.service_display_name.is_some() {
+            return Err(AppError::unauthorized("authentication required"));
+        }
+        let actor_id = self.tx.actor_id();
+        crate::mobile_identity::authority_remaining_in_transaction(
+            self.tx.tx_mut(),
+            client,
+            raw,
+            actor_id,
+            session_id,
+        )
+        .await
+        .map_err(|_| {
+            AppError::service_unavailable(
+                "MOBILE_AUTH_UNAVAILABLE",
+                "mobile authentication unavailable",
+            )
+        })?
+        .ok_or_else(|| AppError::unauthorized("authentication required"))
     }
 
     /// Cache grants are only issued for explicitly enrolled unrestricted

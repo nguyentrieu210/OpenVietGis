@@ -15,8 +15,16 @@ const MAX_PROJECTS: usize = 64;
 const MAX_OPEN: usize = 8;
 const MAX_JOBS: usize = 16;
 
+fn wgs84()->u32{4326}
 #[derive(Clone,Serialize,serde::Deserialize)]
-pub struct LayerInfo {pub id:Uuid,pub name:String,pub source_epsg:Option<i32>,pub source_table:Option<String>}
+pub struct LayerInfo {pub id:Uuid,pub name:String,pub source_epsg:Option<i32>,pub source_table:Option<String>,
+    /// Storage CRS (ADR-016); the layer's GeoPackage is the authority. Files written
+    /// before SPEC 101 have none and are WGS 84.
+    #[serde(default="wgs84")] pub crs:u32,
+    /// How a derived layer was made, e.g. Reproject's source layer and national route.
+    #[serde(default,skip_serializing_if="Option::is_none")] pub provenance:Option<Value>}
+/// Features per Reproject page: bounded memory whatever the layer size (SPEC 101 FR-009).
+const REPROJECT_PAGE:u32=1024;
 #[derive(serde::Deserialize)]
 pub struct AttributeUpdate{pub id:Uuid,pub revision:String,pub attributes:Value}
 /// Field calculator and join population bound (Web: 2000 rows per calculation).
@@ -50,10 +58,15 @@ fn err(e: ovg_mobile_engine::Error) -> &'static str {
     match e { Stale => "STALE_HANDLE", Limit => "RESOURCE_LIMIT", InvalidBatch => "INVALID_BATCH",
         Cancelled => "CANCELLED", Failed => "SESSION_FAILED", Spatial(_) => "SPATIAL_ERROR", Pending => "JOB_PENDING" }
 }
+/// The open store of project layer `layer` (`root` or a layer UUID).
+fn layer_store<'a>(s:&'a State,project:Uuid,layer:&str)->Result<&'a LocalStore>{
+    let key=if layer=="root"{None}else{Some(Uuid::parse_str(layer).map_err(|_|"INVALID_LAYER")?)};
+    Ok(&s.open.values().find(|o|o.project==project&&o.layer==key).ok_or("LAYER_NOT_OPEN")?._store)
+}
 fn store_err(e:StoreError)->&'static str {
     match e {StoreError::Conflict=>"REVISION_CONFLICT",StoreError::Reused=>"OPERATION_ID_REUSED",
       StoreError::Invalid=>"INVALID_LOCAL_DATA",StoreError::Limit=>"RESOURCE_LIMIT",
-      StoreError::Unsupported=>"UNSUPPORTED_DATABASE",_=>"STORAGE_UNAVAILABLE"}
+      StoreError::Unsupported=>"UNSUPPORTED_DATABASE",StoreError::OutOfArea=>"TRANSFORMATION_OUT_OF_AREA",_=>"STORAGE_UNAVAILABLE"}
 }
 const MAX_IMPORT:u64=16*1024*1024;
 const MAX_READ:usize=2*1024*1024;
@@ -154,9 +167,15 @@ impl Host {
             let missing:i64=db.query_row("SELECT count(*) FROM features f LEFT JOIN rtree_features_geom i ON i.id=f.fid WHERE i.id IS NULL",[],|r|r.get(0)).map_err(|_|"INVALID_STORAGE")?;
             let orphan:i64=db.query_row("SELECT count(*) FROM rtree_features_geom i LEFT JOIN features f ON f.fid=i.id WHERE f.fid IS NULL",[],|r|r.get(0)).map_err(|_|"INVALID_STORAGE")?;
             let features:i64=db.query_row("SELECT count(*) FROM features",[],|r|r.get(0)).map_err(|_|"INVALID_STORAGE")?;
+            // SPEC 101 FR-011: the stored CRS is registered and is the one the store reads with.
+            let crs:Option<u32>=db.query_row("SELECT g.srs_id FROM gpkg_geometry_columns g JOIN gpkg_contents c USING(table_name) JOIN gpkg_spatial_ref_sys s ON s.srs_id=g.srs_id WHERE g.table_name='features' AND c.srs_id=g.srs_id AND upper(s.organization)='EPSG' AND s.organization_coordsys_id=g.srs_id",[],|r|r.get(0)).ok();
+            // ...and it is the CRS the layer file declares, in every geometry header too.
+            let expected=match w.layer{None=>4326,Some(l)=>self.layer_info(w.project,l)?.crs};
+            let foreign:i64=db.query_row("SELECT count(*) FROM features WHERE geom IS NOT NULL AND substr(geom,5,4)<>?1",[expected.to_le_bytes().to_vec()],|r|r.get(0)).map_err(|_|"INVALID_STORAGE")?;
+            let crs_ok=crs==Some(expected)&&w._store.srid()==expected&&foreign==0;
             let pages:i64=db.pragma_query_value(None,"page_count",|r|r.get(0)).map_err(|_|"INVALID_STORAGE")?;
             let free:i64=db.pragma_query_value(None,"freelist_count",|r|r.get(0)).map_err(|_|"INVALID_STORAGE")?;
-            Ok(json!({"ok":quick=="ok"&&fk==0&&missing==0&&orphan==0,"quick_check":quick,"foreign_keys":fk,"missing_index":missing,"orphan_index":orphan,"features":features,"pages":pages,"free_pages":free}))
+            Ok(json!({"ok":quick=="ok"&&fk==0&&missing==0&&orphan==0&&crs_ok,"crs":w._store.srid(),"crs_ok":crs_ok,"foreign_srid":foreign,"quick_check":quick,"foreign_keys":fk,"missing_index":missing,"orphan_index":orphan,"features":features,"pages":pages,"free_pages":free}))
         })
     }
     pub fn inspect_gpkg(&self,handle:Uuid,path:&Path)->Result<Value>{
@@ -181,7 +200,7 @@ impl Host {
         let mut data=Vec::new();fs::File::open(dir.join("layer.json")).map_err(|_|"STORAGE_UNAVAILABLE")?.take(4097).read_to_end(&mut data).map_err(|_|"INVALID_LAYER")?;
         if data.len()>4096{return Err("INVALID_LAYER")}
         let info:LayerInfo=serde_json::from_slice(&data).map_err(|_|"INVALID_LAYER")?;
-        if info.id!=layer||info.name.is_empty()||info.name.len()>256{return Err("INVALID_LAYER")}
+        if info.id!=layer||info.name.is_empty()||info.name.len()>256||!ovg_mobile_engine::crs::is_layer_crs(info.crs){return Err("INVALID_LAYER")}
         Ok(info)
     }
     fn list_layers_for(&self,project:Uuid)->Result<Vec<LayerInfo>>{
@@ -252,10 +271,10 @@ impl Host {
         self.layer_info(project,id).map(Some)
     }
     pub fn create_layer(&self,handle:Uuid,name:String,catalog:Option<(Uuid,String,bool)>)->Result<LayerInfo>{
-        self.create_layer_with(handle,name,catalog,|_|Ok(()))
+        self.create_layer_with(handle,name,catalog,4326,|_|Ok(()))
     }
     /// `seed` fills the staged store before the layer becomes visible, so a failure publishes nothing.
-    fn create_layer_with(&self,handle:Uuid,name:String,catalog:Option<(Uuid,String,bool)>,seed:impl FnOnce(&LocalStore)->Result<()>)->Result<LayerInfo>{
+    fn create_layer_with(&self,handle:Uuid,name:String,catalog:Option<(Uuid,String,bool)>,srid:u32,seed:impl FnOnce(&LocalStore)->Result<()>)->Result<LayerInfo>{
         if name.trim().is_empty()||name.len()>256{return Err("INVALID_LAYER_NAME")}
         let mut s=self.lock()?;let w=s.open.get_mut(&handle).ok_or("STALE_HANDLE")?;
         if w.layer.is_some(){return Err("ROOT_WORKSPACE_REQUIRED")}
@@ -268,11 +287,12 @@ impl Host {
             let l=c.layers.iter().find(|l|&l.table==table).ok_or("LAYER_NOT_FOUND")?;
             (Some(l.epsg),Some(l.table.clone()))
         }else{(None,None)};
-        let info=LayerInfo{id:Uuid::new_v4(),name:name.trim().to_owned(),source_epsg,source_table};
+        let info=LayerInfo{id:Uuid::new_v4(),name:name.trim().to_owned(),source_epsg,source_table,crs:srid,provenance:None};
         let stage=tempfile::tempdir_in(&dir).map_err(|_|"STORAGE_UNAVAILABLE")?;
         let p=stage.path().join("workspace.gpkg");
         {
-            let store=LocalStore::open(&p,QUOTA).map_err(store_err)?;
+            // WGS 84 layers stay schema 3, readable by builds before SPEC 101.
+            let store=if srid==4326{LocalStore::open(&p,QUOTA)}else{LocalStore::create(&p,QUOTA,srid)}.map_err(store_err)?;
             if let Some((grant,table,preserve_schema))=&catalog{
                 let (_,c)=w.catalog.as_ref().filter(|(id,_)|id==grant).ok_or("STALE_HANDLE")?;
                 if *preserve_schema{c.import_with_schema(&store,table)?;}else{c.import(&store,table)?;}
@@ -289,30 +309,117 @@ impl Host {
     /// Shared-engine processing over features of open project layers. Preview never writes.
     pub fn process(&self,root:Uuid,req:crate::local_processing::Request,publish:bool,cancel:&std::sync::atomic::AtomicBool)->Result<Value>{
         req.validate()?;
-        let (left,right)={
+        let (epsg,left,right)={
             let s=self.lock()?;let w=s.open.get(&root).ok_or("STALE_HANDLE")?;
             if w.layer.is_some(){return Err("ROOT_WORKSPACE_REQUIRED")}
             let project=w.project;
+            // QGIS: the first input layer CRS is the run CRS; other layers are transformed into it (SPEC 101 FR-008).
+            let epsg=layer_store(&s,project,&req.left.first().ok_or("PROCESSING_INPUT_LIMIT")?.layer)?.srid();
             let read=|refs:&[crate::local_processing::FeatureRef]|->Result<Vec<ovg_mobile_engine::processing::Input>>{
                 let mut groups:Vec<(&str,Vec<Uuid>)>=Vec::new();
                 for r in refs{if let Some(i)=groups.iter().position(|(l,_)|*l==r.layer){groups[i].1.push(r.feature)}else{groups.push((r.layer.as_str(),vec![r.feature]))}}
                 let mut out=Vec::new();
                 for (layer,ids) in groups{
-                    let key=if layer=="root"{None}else{Some(Uuid::parse_str(layer).map_err(|_|"INVALID_LAYER")?)};
-                    let open=s.open.values().find(|o|o.project==project&&o.layer==key).ok_or("LAYER_NOT_OPEN")?;
-                    out.extend(open._store.processing_inputs(&ids,&[]).map_err(store_err)?.0);
+                    let store=layer_store(&s,project,layer)?;
+                    out.extend(crate::local_processing::to_crs(store.processing_inputs(&ids,&[]).map_err(store_err)?.0,store.srid(),epsg)?);
                 }
                 Ok(out)
             };
-            (read(&req.left)?,read(&req.right)?)
+            (epsg,read(&req.left)?,read(&req.right)?)
         };
-        let rows=crate::local_processing::execute(&req,&left,&right,cancel)?;
+        let rows=crate::local_processing::execute(&req,&left,&right,cancel,epsg)?;
         if cancel.load(std::sync::atomic::Ordering::Acquire){return Err("CANCELLED")}
-        if !publish{return Ok(json!({"count":rows.len(),"data":crate::local_processing::preview(req.operation,&rows)?}))}
+        if !publish{return Ok(json!({"count":rows.len(),"data":crate::local_processing::preview(req.operation,epsg,&rows)?}))}
         if rows.is_empty(){return Err("EMPTY_PROCESSING_RESULT")}
         let count=rows.len();let batch=crate::local_processing::mutations(req.operation,rows);
-        let info=self.create_layer_with(root,req.name.trim().to_owned(),None,|store|store.apply_batch(&batch).map(|_|()).map_err(store_err))?;
+        let info=self.create_layer_with(root,req.name.trim().to_owned(),None,epsg,|store|store.apply_batch(&batch).map(|_|()).map_err(store_err))?;
         Ok(json!({"layer":info.id,"count":count}))
+    }
+    /// SPEC 101 Reproject: a whole layer, or a selection, through the national route into a new layer
+    /// stored in the target CRS. Pages are read under short host locks and staged outside them. Every
+    /// page must see the journal the run started on; a refusal or cancel publishes nothing.
+    pub fn reproject(&self,root:Uuid,req:&crate::local_processing::Request,publish:bool,cancel:&std::sync::atomic::AtomicBool,progress:&dyn Fn(u64,u64))->std::result::Result<Value,String>{
+        req.validate()?;
+        let target=req.reproject_target()?;
+        let key=req.layer.as_deref().or(req.left.first().map(|r|r.layer.as_str())).ok_or("PROCESSING_INPUT_LIMIT")?.to_owned();
+        if req.left.iter().any(|r|r.layer!=key){return Err("REPROJECT_ONE_LAYER".into())}
+        let layer=if key=="root"{None}else{Some(Uuid::parse_str(&key).map_err(|_|"INVALID_LAYER")?)};
+        let ids:Vec<Uuid>=req.left.iter().map(|r|r.feature).collect();
+        if ids.iter().collect::<std::collections::HashSet<_>>().len()!=ids.len(){return Err(store_err(StoreError::Invalid).into())}
+        let (project,marker)={
+            let s=self.lock()?;let w=s.open.get(&root).ok_or("STALE_HANDLE")?;
+            if w.layer.is_some(){return Err("ROOT_WORKSPACE_REQUIRED".into())}
+            let p=w.project;
+            if publish&&self.list_layers_for(p)?.len()>=32{return Err("RESOURCE_LIMIT".into())}
+            (p,s.open.values().find(|o|o.project==p&&o.layer==layer).ok_or("LAYER_NOT_OPEN")?._store.change_marker().map_err(store_err)?)
+        };
+        let source=|f:&mut dyn FnMut(&LocalStore)->Result<()>|->Result<()>{
+            let s=self.lock()?;
+            let store=&s.open.values().find(|o|o.project==project&&o.layer==layer).ok_or("LAYER_NOT_OPEN")?._store;
+            if store.change_marker().map_err(store_err)?!=marker{return Err("SOURCE_CHANGED")}
+            f(store)
+        };
+        let (mut srid,mut total,mut schema)=(0,0,Value::Null);
+        source(&mut |s|{srid=s.srid();schema=read_attribute_schema(s)?;total=if ids.is_empty(){s.feature_count().map_err(store_err)?}else{ids.len() as u64};Ok(())})?;
+        if srid==target{return Err("REPROJECT_SAME_CRS".into())}
+        let route=ovg_mobile_engine::crs::route_provenance(srid,target).ok_or("UNSUPPORTED_CRS")?;
+        let stage=if publish{
+            let dir=self.layers_dir(project);fs::create_dir_all(&dir).map_err(|_|"STORAGE_UNAVAILABLE")?;real_dir(&dir)?;
+            let stage=tempfile::tempdir_in(&dir).map_err(|_|"STORAGE_UNAVAILABLE")?;
+            let store=LocalStore::create(&stage.path().join("workspace.gpkg"),QUOTA,target).map_err(store_err)?;
+            let fields:Option<Vec<ovg_mobile_engine::attributes::Field>>=serde_json::from_value(schema).map_err(|_|"INVALID_LOCAL_DATA")?;
+            if let Some(f)=fields{store.set_attribute_schema(&f).map_err(store_err)?}
+            Some((store,stage))
+        }else{None};
+        progress(0,total);
+        let (mut done,mut after,mut pending)=(0u64,0i64,ids.as_slice());
+        loop{
+            if cancel.load(std::sync::atomic::Ordering::Acquire){return Err("CANCELLED".into())}
+            let mut page:Vec<(String,Vec<u8>,Value)>=Vec::new();
+            if ids.is_empty(){
+                source(&mut |s|{
+                    let rows=s.page_native(after,REPROJECT_PAGE).map_err(store_err)?;
+                    if let Some((fid,_))=rows.last(){after=*fid}
+                    page=rows.into_iter().map(|(_,f)|(f.feature_id.to_string(),f.wkb,f.attributes)).collect();Ok(())
+                })?;
+            }else if !pending.is_empty(){
+                // FR-009: a selection of any size is read in chunks the shared reader accepts.
+                let (chunk,rest)=pending.split_at(pending.len().min(crate::local_processing::MAX_FEATURES));
+                source(&mut |s|{page=s.processing_inputs(chunk,&[]).map_err(store_err)?.0.into_iter().map(|i|(i.id,i.wkb,i.attributes)).collect();Ok(())})?;
+                pending=rest;
+            }
+            if page.is_empty(){break}
+            let mut batch=Vec::with_capacity(page.len());
+            for (id,wkb,attributes) in page{
+                // FR-003: the refusal names the code and the source feature.
+                let wkb=ovg_mobile_engine::crs::reproject_wkb(&wkb,srid,target).map_err(|e|{
+                    let code=match e{ovg_mobile_engine::Error::Spatial(c)=>c,_=>"INVALID_GEOMETRY".into()};
+                    format!("{code}: {}",id.split('@').next().unwrap_or(&id))
+                })?;
+                batch.push(ovg_local_storage::Mutation{operation_id:Uuid::new_v4(),feature_id:Uuid::new_v4(),expected_revision:0,attributes,wkb:Some(wkb)});
+            }
+            done+=batch.len() as u64;
+            if let Some((store,_))=&stage{store.apply_batch(&batch).map_err(store_err)?;}
+            progress(done,total);
+        }
+        if done==0{return Err("EMPTY_PROCESSING_RESULT".into())}
+        let Some((store,stage))=stage else{return Ok(json!({"count":done,"crs":target,"route":route}))};
+        let scope=if ids.is_empty(){"layer"}else{"selection"};
+        store.checkpoint().map_err(store_err)?;drop(store);
+        let info=LayerInfo{id:Uuid::new_v4(),name:req.name.trim().to_owned(),source_epsg:None,source_table:None,crs:target,provenance:Some(json!({
+            "operation":"reproject","source_layer":key,"source_crs":srid,"target_crs":target,"features":done,
+            "scope":scope,"route":route}))};
+        let mut meta=fs::OpenOptions::new().write(true).create_new(true).open(stage.path().join("layer.json")).map_err(|_|"STORAGE_UNAVAILABLE")?;
+        serde_json::to_writer(&mut meta,&info).map_err(|_|"INVALID_LAYER")?;
+        meta.sync_all().map_err(|_|"STORAGE_UNAVAILABLE")?;drop(meta);
+        let s=self.lock()?;
+        // A cancel that arrives after the last page still publishes nothing.
+        if cancel.load(std::sync::atomic::Ordering::Acquire){return Err("CANCELLED".into())}
+        if !s.open.contains_key(&root){return Err("STALE_HANDLE".into())}
+        if self.list_layers_for(project)?.len()>=32{return Err("RESOURCE_LIMIT".into())}
+        fs::rename(stage.path(),self.layers_dir(project).join(info.id.to_string())).map_err(|_|"STORAGE_UNAVAILABLE")?;
+        drop(s);
+        Ok(json!({"layer":info.id,"count":done}))
     }
     pub fn open_layer(&self,root:Uuid,layer:Uuid)->Result<Opened>{
         let mut s=self.lock()?;
@@ -321,7 +428,7 @@ impl Host {
         let project=base.project;
         if s.open.len()>=MAX_OPEN{return Err("RESOURCE_LIMIT")}
         if s.open.values().any(|w|w.project==project&&w.layer==Some(layer)){return Err("LAYER_ALREADY_OPEN")}
-        self.layer_info(project,layer)?;
+        let info=self.layer_info(project,layer)?;
         let path=self.layer_path(project,layer);
         for suffix in ["-wal","-shm","-journal"]{
             let mut side=path.as_os_str().to_os_string();side.push(suffix);
@@ -332,6 +439,7 @@ impl Host {
             }
         }
         let store=LocalStore::open(&path,QUOTA).map_err(store_err)?;
+        if store.srid()!=info.crs{return Err("INVALID_LAYER")}
         let cache=ovg_mobile_engine::viewport::Cache::new(16*1024*1024).map_err(err)?;
         let workspace=self.engine.open_workspace(s.session).map_err(err)?;
         let handle=Uuid::new_v4();
@@ -566,6 +674,29 @@ impl Host {
             Ok(())
         })
     }
+    /// Shapefile ZIP in the layer CRS with its `.prj` (SPEC 101 FR-010), through the shared writer.
+    pub fn export_shapefile(&self,handle:Uuid,path:&Path)->Result<()>{
+        use std::io::Write;
+        if path.exists(){return Err("DESTINATION_EXISTS")}
+        let name=path.file_stem().and_then(|s|s.to_str()).ok_or("INVALID_STORAGE")?;
+        let bytes=self.read(handle,|w|{
+            let mut features=Vec::new();let mut after=0;
+            loop{
+                let page=w._store.page_native(after,REPROJECT_PAGE).map_err(store_err)?;
+                let Some(last)=page.last().map(|r|r.0) else{break};
+                for (_,f) in page{
+                    if features.len()>=ovg_formats::MAX_FEATURES{return Err("RESOURCE_LIMIT")}
+                    features.push(ovg_formats::Feature{geometry:ovg_formats::Geometry::from_wkb(&f.wkb).ok_or("INVALID_GEOMETRY")?,properties:f.attributes.as_object().cloned().unwrap_or_default()});
+                }
+                after=last;
+            }
+            ovg_formats::write(ovg_formats::Format::ShapefileZip,name,&features,i32::try_from(w._store.srid()).map_err(|_|"UNSUPPORTED_CRS")?).map_err(|e|e.code)
+        })?;
+        let mut stage=tempfile::NamedTempFile::new_in(path.parent().ok_or("INVALID_STORAGE")?).map_err(|_|"STORAGE_UNAVAILABLE")?;
+        stage.write_all(&bytes).and_then(|_|stage.as_file().sync_all()).map_err(|_|"STORAGE_UNAVAILABLE")?;
+        stage.persist_noclobber(path).map_err(|_|"DESTINATION_UNAVAILABLE")?;
+        Ok(())
+    }
     pub fn checkpoint(&self,handle:Uuid)->Result<()>{
         self.read(handle,|w|w._store.checkpoint().map_err(store_err))
     }
@@ -640,6 +771,8 @@ impl Host {
                     match fs::symlink_metadata(side){Ok(m) if !m.file_type().is_file()=>return Err("INVALID_STORAGE"),Err(e) if e.kind()!=std::io::ErrorKind::NotFound=>return Err("INVALID_STORAGE"),_=>{}}
                 }
                 let store=LocalStore::open(&p,QUOTA).map_err(store_err)?;
+                // FR-011: a backup never carries a layer file in a CRS its layer.json does not declare.
+                if store.srid()!=layer.crs{return Err("INVALID_LAYER")}
                 store.export_snapshot(&snapshot).map_err(store_err)?;
             }
             total=total.checked_add(fs::metadata(&snapshot).map_err(|_|"STORAGE_UNAVAILABLE")?.len()).ok_or("RESOURCE_LIMIT")?;
@@ -659,6 +792,8 @@ impl Host {
         if dest.exists(){return Err("DESTINATION_EXISTS")}
         let stage=tempfile::tempdir().map_err(|_|"STORAGE_UNAVAILABLE")?;
         let (project,layers,_state)=self.snapshot_project(handle,stage.path())?;
+        // SPEC 101 FR-011: the unified store is WGS 84 only; never convert a layer silently.
+        if layers.iter().any(|l|l.crs!=4326){return Err("UNIFIED_REQUIRES_WGS84_LAYERS")}
         let mut sources=vec![ovg_project_store::migration::Source{layer:project,name:"Default".into(),snapshot:stage.path().join("workspace.gpkg")}];
         for layer in layers{
             sources.push(ovg_project_store::migration::Source{layer:layer.id,name:layer.name,snapshot:stage.path().join("layers").join(layer.id.to_string()).join("workspace.gpkg")});
@@ -681,7 +816,8 @@ impl Host {
         if self.list()?.len()>=MAX_PROJECTS{return Err("RESOURCE_LIMIT")}
         let id=Uuid::new_v4();
         let stage=tempfile::tempdir_in(&self.root).map_err(|_|"STORAGE_UNAVAILABLE")?;
-        crate::snapshot_restore::restore(path,stage.path())?;
+        // A snapshot becomes the default layer, which is WGS 84 (SPEC 101 FR-005); project backups carry other CRSs.
+        if crate::snapshot_restore::restore(path,stage.path())?!=4326{return Err("SNAPSHOT_NOT_WGS84")}
         fs::rename(stage.path(),self.root.join(id.to_string())).map_err(|_|"STORAGE_UNAVAILABLE")?;
         // TempDir destructor sees the old path, not the published workspace.
         Ok(Project{id})
@@ -715,6 +851,14 @@ impl Host {
             }
         }
         let store=LocalStore::open(&path,QUOTA).map_err(|_|"STORAGE_UNAVAILABLE")?;
+        // A publish interrupted by a crash leaves a staged `.tmp*` directory, never a layer:
+        // nothing of this project can be running while it is closed, so remove it.
+        let layers=self.layers_dir(id);
+        if real_dir(&layers).is_ok(){
+            for e in fs::read_dir(&layers).map_err(|_|"STORAGE_UNAVAILABLE")?.flatten(){
+                if e.file_name().to_string_lossy().starts_with(".tmp")&&e.file_type().is_ok_and(|t|t.is_dir()){let _=fs::remove_dir_all(e.path());}
+            }
+        }
         let workspace=self.engine.open_workspace(s.session).map_err(err)?;
         let handle=Uuid::new_v4();
         s.open.insert(handle,Open{engine:workspace,_store:store,project:id,layer:None,generation:0,cache:ovg_mobile_engine::viewport::Cache::new(16*1024*1024).map_err(err)?,raster:None,assets:HashMap::new(),catalog:None,direct:None});
@@ -932,5 +1076,240 @@ mod tests{
         assert!(h.start(w.handle,4326,3857,vec![1.,0.]).is_err());
         let w2=h.open(p.id).unwrap();h.close(w2.handle).unwrap();
         drop(h);fs::remove_dir_all(root).unwrap();
+    }
+    /// SPEC 101 SC-003/SC-004 and FR-009: a VN-2000 copy with provenance, the source untouched;
+    /// an out-of-area vertex, a cancel or a source edit mid-run publishes nothing.
+    #[test] fn reproject_publishes_a_vn2000_layer_or_nothing(){
+        use std::sync::atomic::AtomicBool;
+        let root=std::env::temp_dir().join(format!("ovg-rp-{}",Uuid::new_v4()));
+        let h=Host::new(root.clone()).unwrap();let p=h.create().unwrap();let w=h.open(p.id).unwrap();
+        let (parcel,well)=(Uuid::new_v4(),Uuid::new_v4());
+        h.edit(w.handle,Uuid::new_v4(),parcel,"0".into(),Some("polygon".into()),vec![105.85,21.03,105.851,21.03,105.851,21.031],json!({"so_thua":12,"chu":"An"})).unwrap();
+        h.edit(w.handle,Uuid::new_v4(),well,"0".into(),Some("point".into()),vec![105.86,21.04],json!({"sau":30.5})).unwrap();
+        let request=|target:u32,layer:Option<&str>,left:Value|->crate::local_processing::Request{serde_json::from_value(json!({
+            "operation":"reproject","left":left,"right":[],"distance":null,"parameters":{"target_srid":target},"name":"Lớp mặc định (EPSG:5897)","layer":layer})).unwrap()};
+        let whole=request(5897,Some("root"),json!([]));
+        let (run,quiet)=(AtomicBool::new(false),|_:u64,_:u64|{});
+        let layers=|| h.list_layers(w.handle).unwrap().len();
+        let leftovers=||fs::read_dir(h.layers_dir(p.id)).map(|d|d.count()).unwrap_or(0);
+        let revision=h.feature(w.handle,parcel).unwrap()["revision"].clone();
+        assert_eq!(h.reproject(w.handle,&whole,false,&run,&quiet).unwrap()["count"],2);
+        assert_eq!((layers(),leftovers()),(0,0));
+        let seen=std::sync::Mutex::new(Vec::new());
+        let out=h.reproject(w.handle,&whole,true,&run,&|d:u64,t:u64|seen.lock().unwrap().push((d,t))).unwrap();
+        assert_eq!(seen.into_inner().unwrap().last(),Some(&(2,2)));
+        let id:Uuid=serde_json::from_value(out["layer"].clone()).unwrap();
+        let info=h.layer_info(p.id,id).unwrap();
+        assert_eq!((info.crs,info.name.as_str()),(5897,"Lớp mặc định (EPSG:5897)"));
+        let pr=info.provenance.unwrap();
+        assert_eq!((pr["source_layer"].as_str(),pr["source_crs"].as_u64(),pr["target_crs"].as_u64(),pr["scope"].as_str()),(Some("root"),Some(4326),Some(5897),Some("layer")));
+        assert_eq!(pr["route"]["operation_id"],"epsg-6960-national");
+        assert_eq!(h.feature(w.handle,parcel).unwrap()["revision"],revision);
+        {
+            let copy=LocalStore::open(&h.layer_path(p.id,id),QUOTA).unwrap();
+            assert_eq!(copy.srid(),5897);
+            let rows=copy.page_native(0,10).unwrap();
+            assert_eq!(rows.len(),2);
+            let mut attrs:Vec<_>=rows.iter().map(|(_,f)|f.attributes.clone()).collect();attrs.sort_by_key(|a|a.to_string());
+            assert_eq!(attrs,vec![json!({"chu":"An","so_thua":12}),json!({"sau":30.5})]);
+            let point=rows.iter().find(|(_,f)|f.attributes.get("sau").is_some()).unwrap();
+            let want=ovg_spatial::transform_national(4326,5897,ovg_spatial::Coord2D::new(105.86,21.04)).unwrap();
+            let x=f64::from_le_bytes(point.1.wkb[5..13].try_into().unwrap());let y=f64::from_le_bytes(point.1.wkb[13..21].try_into().unwrap());
+            assert!((x-want.x).abs()<1e-6&&(y-want.y).abs()<1e-6);
+        }
+        let o=h.open_layer(w.handle,id).unwrap();h.close(o.handle).unwrap();
+        // Selection, same CRS, and a layer that is not open.
+        let one=request(32648,None,json!([{"layer":"root","feature":parcel}]));
+        assert_eq!(h.reproject(w.handle,&one,false,&run,&quiet).unwrap()["count"],1);
+        assert_eq!(h.reproject(w.handle,&request(4326,Some("root"),json!([])),false,&run,&quiet).unwrap_err(),"REPROJECT_SAME_CRS");
+        assert_eq!(h.reproject(w.handle,&request(4326,Some(id.to_string().as_str()),json!([])),false,&run,&quiet).unwrap_err(),"LAYER_NOT_OPEN");
+        // FR-003: one vertex outside the EPSG:6960 area names the code and the feature; nothing is published.
+        let far=Uuid::new_v4();
+        h.edit(w.handle,Uuid::new_v4(),far,"0".into(),Some("line".into()),vec![109.,21.,112.,21.],json!({})).unwrap();
+        assert_eq!(h.reproject(w.handle,&whole,true,&run,&quiet).unwrap_err(),format!("TRANSFORMATION_OUT_OF_AREA: {far}"));
+        assert_eq!((layers(),leftovers()),(1,1));
+        // A cancel, or an edit to the source mid-run, leaves no layer and no staged files.
+        let utm=request(32648,Some("root"),json!([]));
+        run.store(true,std::sync::atomic::Ordering::Release);
+        assert_eq!(h.reproject(w.handle,&utm,true,&run,&quiet).unwrap_err(),"CANCELLED");
+        let run=AtomicBool::new(false);
+        let edit=||h.edit(w.handle,Uuid::new_v4(),Uuid::new_v4(),"0".into(),Some("point".into()),vec![105.9,21.],json!({})).unwrap();
+        assert_eq!(h.reproject(w.handle,&utm,true,&run,&|d:u64,_:u64|if d==0{edit()}).unwrap_err(),"SOURCE_CHANGED");
+        assert_eq!((layers(),leftovers()),(1,1));
+        // FR-009: after a page is staged, a cancel or a source edit still leaves nothing, and a
+        // selection longer than 128 features is read in chunks.
+        let points:Vec<Uuid>=(0..1100).map(|_|Uuid::new_v4()).collect();
+        let batch:Vec<_>=points.iter().enumerate().map(|(i,&id)|ovg_local_storage::Mutation{operation_id:Uuid::new_v4(),feature_id:id,expected_revision:0,attributes:json!({}),
+            wkb:Some(ovg_mobile_engine::edit::draft("point",&[105.8+i as f64*1e-4,21.]).unwrap())}).collect();
+        h.read(w.handle,|o|o._store.apply_batch(&batch).map(|_|()).map_err(store_err)).unwrap();
+        let mercator=request(3857,Some("root"),json!([]));
+        let late=AtomicBool::new(false);
+        assert_eq!(h.reproject(w.handle,&mercator,true,&late,&|d:u64,_:u64|if d>=1024{late.store(true,std::sync::atomic::Ordering::Release)}).unwrap_err(),"CANCELLED");
+        assert_eq!(h.reproject(w.handle,&mercator,true,&run,&|d:u64,_:u64|if d==1024{edit()}).unwrap_err(),"SOURCE_CHANGED");
+        assert_eq!((layers(),leftovers()),(1,1));
+        let refs:Vec<Value>=points[..300].iter().map(|f|json!({"layer":"root","feature":f})).collect();
+        assert_eq!(h.reproject(w.handle,&request(3857,None,json!(refs)),false,&run,&quiet).unwrap()["count"],300);
+        let twice=json!([{"layer":"root","feature":points[0]},{"layer":"root","feature":points[0]}]);
+        assert!(h.reproject(w.handle,&request(3857,None,twice),false,&run,&quiet).is_err());
+        // A stage left by a crash is swept when the project is opened again.
+        fs::create_dir(h.layers_dir(p.id).join(".tmpcrash")).unwrap();
+        h.close(w.handle).unwrap();let w=h.open(p.id).unwrap();
+        assert_eq!(leftovers(),1);
+        h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
+    }
+    /// SPEC 101 SC-007 / FR-008: on a VN-2000 layer with a WGS 84 overlay, buffer (metres), clip and
+    /// spatial join publish VN-2000 layers; the overlay is moved into the input layer CRS.
+    #[test] fn processing_runs_in_the_first_input_layer_crs(){
+        use std::sync::atomic::AtomicBool;
+        let root=std::env::temp_dir().join(format!("ovg-fr8-{}",Uuid::new_v4()));
+        let h=Host::new(root.clone()).unwrap();let p=h.create().unwrap();let w=h.open(p.id).unwrap();
+        let run=AtomicBool::new(false);
+        h.edit(w.handle,Uuid::new_v4(),Uuid::new_v4(),"0".into(),Some("polygon".into()),vec![105.85,21.03,105.851,21.03,105.851,21.031,105.85,21.031],json!({"so_thua":12})).unwrap();
+        let rp:crate::local_processing::Request=serde_json::from_value(json!({"operation":"reproject","left":[],"right":[],"distance":null,"parameters":{"target_srid":5897},"name":"VN","layer":"root"})).unwrap();
+        let vn:Uuid=serde_json::from_value(h.reproject(w.handle,&rp,true,&run,&|_:u64,_:u64|{}).unwrap()["layer"].clone()).unwrap();
+        // WGS 84 overlay in the default layer: the eastern half of the parcel.
+        let mask=Uuid::new_v4();
+        h.edit(w.handle,Uuid::new_v4(),mask,"0".into(),Some("polygon".into()),vec![105.8505,21.02,105.86,21.02,105.86,21.04,105.8505,21.04],json!({"vung":"A"})).unwrap();
+        let o=h.open_layer(w.handle,vn).unwrap();
+        let feature=h.attributes(o.handle,"0".into(),10,String::new()).unwrap()["rows"][0]["id"].clone();
+        let request=|op:&str,right:Value,distance:Option<f64>|->crate::local_processing::Request{serde_json::from_value(json!({
+            "operation":op,"left":[{"layer":vn,"feature":feature}],"right":right,"distance":distance,"name":op})).unwrap()};
+        let overlay=json!([{"layer":"root","feature":mask}]);
+        let width=|layer:&Value|->(u32,f64,Vec<Value>){
+            let id:Uuid=serde_json::from_value(layer.clone()).unwrap();
+            let s=LocalStore::open(&h.layer_path(p.id,id),QUOTA).unwrap();
+            let rows=s.page_native(0,10).unwrap();
+            let g=ovg_spatial::parse_xy_wkb(&rows[0].1.wkb,&ovg_spatial::ValidationLimits::default()).unwrap();
+            let b=ovg_spatial::validate_geometry(&g.geometry,&ovg_spatial::ValidationLimits::default()).unwrap().bbox;
+            (s.srid(),b.max_x-b.min_x,rows.into_iter().map(|(_,f)|f.attributes).collect())
+        };
+        let (srid,parcel,_)=width(&json!(vn));
+        assert!(srid==5897&&(parcel-104.).abs()<2.,"{parcel}");
+        let buffer=h.process(w.handle,request("buffer",json!([]),Some(10.)),true,&run).unwrap();
+        let (srid,buffered,_)=width(&buffer["layer"]);
+        assert!(srid==5897&&(buffered-parcel-20.).abs()<0.5,"{buffered} {parcel}");
+        let clip=h.process(w.handle,request("clip",overlay.clone(),None),true,&run).unwrap();
+        let (srid,clipped,_)=width(&clip["layer"]);
+        assert!(srid==5897&&(clipped-parcel/2.).abs()<2.,"{clipped} {parcel}");
+        let join=h.process(w.handle,request("spatial_join",overlay.clone(),None),true,&run).unwrap();
+        let (srid,joined,attrs)=width(&join["layer"]);
+        assert_eq!((srid,joined,attrs[0]["so_thua"].clone(),attrs[0]["overlay_vung"].clone()),(5897,parcel,json!(12),json!("A")));
+        // The preview is drawn on the map, so it is WGS 84.
+        let preview=h.process(w.handle,request("clip",overlay,None),false,&run).unwrap();
+        let x=preview["data"]["features"][0]["geometry"]["coordinates"][0][0][0][0].as_f64().unwrap();
+        assert!((105.85..105.852).contains(&x),"{x}");
+        h.close(o.handle).unwrap();h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
+    }
+    /// SPEC 101 SC-009 / FR-011: a VN-2000 layer keeps its CRS through integrity check, backup and
+    /// restore; a manifest naming another CRS, a snapshot as default layer and the unified store refuse it.
+    #[test] fn vn2000_layer_keeps_its_crs_through_backup_and_restore(){
+        use std::sync::atomic::AtomicBool;
+        let root=std::env::temp_dir().join(format!("ovg-bk-{}",Uuid::new_v4()));let files=tempfile::tempdir().unwrap();
+        let h=Host::new(root.clone()).unwrap();let p=h.create().unwrap();let w=h.open(p.id).unwrap();
+        h.edit(w.handle,Uuid::new_v4(),Uuid::new_v4(),"0".into(),Some("point".into()),vec![105.86,21.04],json!({"sau":30.5})).unwrap();
+        let rp:crate::local_processing::Request=serde_json::from_value(json!({"operation":"reproject","left":[],"right":[],"distance":null,"parameters":{"target_srid":5897},"name":"VN","layer":"root"})).unwrap();
+        let vn:Uuid=serde_json::from_value(h.reproject(w.handle,&rp,true,&AtomicBool::new(false),&|_:u64,_:u64|{}).unwrap()["layer"].clone()).unwrap();
+        let native=LocalStore::open(&h.layer_path(p.id,vn),QUOTA).unwrap().page_native(0,1).unwrap()[0].1.wkb.clone();
+        let o=h.open_layer(w.handle,vn).unwrap();
+        let report=h.integrity_report(o.handle).unwrap();
+        assert_eq!((report["ok"].as_bool(),report["crs"].as_u64()),(Some(true),Some(5897)));
+        assert_eq!(h.integrity_report(w.handle).unwrap()["crs"],4326);
+        // FR-010: Shapefile keeps the layer CRS (.prj EPSG:5897) and the stored coordinates.
+        let shp=files.path().join("vn.zip");h.export_shapefile(o.handle,&shp).unwrap();
+        let read=ovg_formats::read(ovg_formats::Format::ShapefileZip,&fs::read(&shp).unwrap(),None,ovg_formats::Limits::DESKTOP).unwrap();
+        assert_eq!((read.epsg,read.features.len(),read.features[0].properties["sau"].clone()),(Some(5897),1,json!(30.5)));
+        assert_eq!(&read.features[0].geometry.to_wkb()[5..21],&native[5..21]);
+        assert_eq!(h.export_shapefile(o.handle,&shp).err(),Some("DESTINATION_EXISTS"));
+        let snap=files.path().join("vn.gpkg");h.snapshot(o.handle,&snap).unwrap();
+        assert_eq!(h.restore_snapshot(&snap).err(),Some("SNAPSHOT_NOT_WGS84"));
+        h.close(o.handle).unwrap();
+        assert_eq!(h.export_unified_candidate(w.handle,&files.path().join("u.sqlite")).unwrap_err(),"UNIFIED_REQUIRES_WGS84_LAYERS");
+        let bundle=files.path().join("b.ovgproj");h.backup_project(w.handle,&bundle).unwrap();
+        let q=h.restore_project(&bundle).unwrap();
+        let info=h.layer_info(q.id,vn).unwrap();
+        assert!(info.crs==5897&&info.provenance.is_some());
+        let copy=LocalStore::open(&h.layer_path(q.id,vn),QUOTA).unwrap();
+        assert_eq!((copy.srid(),copy.page_native(0,1).unwrap()[0].1.wkb.clone()),(5897,native));
+        drop(copy);
+        let stage=tempfile::tempdir().unwrap();
+        let (_,mut layers,state)=h.snapshot_project(w.handle,stage.path()).unwrap();
+        layers[0].crs=4326;
+        let forged=files.path().join("forged.ovgproj");crate::project_backup::write_bundle(stage.path(),&layers,&state,&forged).unwrap();
+        assert_eq!(h.restore_project(&forged).err(),Some("INVALID_LAYER"));
+        // Layer files written before SPEC 101 carry no CRS: WGS 84.
+        let old:LayerInfo=serde_json::from_value(json!({"id":Uuid::new_v4(),"name":"cũ","source_epsg":null,"source_table":null})).unwrap();
+        assert_eq!((old.crs,old.provenance.is_none()),(4326,true));
+        // A geometry header in another SRID fails the integrity CRS check (temporary test file).
+        let o=h.open_layer(w.handle,vn).unwrap();
+        {
+            let c=rusqlite::Connection::open(h.layer_path(p.id,vn)).unwrap();
+            // The index triggers call these; the index row is irrelevant to this check.
+            for f in ["ST_MinX","ST_MaxX","ST_MinY","ST_MaxY"]{c.create_scalar_function(f,1,rusqlite::functions::FunctionFlags::SQLITE_UTF8,|_|Ok(0.0)).unwrap();}
+            let mut g:Vec<u8>=c.query_row("SELECT geom FROM features",[],|r|r.get(0)).unwrap();
+            g[4..8].copy_from_slice(&4326u32.to_le_bytes());
+            assert_eq!(c.execute("UPDATE features SET geom=?1",[g]).unwrap(),1);
+        }
+        let bad=h.integrity_report(o.handle).unwrap();
+        assert_eq!((bad["ok"].as_bool(),bad["crs_ok"].as_bool(),bad["foreign_srid"].as_i64()),(Some(false),Some(false),Some(1)));
+        h.close(o.handle).unwrap();
+        // A layer file whose CRS no longer matches its layer.json is not backed up.
+        let mut info=h.layer_info(p.id,vn).unwrap();info.crs=4326;
+        fs::write(h.layers_dir(p.id).join(vn.to_string()).join("layer.json"),serde_json::to_vec(&info).unwrap()).unwrap();
+        assert_eq!(h.backup_project(w.handle,&files.path().join("bad.ovgproj")).err(),Some("INVALID_LAYER"));
+        h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
+    }
+    /// SPEC 101 SC-008, run in release on the GitHub Windows runner (`--ignored`): 200 000 parcels
+    /// reprojected to VN-2000 within 60 s adding at most 512 MiB; a cancel leaves no layer; the same
+    /// viewport tiles take at most 1.5x as long from the VN-2000 copy as from the WGS 84 layer.
+    #[test] #[ignore] fn spec101_reproject_benchmark(){
+        use std::sync::atomic::{AtomicBool,Ordering};use std::time::Instant;
+        // Bytes of this process, from the OS (Windows); 0 elsewhere.
+        let memory=|field:&str|->u64{std::process::Command::new("powershell").args(["-NoProfile","-Command",&format!("(Get-Process -Id {}).{field}",std::process::id())])
+            .output().ok().and_then(|o|String::from_utf8_lossy(&o.stdout).trim().parse().ok()).unwrap_or(0)};
+        let root=std::env::temp_dir().join(format!("ovg-bench-{}",Uuid::new_v4()));
+        let h=Host::new(root.clone()).unwrap();let p=h.create().unwrap();
+        let (cols,rows)=(500u32,400u32);
+        let fixture=Instant::now();
+        {
+            let s=LocalStore::open(&h.project_path(p.id),QUOTA).unwrap();
+            let mut batch=Vec::with_capacity(4096);
+            for i in 0..cols*rows{
+                let (x,y)=(105.5+f64::from(i%cols)*0.0005,20.8+f64::from(i/cols)*0.0005);
+                batch.push(ovg_local_storage::Mutation{operation_id:Uuid::new_v4(),feature_id:Uuid::new_v4(),expected_revision:0,attributes:json!({"so_thua":i,"to":i/cols}),
+                    wkb:Some(ovg_mobile_engine::edit::draft("polygon",&[x,y,x+0.0004,y,x+0.0004,y+0.0004,x,y+0.0004]).unwrap())});
+                if batch.len()==4096{s.apply_batch(&batch).unwrap();batch.clear();}
+            }
+            if !batch.is_empty(){s.apply_batch(&batch).unwrap();}
+            s.checkpoint().unwrap();
+        }
+        let fixture_ms=fixture.elapsed().as_millis();
+        let w=h.open(p.id).unwrap();
+        let req:crate::local_processing::Request=serde_json::from_value(json!({"operation":"reproject","left":[],"right":[],"distance":null,"parameters":{"target_srid":5897},"name":"VN","layer":"root"})).unwrap();
+        let before=memory("WorkingSet64");
+        let started=Instant::now();
+        let out=h.reproject(w.handle,&req,true,&AtomicBool::new(false),&|_:u64,_:u64|{}).unwrap();
+        let elapsed=started.elapsed().as_secs_f64();
+        let added=memory("PeakWorkingSet64").saturating_sub(before);
+        assert_eq!(out["count"],200_000);
+        let vn:Uuid=serde_json::from_value(out["layer"].clone()).unwrap();
+        // Viewport tiles: the same 100 z16 tiles, cache bypassed, from both layers.
+        let (wgs,copy)=(LocalStore::open(&h.project_path(p.id),QUOTA).unwrap(),LocalStore::open(&h.layer_path(p.id,vn),QUOTA).unwrap());
+        let n=f64::from(1u32<<16);let lat=20.95_f64.to_radians();
+        let (x0,y0)=(((105.6+180.)/360.*n) as u32,((1.-(lat.tan()+1./lat.cos()).ln()/std::f64::consts::PI)/2.*n) as u32);
+        let tiles=|s:&LocalStore|->(f64,usize){let t=Instant::now();let mut bytes=0;
+            for dx in 0..10{for dy in 0..10{bytes+=crate::mvt::tile(s,16,x0+dx,y0+dy,&AtomicBool::new(false)).unwrap().len();}}(t.elapsed().as_secs_f64(),bytes)};
+        tiles(&wgs);tiles(&copy);
+        let ((t4326,b4326),(tvn,bvn))=(tiles(&wgs),tiles(&copy));
+        drop((wgs,copy));
+        // A cancel half way leaves no second layer and no staged files.
+        let cancel=AtomicBool::new(false);
+        assert_eq!(h.reproject(w.handle,&req,true,&cancel,&|d:u64,_:u64|if d>=100_000{cancel.store(true,Ordering::Release)}).unwrap_err(),"CANCELLED");
+        assert_eq!((h.list_layers(w.handle).unwrap().len(),fs::read_dir(h.layers_dir(p.id)).unwrap().count()),(1,1));
+        println!("SPEC101_BENCH {}",json!({"features":200_000,"fixture_ms":fixture_ms,"reproject_s":elapsed,"added_memory_mib":added/(1024*1024),
+            "tiles":100,"tiles_4326_s":t4326,"tiles_vn2000_s":tvn,"tile_ratio":tvn/t4326,"tile_bytes":[b4326,bvn]}));
+        assert!(elapsed<=60.,"{elapsed} s");
+        assert!(!cfg!(windows)||(before>0&&added<=512*1024*1024),"{added} bytes");
+        assert!(tvn/t4326<=1.5,"{tvn} / {t4326}");
+        h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
     }
 }

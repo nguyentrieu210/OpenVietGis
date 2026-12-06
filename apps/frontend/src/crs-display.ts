@@ -23,7 +23,7 @@ export const DISPLAY_CRS: DisplayCrs[] = [
   ...VN_ZONES.map(([lon0, where]) => ({ id: "VN2000-TM3-" + lon0, name: "VN-2000 / TM-3 kinh tuyến trục " + dms(lon0) + " · " + where, group: "VN-2000 TM-3 (bản đồ địa chính)", kind: "tm" as const, lon0, k0: 0.9999, vn2000: true, epsg: TM3_EPSG[lon0] })),
 ];
 /** SPEC 086: import source / export output CRS (mirrors ovg_core::crs::exchange_crs_codes).
- *  WGS 84 UTM 48N/49N is exchange-only: layers are never stored in it. */
+ *  `storage`: Web layer storage, which never uses WGS 84 UTM. Desktop Reproject may store any of them (SPEC 101). */
 const exchange = (c: DisplayCrs) => ({ code: c.epsg!, label: c.name, storage: c.group !== "UTM" });
 export const EXCHANGE_CRS: { code: number; label: string; storage: boolean }[] = [
   ...DISPLAY_CRS.slice(0, 2).map(exchange),
@@ -61,6 +61,12 @@ export function projectForDisplay(lon: number, lat: number, crs: DisplayCrs): [n
   return tm(l, p, crs.lon0!, crs.k0!);
 }
 export const findCrs = (id: string | null | undefined) => DISPLAY_CRS.find(c => c.id === id) ?? DISPLAY_CRS[0]!;
+/** WGS 84 lon/lat in an exchange CRS for display (SPEC 101: measure in the layer CRS); undefined for other codes. */
+export function displayInEpsg(lon: number, lat: number, epsg: number): [number, number] | undefined {
+  if (epsg === 4756) return toVn2000(lon, lat);
+  const crs = DISPLAY_CRS.find(c => c.epsg === epsg);
+  return crs && projectForDisplay(lon, lat, crs);
+}
 
 /** Conservative display domain, not an EPSG area-of-use polygon or survey certification. */
 export function displayCrsWarning(lon:number,lat:number,crs:DisplayCrs):string|null{

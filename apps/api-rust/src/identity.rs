@@ -1057,6 +1057,20 @@ async fn complete_login(
     }
 }
 
+/// End of a signed offline lease issued at `now_ms`: five minutes at most and
+/// never past the time left on its authority. `None` when none is left.
+#[cfg(any(
+    test,
+    feature = "desktop-auth-candidate",
+    feature = "mobile-auth-candidate"
+))]
+fn lease_end_ms(now_ms: i64, left: ovg_core::timestamp::Duration) -> Option<i64> {
+    let cap = ovg_core::timestamp::Duration::minutes(5);
+    // At most five minutes, so the cast cannot overflow.
+    let end = now_ms + left.min(cap).whole_milliseconds() as i64;
+    (end > now_ms).then_some(end)
+}
+
 fn database(state: &AppState) -> Result<&DbPool, AppError> {
     state.db_pool.as_ref().ok_or_else(|| {
         AppError::service_unavailable("DATABASE_UNAVAILABLE", "database unavailable")
@@ -1091,6 +1105,17 @@ mod tests {
         assert!(normalize_avatar("data:image/png;base64,AAAA").is_err());
         assert!(normalize_avatar("data:image/jpeg;base64,AAAA").is_err());
         assert!(normalize_avatar(&"a".repeat(150_001)).is_err());
+    }
+
+    #[test]
+    fn offline_lease_never_outlives_its_authority() {
+        use ovg_core::timestamp::Duration;
+        let now = 1_765_000_000_000;
+        assert_eq!(lease_end_ms(now, Duration::seconds(20)), Some(now + 20_000));
+        assert_eq!(lease_end_ms(now, Duration::hours(1)), Some(now + 300_000));
+        assert_eq!(lease_end_ms(now, Duration::ZERO), None);
+        assert_eq!(lease_end_ms(now, Duration::seconds(-5)), None);
+        assert_eq!(lease_end_ms(now, Duration::microseconds(400)), None);
     }
 
     #[test]

@@ -744,13 +744,23 @@ pub fn national_transformation(
 }
 
 /// WGS 84 / UTM zones over Vietnam: accepted for exchange (import source,
-/// export output) but not as a layer storage CRS.
+/// export output) and, on Desktop only, as a layer storage CRS (SPEC 101).
+/// Web storage excludes them (SPEC 086 FR-001).
 pub fn is_wgs84_utm_vietnam(code: u32) -> bool {
     matches!(code, 32648 | 32649)
 }
-/// Import sources and export outputs.
+/// Import sources, export outputs and Desktop layer storage CRSs (SPEC 101).
 pub fn is_exchange_crs(code: u32) -> bool {
     is_processing_crs(code) || is_wgs84_utm_vietnam(code)
+}
+/// EPSG code, name and OGC WKT of every exchange CRS, for `.prj` files and
+/// `gpkg_spatial_ref_sys` rows.
+pub fn crs_definitions() -> impl Iterator<Item = (i32, &'static str, &'static str)> {
+    include_str!("crs.tsv").lines().filter_map(|row| {
+        let (code, rest) = row.split_once('\t')?;
+        let (name, wkt) = rest.split_once('\t')?;
+        Some((code.parse().ok()?, name, wkt))
+    })
 }
 /// Sorted list for messages and pickers.
 #[must_use]

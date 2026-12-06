@@ -6,7 +6,7 @@ use crate::{
     DbPool,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use ovg_core::timestamp::{Duration, Timestamp};
+use ovg_core::timestamp::Duration;
 use sha2::{Digest, Sha256};
 use sqlx::Row;
 use subtle::ConstantTimeEq;
@@ -253,8 +253,8 @@ pub async fn rotate(pool: &DbPool, client: &Client, raw: &str) -> Result<Tokens,
         .bind(sid)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE identity.mobile_sessions SET access_hash=$1,access_expires_at=LEAST(absolute_expires_at,$2),idle_expires_at=LEAST(absolute_expires_at,$3) WHERE id=$4")
- .bind(digest(&access).as_slice()).bind(Timestamp::now()+Duration::minutes(10)).bind(Timestamp::now()+Duration::days(30)).bind(sid).execute(&mut *tx).await?;
+    sqlx::query("UPDATE identity.mobile_sessions SET access_hash=$1,access_expires_at=LEAST(absolute_expires_at,clock_timestamp()+interval '10 minutes'),idle_expires_at=LEAST(absolute_expires_at,clock_timestamp()+interval '30 days') WHERE id=$2")
+ .bind(digest(&access).as_slice()).bind(sid).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Tokens {
         session_id: sid,
@@ -268,18 +268,19 @@ pub struct MobileActor {
     pub session_id: Uuid,
     pub user_id: Uuid,
     pub device_id: Uuid,
-    /// Conservative deadline of the credential and its upstream human session.
-    pub expires_at: Timestamp,
+    /// Time left on the credential and its upstream human session, by the
+    /// database clock that also enforces it.
+    pub expires_in: Duration,
 }
 pub async fn authenticate(pool: &DbPool, client: &Client, raw: &str) -> Result<MobileActor, Error> {
     let hash = parse(raw, "ovg_ma_")?;
-    let row=sqlx::query("SELECT m.id,m.user_id,m.device_id,LEAST(m.access_expires_at,m.idle_expires_at,m.absolute_expires_at,s.expires_at) AS expires_at FROM identity.mobile_sessions m JOIN identity.web_sessions s ON s.id=m.web_session_id AND s.user_id=m.user_id JOIN identity.users u ON u.id=m.user_id JOIN identity.identity_links l ON l.id=s.identity_link_id AND l.user_id=u.id WHERE m.access_hash=$1 AND m.issuer=$2 AND m.audience=$3 AND m.revoked_at IS NULL AND m.access_expires_at>clock_timestamp() AND m.idle_expires_at>clock_timestamp() AND m.absolute_expires_at>clock_timestamp() AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.status='active' AND l.issuer=ANY($4)")
+    let row=sqlx::query("SELECT m.id,m.user_id,m.device_id,floor(extract(epoch FROM LEAST(m.access_expires_at,m.idle_expires_at,m.absolute_expires_at,s.expires_at)-clock_timestamp())*1000)::bigint AS expires_in_ms FROM identity.mobile_sessions m JOIN identity.web_sessions s ON s.id=m.web_session_id AND s.user_id=m.user_id JOIN identity.users u ON u.id=m.user_id JOIN identity.identity_links l ON l.id=s.identity_link_id AND l.user_id=u.id WHERE m.access_hash=$1 AND m.issuer=$2 AND m.audience=$3 AND m.revoked_at IS NULL AND m.access_expires_at>clock_timestamp() AND m.idle_expires_at>clock_timestamp() AND m.absolute_expires_at>clock_timestamp() AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.status='active' AND l.issuer=ANY($4)")
  .bind(hash.as_slice()).bind(&client.issuer).bind(&client.audience).bind(&client.upstream).fetch_optional(pool.inner()).await?.ok_or(Error::Invalid)?;
     Ok(MobileActor {
         session_id: row.try_get("id")?,
         user_id: row.try_get("user_id")?,
         device_id: row.try_get("device_id")?,
-        expires_at: row.try_get("expires_at")?,
+        expires_in: Duration::milliseconds(row.try_get("expires_in_ms")?),
     })
 }
 /// Recheck the exact mobile access credential inside the existing tenant
@@ -316,19 +317,20 @@ pub(crate) async fn current_in_transaction(
     Ok(row.is_some())
 }
 
-/// Capture an offline authority deadline under the tenant transaction. This
+/// Time left on a mobile credential and its upstream human session, by the
+/// database clock, under the tenant transaction. This
 /// explicit native issuer path also locks the upstream human session, so an
 /// issuer cannot race logout while signing a new lease.
-pub(crate) async fn authority_expiry_in_transaction(
+pub async fn authority_remaining_in_transaction(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     client: &Client,
     raw: &str,
     actor_id: Uuid,
     session_id: Uuid,
-) -> Result<Option<Timestamp>, Error> {
+) -> Result<Option<Duration>, Error> {
     let hash = parse(raw, "ovg_ma_")?;
-    sqlx::query_scalar(
-        "SELECT LEAST(m.access_expires_at,m.idle_expires_at,m.absolute_expires_at,s.expires_at)
+    let left: Option<i64> = sqlx::query_scalar(
+        "SELECT floor(extract(epoch FROM LEAST(m.access_expires_at,m.idle_expires_at,m.absolute_expires_at,s.expires_at)-clock_timestamp())*1000)::bigint
          FROM identity.mobile_sessions m
          JOIN identity.web_sessions s ON s.id=m.web_session_id AND s.user_id=m.user_id
          JOIN identity.users u ON u.id=m.user_id
@@ -348,8 +350,8 @@ pub(crate) async fn authority_expiry_in_transaction(
     .bind(&client.audience)
     .bind(&client.upstream)
     .fetch_optional(&mut **tx)
-    .await
-    .map_err(Error::from)
+    .await?;
+    Ok(left.map(Duration::milliseconds))
 }
 
 pub async fn revoke(pool: &DbPool, actor: &MobileActor) -> Result<(), Error> {
