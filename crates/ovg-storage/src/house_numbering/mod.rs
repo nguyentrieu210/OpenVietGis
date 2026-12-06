@@ -5,6 +5,7 @@
 //! transaction.
 
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
@@ -336,7 +337,7 @@ pub(crate) async fn append_audit(
     .bind(resource_type)
     .bind(resource_id)
     .bind(metadata)
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .execute(&mut **edit.transaction())
     .await
     .map_err(db_error)?;
@@ -446,7 +447,7 @@ pub async fn create_rule(
     .bind(input.suffix_style)
     .bind(input.max_distance_m)
     .bind(actor.id)
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .fetch_one(&mut **edit.transaction())
     .await
     .map_err(db_error)?;
@@ -505,7 +506,7 @@ pub async fn create_area(
     .bind(input.source_id)
     .bind(input.feature_id)
     .bind(actor.id)
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .fetch_one(&mut **edit.transaction())
     .await
     .map_err(db_error)?;

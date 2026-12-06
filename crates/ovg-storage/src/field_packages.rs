@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use chrono::{DateTime, Duration, SubsecRound, Utc};
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_core::AppError;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -28,18 +28,13 @@ fn edit_db_error(error: sqlx::Error) -> EditError {
     EditError::Internal("offline sync database operation failed".to_owned())
 }
 
-fn iso(value: DateTime<Utc>) -> String {
-    let format = if value.timestamp_subsec_micros() == 0 {
-        "%Y-%m-%dT%H:%M:%S+00:00"
-    } else {
-        "%Y-%m-%dT%H:%M:%S%.6f+00:00"
-    };
-    value.format(format).to_string()
+fn iso(value: Timestamp) -> String {
+    value.isoformat()
 }
 
 fn wire(row: &PgRow) -> Result<Value, AppError> {
     let revoked_at = row
-        .try_get::<Option<DateTime<Utc>>, _>("revoked_at")
+        .try_get::<Option<Timestamp>, _>("revoked_at")
         .map_err(db_error)?
         .map(iso);
     Ok(json!({
@@ -52,9 +47,9 @@ fn wire(row: &PgRow) -> Result<Value, AppError> {
         "feature_count": row.try_get::<i32, _>("feature_count").map_err(db_error)?,
         "sha256": row.try_get::<String, _>("sha256").map_err(db_error)?,
         "byte_size": row.try_get::<i64, _>("byte_size").map_err(db_error)?,
-        "expires_at": iso(row.try_get::<DateTime<Utc>, _>("expires_at").map_err(db_error)?),
+        "expires_at": iso(row.try_get::<Timestamp, _>("expires_at").map_err(db_error)?),
         "revoked_at": revoked_at,
-        "created_at": iso(row.try_get::<DateTime<Utc>, _>("created_at").map_err(db_error)?),
+        "created_at": iso(row.try_get::<Timestamp, _>("created_at").map_err(db_error)?),
     }))
 }
 
@@ -96,8 +91,8 @@ pub struct PreparedPackage {
     pub content_revision: String,
     pub schema_revision: String,
     pub feature_count: i32,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
     pub mappings: Vec<Value>,
     pub snapshot: Value,
 }
@@ -284,7 +279,7 @@ pub async fn prepare_package_data(
     let feature_count =
         i32::try_from(features.len()).map_err(|_| AppError::internal("feature count overflow"))?;
     let package_id = Uuid::new_v4();
-    let now = Utc::now().trunc_subsecs(6);
+    let now = Timestamp::now().trunc_subsecs(6);
     let expires_at = now + Duration::hours(ttl_hours);
     let snapshot = json!({
         "version": 1,
@@ -428,7 +423,7 @@ pub async fn revoke_package(
     .bind(edit.organization_id())
     .bind(edit.project_id())
     .bind(package_id)
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .fetch_optional(&mut **edit.transaction())
     .await
     .map_err(db_error)?
@@ -473,7 +468,7 @@ pub async fn download_info(
         return Err(AppError::not_found("offline package not found"));
     }
     if row
-        .try_get::<Option<DateTime<Utc>>, _>("revoked_at")
+        .try_get::<Option<Timestamp>, _>("revoked_at")
         .map_err(db_error)?
         .is_some()
     {
@@ -483,9 +478,9 @@ pub async fn download_info(
         });
     }
     if row
-        .try_get::<DateTime<Utc>, _>("expires_at")
+        .try_get::<Timestamp, _>("expires_at")
         .map_err(db_error)?
-        <= Utc::now()
+        <= Timestamp::now()
     {
         return Err(AppError::Forbidden {
             code: "PACKAGE_EXPIRED",
@@ -568,12 +563,12 @@ pub async fn load_sync_package(
         return Err(EditError::not_found("offline package not found"));
     }
     let revoked = row
-        .try_get::<Option<DateTime<Utc>>, _>("revoked_at")
+        .try_get::<Option<Timestamp>, _>("revoked_at")
         .map_err(edit_db_error)?;
     let expires_at = row
-        .try_get::<DateTime<Utc>, _>("expires_at")
+        .try_get::<Timestamp, _>("expires_at")
         .map_err(edit_db_error)?;
-    if revoked.is_some() || expires_at <= Utc::now() {
+    if revoked.is_some() || expires_at <= Timestamp::now() {
         return Err(EditError::forbidden(
             "PACKAGE_INVALID",
             "cannot sync from revoked or expired offline package",
@@ -628,7 +623,7 @@ pub struct SyncBatchRow {
     pub submitted_ops_count: i32,
     pub applied_changeset_ids: Vec<String>,
     pub conflicts: Value,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 fn sync_batch_from_row(row: &PgRow) -> Result<SyncBatchRow, EditError> {
@@ -712,7 +707,7 @@ pub async fn check_existing_core_changeset(
 pub async fn verify_package_lease(
     scope: &mut EditScope<'_>,
     package_id: Uuid,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), EditError> {
     let org_id = scope.organization_id();
     let project_id = scope.project_id();
@@ -743,7 +738,7 @@ pub struct InsertSyncBatchArgs<'a> {
     pub submitted_ops_count: i32,
     pub applied_ids: &'a [String],
     pub conflicts: &'a [Value],
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
 }
 
 pub async fn insert_sync_batch(
@@ -858,9 +853,7 @@ mod tests {
 
     #[test]
     fn wire_time_format_matches_python_isoformat() {
-        let value = DateTime::parse_from_rfc3339("2026-11-26T01:02:03.123456+00:00")
-            .unwrap()
-            .with_timezone(&Utc);
+        let value = Timestamp::parse_rfc3339("2026-11-26T01:02:03.123456+00:00").unwrap();
         assert_eq!(iso(value), "2026-11-26T01:02:03.123456+00:00");
     }
 

@@ -11,6 +11,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use ovg_core::timestamp::{SecondsFormat, Timestamp};
 use ovg_core::AppError;
 use ovg_module_house_numbering::domain::{
     certificate_issuance, is_public_export_field, public_export_record, validate_import_counts,
@@ -602,7 +603,9 @@ async fn create_export(
     };
     let filename = format!(
         "house-numbering-{}.{ext}",
-        chrono::Utc::now().format("%Y%m%dT%H%M%SZ")
+        Timestamp::now()
+            .to_rfc3339_opts(SecondsFormat::Secs, true)
+            .replace(['-', ':'], "")
     );
     let artifact = PendingArtifact::create(
         &state.config.artifact_store_dir,

@@ -1,5 +1,6 @@
 use super::super::codec::{is_iso_ts, push_float, MAX_STRING_LEN};
 use bigdecimal::{BigDecimal, RoundingMode};
+use ovg_core::timestamp::{SecondsFormat, Timestamp};
 use rusqlite::types::ValueRef;
 use serde_json::Value;
 use std::num::NonZeroU64;
@@ -60,9 +61,8 @@ pub(super) fn attribute(kind: &str, v: ValueRef<'_>) -> Result<Value, &'static s
             let s = text(v)
                 .filter(|s| is_iso_ts(s))
                 .ok_or("expected ISO-8601 timestamp")?;
-            let ts = chrono::DateTime::parse_from_rfc3339(&s)
-                .map_err(|_| "expected ISO-8601 timestamp")?;
-            Ok(ts.to_utc().format("%Y-%m-%dT%H:%M:%SZ").to_string().into())
+            let ts = Timestamp::parse_rfc3339(&s).map_err(|_| "expected ISO-8601 timestamp")?;
+            Ok(ts.to_rfc3339_opts(SecondsFormat::Secs, true).into())
         }
         _ => {
             let s = text(v).ok_or("binary attribute is not supported")?;

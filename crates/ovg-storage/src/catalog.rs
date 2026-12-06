@@ -3,10 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-use chrono::{DateTime, SecondsFormat, Utc};
 use ovg_core::crs::{
     native_storage_coordinate_wire, native_storage_profile_wire, reference_profile_wire,
 };
+use ovg_core::timestamp::{SecondsFormat, Timestamp};
 use ovg_core::{ActorContext, ActorType, AppError, TenantScope};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -1434,7 +1434,7 @@ fn normalize_map_configuration(config: &mut Value) -> Result<(), AppError> {
 }
 
 fn timestamp(row: &PgRow, key: &str) -> Result<Option<String>, AppError> {
-    let value: Option<DateTime<Utc>> = row.try_get(key).map_err(db_error)?;
+    let value: Option<Timestamp> = row.try_get(key).map_err(db_error)?;
     Ok(value.map(|ts| {
         let format = if ts.timestamp_subsec_micros() == 0 {
             SecondsFormat::Secs

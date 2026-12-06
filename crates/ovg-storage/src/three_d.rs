@@ -1,6 +1,6 @@
 //! E10 immutable 3D model/scene repository and scene lifecycle control.
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use ovg_core::timestamp::{SecondsFormat, Timestamp};
 use ovg_core::AppError;
 use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
@@ -13,7 +13,7 @@ fn db(error: sqlx::Error) -> AppError {
     tracing::error!(%error, "3D catalog database operation failed");
     AppError::internal("3D catalog database operation failed")
 }
-fn iso(value: DateTime<Utc>) -> String {
+fn iso(value: Timestamp) -> String {
     value.to_rfc3339_opts(SecondsFormat::AutoSi, false)
 }
 fn model(row: &PgRow) -> Result<Value, AppError> {
@@ -25,7 +25,7 @@ fn model(row: &PgRow) -> Result<Value, AppError> {
         "byte_size": row.try_get::<i32,_>("byte_size").map_err(db)?,
         "version": row.try_get::<i32,_>("version").map_err(db)?,
         "profile": row.try_get::<Value,_>("profile").map_err(db)?,
-        "created_at": iso(row.try_get::<DateTime<Utc>,_>("created_at").map_err(db)?),
+        "created_at": iso(row.try_get::<Timestamp,_>("created_at").map_err(db)?),
     }))
 }
 fn scene(row: &PgRow) -> Result<Value, AppError> {
@@ -34,7 +34,7 @@ fn scene(row: &PgRow) -> Result<Value, AppError> {
         "version": row.try_get::<i32,_>("version").map_err(db)?,
         "name": row.try_get::<String,_>("name").map_err(db)?,
         "profile": row.try_get::<Value,_>("profile").map_err(db)?,
-        "created_at": iso(row.try_get::<DateTime<Utc>,_>("created_at").map_err(db)?),
+        "created_at": iso(row.try_get::<Timestamp,_>("created_at").map_err(db)?),
     }))
 }
 
@@ -325,7 +325,7 @@ async fn scene_audit(
     .bind(actor_display)
     .bind(scene_id)
     .bind(json!({"version":version,"name":input.name,"profile":input.profile}))
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .bind(edit.actor_type())
     .execute(&mut **edit.transaction())
     .await
@@ -671,7 +671,7 @@ async fn write_model_placement(
     .bind(actor_display)
     .bind(model_id)
     .bind(json!({ "version": version, "profile": profile }))
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .execute(&mut **edit.transaction())
     .await
     .map_err(model_db)?;
@@ -813,9 +813,7 @@ mod tests {
     use super::*;
     #[test]
     fn time_matches_python_isoformat() {
-        let t = DateTime::parse_from_rfc3339("2026-11-26T08:10:11.123456+00:00")
-            .unwrap()
-            .with_timezone(&Utc);
+        let t = Timestamp::parse_rfc3339("2026-11-26T08:10:11.123456+00:00").unwrap();
         assert_eq!(iso(t), "2026-11-26T08:10:11.123456+00:00");
     }
 }

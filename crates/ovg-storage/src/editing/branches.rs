@@ -12,8 +12,8 @@
 //! the draft revision and the target revision it saw and never authorises a
 //! write: merge repeats every commit check. UNVERIFIED against PostgreSQL.
 
-use chrono::Utc;
 use ovg_core::collaboration::{ATTRIBUTE_REBASE_V1, FEATURE_REBASE_V1};
+use ovg_core::Timestamp;
 use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
@@ -270,7 +270,7 @@ impl EditScope<'_> {
             return Err(EditError::detail(422, "invalid base revision"));
         }
         let id = Uuid::new_v4();
-        let now = Utc::now();
+        let now = Timestamp::now();
         sqlx::query(
             "INSERT INTO editing.data_branches(organization_id, project_id, id, source_id, name,
                  base_content_revision, base_schema_revision, created_by, owner_id,
@@ -350,13 +350,13 @@ impl EditScope<'_> {
                     "created_by": r.try_get::<Uuid, _>("created_by")?,
                     "owner_id": r.try_get::<Uuid, _>("owner_id")?,
                     "created_by_display": r.try_get::<String, _>("created_by_display")?,
-                    "created_at": r.try_get::<chrono::DateTime<Utc>, _>("created_at")?,
-                    "updated_at": r.try_get::<chrono::DateTime<Utc>, _>("updated_at")?,
+                    "created_at": r.try_get::<Timestamp, _>("created_at")?,
+                    "updated_at": r.try_get::<Timestamp, _>("updated_at")?,
                     "merged_changeset_id": r.try_get::<Option<Uuid>, _>("merged_changeset_id")?,
                     "review_required": r.try_get::<bool, _>("review_required")?,
                     "review_status": r.try_get::<String, _>("review_status")?,
                     "reviewer_user_id": r.try_get::<Option<Uuid>, _>("reviewer_user_id")?,
-                    "archived_at": r.try_get::<Option<chrono::DateTime<Utc>>, _>("archived_at")?,
+                    "archived_at": r.try_get::<Option<Timestamp>, _>("archived_at")?,
                 }))
             })
             .collect::<Result<Vec<_>, _>>()
@@ -537,7 +537,7 @@ impl EditScope<'_> {
             branch,
             json!({"from_content_revision": b.base_content_revision,
                    "to_content_revision": content, "draft_revision": next}),
-            Utc::now(),
+            Timestamp::now(),
         )
         .await?;
         Ok(json!({"id": branch, "draft_revision": next,
@@ -595,7 +595,7 @@ impl EditScope<'_> {
             "data_branch",
             branch,
             json!({"reviewer_user_id": reviewer, "draft_revision": expected_draft_revision}),
-            Utc::now(),
+            Timestamp::now(),
         )
         .await?;
         Ok(
@@ -676,7 +676,7 @@ impl EditScope<'_> {
             branch,
             json!({"decision": decision, "draft_revision": b.draft_revision,
                    "reviewed_content_revision": content}),
-            Utc::now(),
+            Timestamp::now(),
         )
         .await?;
         Ok(json!({"id": branch, "review_status": decision,
@@ -717,7 +717,7 @@ impl EditScope<'_> {
             "data_branch",
             branch,
             json!({"draft_revision": b.draft_revision}),
-            Utc::now(),
+            Timestamp::now(),
         )
         .await
     }
@@ -744,7 +744,7 @@ impl EditScope<'_> {
             "data_branch",
             branch,
             json!({"draft_revision": b.draft_revision}),
-            Utc::now(),
+            Timestamp::now(),
         )
         .await
     }
@@ -783,7 +783,7 @@ impl EditScope<'_> {
             "data_branch",
             branch,
             json!({"from_status": b.status, "draft_revision": next}),
-            Utc::now(),
+            Timestamp::now(),
         )
         .await?;
         Ok(json!({"id": branch, "status": "open", "draft_revision": next}))
@@ -817,7 +817,7 @@ impl EditScope<'_> {
             "data_branch",
             branch,
             json!({"status": b.status}),
-            Utc::now(),
+            Timestamp::now(),
         )
         .await
     }
@@ -868,7 +868,7 @@ impl EditScope<'_> {
             "data_branch",
             branch,
             json!({"from_owner": b.owner_id, "to_owner": new_owner}),
-            Utc::now(),
+            Timestamp::now(),
         )
         .await?;
         Ok(json!({"id": branch, "owner_id": new_owner}))
@@ -983,7 +983,7 @@ impl EditScope<'_> {
             branch,
             json!({"changeset_id": changeset_id, "draft_revision": b.draft_revision,
                    "rebase_policy": rebase, "reviewer_user_id": b.reviewer}),
-            Utc::now(),
+            Timestamp::now(),
         )
         .await?;
         Ok(

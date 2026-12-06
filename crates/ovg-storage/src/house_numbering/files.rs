@@ -1,7 +1,7 @@
 //! E15 file-operation persistence. Callers hold a scoped, authorized ProjectRead.
 use super::{append_audit, db_error, wire, wire_py, AuditActor};
 use crate::catalog::ProjectRead;
-use chrono::{NaiveDate, Utc};
+use ovg_core::timestamp::{CalendarDate, Timestamp};
 use ovg_core::AppError;
 use serde_json::{json, Map, Value};
 use sqlx::Row;
@@ -74,7 +74,7 @@ pub async fn stage_evidence(
     {
         return Err(AppError::internal("invalid import row numbering"));
     }
-    let now = Utc::now();
+    let now = Timestamp::now();
     let mut rejected = Vec::new();
     let mut accepted = 0_i64;
     for (index, row) in input.rows.iter().enumerate() {
@@ -109,7 +109,7 @@ pub async fn stage_evidence(
         let date = value_text(get("evidence_date")).and_then(|s| {
             ["%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"]
                 .iter()
-                .find_map(|fmt| NaiveDate::parse_from_str(s.trim(), fmt).ok())
+                .find_map(|fmt| CalendarDate::parse_from_str(s.trim(), fmt).ok())
         });
         let mut reasons = Vec::new();
         if reference.trim().is_empty() {
@@ -240,7 +240,7 @@ pub async fn publish_document(
     actor: AuditActor<'_>,
     input: IssueDocument<'_>,
 ) -> Result<Value, AppError> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     if let Some(previous) = input.replaces {
         let updated=sqlx::query("UPDATE house_numbering.documents SET status='reissue_required',revision=revision+1,updated_by_actor_id=$4,updated_at=$5
            WHERE organization_id=$1 AND project_id=$2 AND id=$3 AND building_id=$6 AND status='official'")

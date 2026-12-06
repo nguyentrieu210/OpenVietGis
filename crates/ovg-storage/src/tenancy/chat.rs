@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use base64::alphabet;
 use base64::engine::{GeneralPurpose, GeneralPurposeConfig};
 use base64::Engine;
-use chrono::{DateTime, Utc};
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde_json::{json, Map, Value};
 use sqlx::postgres::PgRow;
 use sqlx::Row;
@@ -110,7 +110,7 @@ fn db(error: sqlx::Error) -> EditError {
     EditError::Internal(format!("chat database operation failed: {error}"))
 }
 
-fn iso(time: DateTime<Utc>) -> String {
+fn iso(time: Timestamp) -> String {
     crate::collaboration::isoformat(time)
 }
 
@@ -1068,7 +1068,7 @@ impl TenantTx {
                 let Some(name) = known.get(&other) else {
                     continue;
                 };
-                let created_at: DateTime<Utc> = field(request, "created_at")?;
+                let created_at: Timestamp = field(request, "created_at")?;
                 out.push(json!({
                     "id": field::<Uuid>(request, "id")?,
                     "user_id": other,
@@ -1236,7 +1236,7 @@ fn room_wire(row: &PgRow) -> Result<Value, EditError> {
     let last_message = match last_id {
         None => Value::Null,
         Some(id) => {
-            let at: DateTime<Utc> = field(row, "lm_at")?;
+            let at: Timestamp = field(row, "lm_at")?;
             json!({
                 "id": id,
                 "body": field::<String>(row, "lm_body")?,

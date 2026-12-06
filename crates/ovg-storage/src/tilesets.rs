@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use ovg_core::timestamp::{SecondsFormat, Timestamp};
 use ovg_core::AppError;
 use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
@@ -21,7 +21,7 @@ fn db(e: sqlx::Error) -> AppError {
     AppError::internal("tileset database operation failed")
 }
 
-fn iso(v: DateTime<Utc>) -> String {
+fn iso(v: Timestamp) -> String {
     v.to_rfc3339_opts(SecondsFormat::AutoSi, false)
 }
 
@@ -31,7 +31,7 @@ fn tileset_row(r: &PgRow) -> Result<Value, AppError> {
         "name": r.try_get::<String, _>("name").map_err(db)?,
         "byte_size": r.try_get::<i64, _>("byte_size").map_err(db)?,
         "tile_count": r.try_get::<i32, _>("tile_count").map_err(db)?,
-        "created_at": iso(r.try_get::<DateTime<Utc>, _>("created_at").map_err(db)?),
+        "created_at": iso(r.try_get::<Timestamp, _>("created_at").map_err(db)?),
         "provenance": r.try_get::<Value, _>("provenance").map_err(db)?,
     }))
 }
@@ -256,7 +256,7 @@ pub async fn persist_tileset(
     .bind(args.action)
     .bind(tileset_id)
     .bind(Value::Object(audit_meta))
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .bind(edit.actor_type())
     .execute(&mut **edit.transaction())
     .await
@@ -690,9 +690,7 @@ mod tests {
 
     #[test]
     fn time_matches_python() {
-        let t = DateTime::parse_from_rfc3339("2026-11-26T10:11:12.123456+00:00")
-            .unwrap()
-            .with_timezone(&Utc);
+        let t = Timestamp::parse_rfc3339("2026-11-26T10:11:12.123456+00:00").unwrap();
         assert_eq!(iso(t), "2026-11-26T10:11:12.123456+00:00");
     }
 }

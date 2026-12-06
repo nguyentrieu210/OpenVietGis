@@ -17,8 +17,8 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::Utc;
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use ovg_storage::cartography::{self as cartography_store, print_revision_fingerprint};
 use ovg_storage::catalog::{ProjectRead, ProjectReadPolicy};
 use ovg_storage::transfers::TransferError;
@@ -887,7 +887,7 @@ async fn export_layout(
         }
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let mut manifest = prepared.manifest;
     if let Some(obj) = manifest.as_object_mut() {
         obj.insert(

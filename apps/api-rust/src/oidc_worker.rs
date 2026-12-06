@@ -10,6 +10,7 @@ use jsonwebtoken::jwk::{
     AlgorithmParameters, Jwk, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse,
 };
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
+use ovg_core::Timestamp;
 use reqwest::{Client, RequestBuilder};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
@@ -281,7 +282,7 @@ fn verified_claims(
     if claims.get("iat").is_some_and(|value| {
         value
             .as_i64()
-            .is_none_or(|issued| issued > chrono::Utc::now().timestamp() + 60)
+            .is_none_or(|issued| issued > Timestamp::now().timestamp() + 60)
     }) {
         return Err(invalid("invalid OIDC issued-at time"));
     }
@@ -527,7 +528,7 @@ mod tests {
     }
 
     fn token(aud: Value, nonce: &str, issuer: &str, exp_delta: i64) -> String {
-        let now = chrono::Utc::now().timestamp();
+        let now = Timestamp::now().timestamp();
         encode(
             &Header::new(Algorithm::HS256),
             &json!({

@@ -5,6 +5,7 @@
 //! revision it came from, and a boundary change updates those rules and the
 //! permission epoch in the same transaction.
 
+use ovg_core::Timestamp;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
@@ -30,9 +31,9 @@ pub struct RegionInput {
     /// GeoJSON Polygon or MultiPolygon in EPSG:4326 (explicit CRS; no inference).
     pub boundary: Value,
     #[serde(default)]
-    pub valid_from: Option<chrono::DateTime<chrono::Utc>>,
+    pub valid_from: Option<Timestamp>,
     #[serde(default)]
-    pub valid_until: Option<chrono::DateTime<chrono::Utc>>,
+    pub valid_until: Option<Timestamp>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -49,9 +50,9 @@ pub struct RegionUpdate {
     pub status: Option<String>,
     /// Replace the validity window ends. Assignment and validity never grant access.
     #[serde(default)]
-    pub valid_from: Option<chrono::DateTime<chrono::Utc>>,
+    pub valid_from: Option<Timestamp>,
     #[serde(default)]
-    pub valid_until: Option<chrono::DateTime<chrono::Utc>>,
+    pub valid_until: Option<Timestamp>,
     /// Remove an end of the window (an absent value keeps it, so clearing needs a flag).
     #[serde(default)]
     pub clear_valid_from: bool,
@@ -59,7 +60,7 @@ pub struct RegionUpdate {
     pub clear_valid_until: bool,
 }
 
-type Instant = chrono::DateTime<chrono::Utc>;
+type Instant = Timestamp;
 
 /// One end of a validity window after an update: keep, replace or clear, never both.
 fn window_end(
@@ -82,9 +83,9 @@ pub struct AssignmentInput {
     #[serde(default)]
     pub group_id: Option<Uuid>,
     #[serde(default)]
-    pub valid_from: Option<chrono::DateTime<chrono::Utc>>,
+    pub valid_from: Option<Timestamp>,
     #[serde(default)]
-    pub valid_until: Option<chrono::DateTime<chrono::Utc>>,
+    pub valid_until: Option<Timestamp>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -175,8 +176,8 @@ pub async fn list(t: &mut TenantTx, org: Uuid, project: Uuid) -> Result<Value, E
                 "boundary": r.try_get::<Value, _>("boundary")?,
                 "boundary_revision": r.try_get::<i32, _>("boundary_revision")?,
                 "status": r.try_get::<String, _>("status")?,
-                "valid_from": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("valid_from")?,
-                "valid_until": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("valid_until")?,
+                "valid_from": r.try_get::<Option<Timestamp>, _>("valid_from")?,
+                "valid_until": r.try_get::<Option<Timestamp>, _>("valid_until")?,
                 "assignments": r.try_get::<Value, _>("assignments")?,
                 "grant_rule_ids": r.try_get::<Value, _>("rule_ids")?,
             }))
@@ -263,10 +264,7 @@ pub async fn update(
     let Some((revision, status, old_name)) = current else {
         return Err(EditError::detail(404, "region not found"));
     };
-    type Window = (
-        Option<chrono::DateTime<chrono::Utc>>,
-        Option<chrono::DateTime<chrono::Utc>>,
-    );
+    type Window = (Option<Timestamp>, Option<Timestamp>);
     let (valid_from, valid_until): Window = sqlx::query_as(
         "SELECT valid_from, valid_until FROM gis_access.regions
          WHERE organization_id=$1 AND project_id=$2 AND id=$3",
@@ -519,8 +517,8 @@ pub async fn history(
         "status": current.try_get::<String, _>("status").map_err(db_err)?,
         "name": current.try_get::<String, _>("name").map_err(db_err)?,
         "boundary": current.try_get::<Value, _>("boundary").map_err(db_err)?,
-        "valid_from": current.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("valid_from").map_err(db_err)?,
-        "valid_until": current.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("valid_until").map_err(db_err)?,
+        "valid_from": current.try_get::<Option<Timestamp>, _>("valid_from").map_err(db_err)?,
+        "valid_until": current.try_get::<Option<Timestamp>, _>("valid_until").map_err(db_err)?,
         "replaced_by": Value::Null,
         "replaced_at": Value::Null,
     })];
@@ -531,10 +529,10 @@ pub async fn history(
             "status": r.try_get::<String, _>("status").map_err(db_err)?,
             "name": r.try_get::<String, _>("name").map_err(db_err)?,
             "boundary": r.try_get::<Value, _>("boundary").map_err(db_err)?,
-            "valid_from": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("valid_from").map_err(db_err)?,
-            "valid_until": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("valid_until").map_err(db_err)?,
+            "valid_from": r.try_get::<Option<Timestamp>, _>("valid_from").map_err(db_err)?,
+            "valid_until": r.try_get::<Option<Timestamp>, _>("valid_until").map_err(db_err)?,
             "replaced_by": r.try_get::<Uuid, _>("replaced_by").map_err(db_err)?,
-            "replaced_at": r.try_get::<chrono::DateTime<chrono::Utc>, _>("replaced_at").map_err(db_err)?,
+            "replaced_at": r.try_get::<Timestamp, _>("replaced_at").map_err(db_err)?,
         }));
     }
     Ok(json!({ "items": items }))
@@ -800,8 +798,8 @@ mod tests {
 
     #[test]
     fn window_end_keeps_replaces_and_clears() {
-        let a = chrono::DateTime::from_timestamp(1_700_000_000, 0);
-        let b = chrono::DateTime::from_timestamp(1_800_000_000, 0);
+        let a = Timestamp::from_timestamp(1_700_000_000, 0);
+        let b = Timestamp::from_timestamp(1_800_000_000, 0);
         assert_eq!(window_end(a, None, false).unwrap(), a, "absent keeps");
         assert_eq!(window_end(a, b, false).unwrap(), b, "value replaces");
         assert_eq!(window_end(a, None, true).unwrap(), None, "flag clears");

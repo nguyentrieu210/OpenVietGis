@@ -2,7 +2,7 @@
 //! canonicalization of `domains/spatial/domain.py`. Python `repr`/`json.dumps`
 //! formatting is reproduced because it feeds persisted revision digests.
 
-use chrono::{Duration, NaiveDate, NaiveTime};
+use ovg_core::timestamp::{Duration, SecondsFormat, Timestamp};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -454,21 +454,22 @@ fn canonical_timestamp(value: &Value) -> Result<String, &'static str> {
             hh * 60 + mm
         }
     };
-    let date = NaiveDate::from_ymd_opt(year as i32, month, day).filter(|_| year >= 1);
-    let time = NaiveTime::from_hms_micro_opt(hour, minute, second, micros);
-    let (Some(date), Some(time)) = (date, time) else {
+    let local =
+        Timestamp::from_ymd_hms_nano(year as i32, month, day, hour, minute, second, micros * 1000)
+            .filter(|_| year >= 1);
+    let Some(local) = local else {
         return Err("invalid timestamp");
     };
-    let utc = date.and_time(time) - Duration::minutes(offset_minutes);
-    if !(1..=9999).contains(&chrono::Datelike::year(&utc)) {
+    let utc = local - Duration::minutes(offset_minutes);
+    if !(1..=9999).contains(&utc.year()) {
         return Err("timestamp outside bounds");
     }
     let format = if micros == 0 {
-        "%Y-%m-%dT%H:%M:%SZ"
+        SecondsFormat::Secs
     } else {
-        "%Y-%m-%dT%H:%M:%S%.6fZ"
+        SecondsFormat::Micros
     };
-    Ok(utc.format(format).to_string())
+    Ok(utc.to_rfc3339_opts(format, true))
 }
 
 /// `changeset_request_digest`; validates every feature ID in request order.

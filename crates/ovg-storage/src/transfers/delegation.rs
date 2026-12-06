@@ -4,19 +4,19 @@
 //! issue grants, or execute work. Callers must obtain every authority fact
 //! from trusted storage under the same locks used to claim/publish an attempt.
 use super::Job;
-use chrono::{DateTime, Duration, Utc};
+use ovg_core::timestamp::{Duration, Timestamp};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const MAX_ATTEMPTS: i32 = 5;
 pub const STALE_ATTEMPT_MINUTES: i64 = 15;
 
-fn date(v: &serde_json::Value) -> Option<DateTime<Utc>> {
+fn date(v: &serde_json::Value) -> Option<Timestamp> {
     v.as_str()?.parse().ok()
 }
 
 /// Shared due/recovery decision for human and future delegated dispatch.
-pub fn import_dispatchable(job: &Job, now: DateTime<Utc>) -> bool {
+pub fn import_dispatchable(job: &Job, now: Timestamp) -> bool {
     if job.kind != "import" || !(0..MAX_ATTEMPTS).contains(&job.attempt_count) {
         return false;
     }
@@ -51,9 +51,9 @@ pub struct ImportDelegation {
     pub grantor_user_id: Uuid,
     pub principal_id: Uuid,
     pub credential_id: Uuid,
-    pub issued_at: DateTime<Utc>,
-    pub not_before: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub issued_at: Timestamp,
+    pub not_before: Timestamp,
+    pub expires_at: Timestamp,
     pub max_attempt: i32,
 }
 impl ImportDelegation {
@@ -79,8 +79,8 @@ impl ImportDelegation {
             .all(|s| ovg_module_sdk::entitlement::valid_hash(s))
             && self.issued_at <= self.not_before
             && self.not_before < self.expires_at
-            && self.not_before.signed_duration_since(self.issued_at) <= Duration::days(30)
-            && self.expires_at.signed_duration_since(self.not_before) <= Duration::hours(24)
+            && (self.not_before - self.issued_at) <= Duration::days(30)
+            && (self.expires_at - self.not_before) <= Duration::hours(24)
             && (1..=MAX_ATTEMPTS).contains(&self.max_attempt)
     }
 }
@@ -115,7 +115,7 @@ fn check_binding(
     g: &ImportDelegation,
     a: &AuthoritySnapshot<'_>,
     job: &Job,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), Denial> {
     if !g.valid() {
         return Err(Denial::InvalidGrant);
@@ -168,7 +168,7 @@ pub fn claim_eligible(
     g: &ImportDelegation,
     a: &AuthoritySnapshot<'_>,
     job: &Job,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<i32, Denial> {
     check_binding(g, a, job, now)?;
     if job.attempt_count >= g.max_attempt {
@@ -196,7 +196,7 @@ pub fn publication_eligible(
     a: &AuthoritySnapshot<'_>,
     job: &Job,
     attempt: &ClaimedAttempt,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), Denial> {
     check_binding(g, a, job, now)?;
     if !(1..=g.max_attempt).contains(&attempt.number) {
@@ -219,8 +219,8 @@ pub fn publication_eligible(
 mod tests {
     use super::*;
     use serde_json::json;
-    fn fixture() -> (ImportDelegation, Job, DateTime<Utc>) {
-        let now = "2026-11-29T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
+    fn fixture() -> (ImportDelegation, Job, Timestamp) {
+        let now = "2026-11-29T12:00:00Z".parse::<Timestamp>().unwrap();
         let g = ImportDelegation {
             grant_id: Uuid::new_v4(),
             organization_id: Uuid::new_v4(),

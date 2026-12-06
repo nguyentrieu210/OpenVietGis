@@ -1,8 +1,8 @@
 //! SPEC 090 OGC publishing switch, read and written inside the caller's authorized
 //! `ProjectRead` (RLS-bound to one organization and project).
 
-use chrono::Utc;
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -79,7 +79,7 @@ pub async fn set_published(
         .bind(project_id)
         .bind(layer_id)
         .bind(read.actor_id())
-        .bind(Utc::now())
+        .bind(Timestamp::now())
         .execute(&mut **read.transaction())
         .await
         .map_err(db_error)?;
@@ -111,7 +111,7 @@ pub async fn set_published(
     .bind(display)
     .bind(layer_id)
     .bind(json!({"project_id": project_id.to_string(), "published": published}))
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .execute(&mut **read.transaction())
     .await
     .map_err(db_error)?;
