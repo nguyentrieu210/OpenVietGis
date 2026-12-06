@@ -1,0 +1,83 @@
+name: CI Desktop and Mobile
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scope:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      wave0: ${{ steps.route.outputs.wave0 }}
+      desktop: ${{ steps.route.outputs.desktop }}
+      managed: ${{ steps.route.outputs.managed }}
+      web: ${{ steps.route.outputs.web }}
+      flutter: ${{ steps.route.outputs.flutter }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+      - name: Verify module routing regression tests
+        run: node --test tools/ci/platform-scope.test.mjs
+      - name: Route affected platform modules
+        id: route
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: node tools/ci/platform-scope.mjs
+  desktop-foundation:
+    needs: scope
+    if: ${{ needs.scope.outputs.wave0 == 'true' }}
+    uses: ./.github/workflows/spec074-wave0.yml
+  desktop:
+    needs: scope
+    if: ${{ needs.scope.outputs.desktop == 'true' }}
+    uses: ./.github/workflows/spec074-wave1.yml
+  managed-host:
+    needs: scope
+    if: ${{ needs.scope.outputs.managed == 'true' }}
+    uses: ./.github/workflows/spec074-wave4-managed.yml
+  ui:
+    needs: scope
+    if: ${{ needs.scope.outputs.web == 'true' || needs.scope.outputs.flutter == 'true' }}
+    uses: ./.github/workflows/spec077-ui.yml
+    with:
+      web: ${{ needs.scope.outputs.web == 'true' }}
+      flutter: ${{ needs.scope.outputs.flutter == 'true' }}
+  platform-gate:
+    if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    needs: [scope, desktop-foundation, desktop, managed-host, ui]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      SCOPE: ${{ needs.scope.result }}
+      WAVE0: ${{ needs.scope.outputs.wave0 }}
+      DESKTOP: ${{ needs.scope.outputs.desktop }}
+      MANAGED: ${{ needs.scope.outputs.managed }}
+      UI: ${{ needs.scope.outputs.web == 'true' || needs.scope.outputs.flutter == 'true' }}
+      WAVE0_RESULT: ${{ needs['desktop-foundation'].result }}
+      DESKTOP_RESULT: ${{ needs.desktop.result }}
+      MANAGED_RESULT: ${{ needs['managed-host'].result }}
+      UI_RESULT: ${{ needs.ui.result }}
+    steps:
+      - name: Fail closed on missing required platform evidence
+        shell: bash
+        run: |
+          test "$SCOPE" = success
+          for result in "$WAVE0:$WAVE0_RESULT" "$DESKTOP:$DESKTOP_RESULT" "$MANAGED:$MANAGED_RESULT" "$UI:$UI_RESULT"; do
+            case "$result" in true:success|false:skipped) ;; *) echo "Platform gate failed: $result"; exit 1 ;; esac
+          done
