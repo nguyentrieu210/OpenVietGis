@@ -104,42 +104,11 @@
 .ovg-studio .ovg-project-layers>.arco-btn{height:28px;font-size:12px}
 @media (pointer:coarse){.ovg-studio .ovg-project-layers>.arco-btn{height:40px}}
 
-/* Wave 17 CAD workstation: ribbon panels are titled under their tools, the model space ends in a status bar and a
- * command line, and the properties palette is split into titled sections. Tokens only; light and dark follow them. */
-.studio-cad-dialog .studio-cad-ribbon{gap:0;padding:3px 4px 0;align-items:stretch}
-.studio-cad-ribbon .studio-ribbon-group{display:flex;flex-direction:column;justify-content:space-between;gap:2px;padding:0 6px}
-.studio-cad-ribbon .studio-ribbon-group:last-child{border-right:0}
-.studio-cad-ribbon .studio-ribbon-group>span{order:2;text-align:center;font-size:10px;font-weight:600;color:var(--ovg-ui-muted);padding:1px 0 3px}
-.studio-cad-tools{display:flex;align-items:center;gap:2px;flex:1}
-.studio-cad-dialog .studio-cad-tools>button{margin:0;min-height:var(--ovg-ui-control-height);padding:3px 8px;font-size:12px;border-color:transparent;background:transparent;border-radius:var(--ovg-ui-radius-sm)}
-.studio-cad-dialog .studio-cad-tools>button:hover:not(:disabled){border-color:var(--ovg-ui-line);background:var(--ovg-ui-surface)}
-.studio-cad-dialog .studio-cad-tools>button[aria-pressed=true]{border-color:var(--ovg-ui-primary);background:var(--ovg-ui-selected);color:var(--ovg-ui-primary)}
-.studio-cad-field{display:grid;gap:1px;font-size:10px;color:var(--ovg-ui-muted)}
-.studio-cad-field select{min-height:24px;font-size:12px;color:var(--ovg-ui-ink);background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line-strong);border-radius:var(--ovg-ui-radius-sm)}
-.studio-cad-dialog .studio-cad-canvas{align-items:stretch;justify-content:stretch}
-.studio-cad-viewport{flex:1;min-height:0;overflow:auto;display:grid;place-items:center;background:var(--ovg-ui-surface)}
-.studio-cad-viewport>.studio-cad-model{max-height:100%}
-.studio-cad-viewport>.studio-cad-model:focus-visible{outline:2px solid var(--ovg-ui-focus);outline-offset:-2px}
-.studio-cad-empty{margin:0;padding:24px;font-size:12px;color:var(--ovg-ui-muted);text-align:center}
-.studio-cad-measure{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:4px 8px;border-top:1px solid var(--ovg-ui-line);background:var(--ovg-ui-panel);font-size:12px}
-.studio-cad-measure p{margin:0}.studio-cad-measure button{margin:0}.studio-cad-measure small{flex-basis:100%;color:var(--ovg-ui-muted)}
-.studio-cad-statusbar{display:flex;flex-wrap:wrap;border-top:1px solid var(--ovg-ui-line);background:var(--ovg-ui-panel);font-size:11px;color:var(--ovg-ui-muted);font-variant-numeric:tabular-nums}
-.studio-cad-statusbar>span{padding:2px 8px;border-inline-start:1px solid var(--ovg-ui-line);white-space:nowrap}
-.studio-cad-statusbar>span:first-child{border-inline-start:0;color:var(--ovg-ui-ink)}
-.studio-cad-commandline{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 6px;padding:4px 6px;border-top:1px solid var(--ovg-ui-line-strong);background:var(--ovg-ui-surface);font-family:var(--ovg-ui-type-mono-family,ui-monospace,monospace);font-size:12px}
-.studio-cad-commandline>p{grid-column:1/-1;margin:0;color:var(--ovg-ui-muted)}
-.studio-cad-commandline label{display:flex;align-items:center;gap:6px;min-width:0;font-weight:600}
-.studio-cad-commandline input{flex:1;min-width:0;min-height:var(--ovg-ui-control-height);padding:2px 6px;font:inherit;color:var(--ovg-ui-ink);background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line-strong);border-radius:var(--ovg-ui-radius-sm)}
-.studio-cad-commandline input:focus-visible{outline:2px solid var(--ovg-ui-focus);outline-offset:0}
-.studio-cad-dialog .studio-cad-commandline button{margin:0}
-.studio-cad-properties>section{padding:0 0 8px;margin:0 0 8px;border-bottom:1px solid var(--ovg-ui-line)}
-.studio-cad-properties h3,.studio-cad-section>h3{margin:0 0 6px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ovg-ui-muted)}
-.studio-cad-properties p{margin:4px 0}
-.studio-cad-properties ol{margin:4px 0;padding-inline-start:20px;font-family:var(--ovg-ui-type-mono-family,ui-monospace,monospace);font-size:11px}
-.studio-cad-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(80px,1fr));gap:0 6px}
+/* CAD bridge (Wave 17): GIS-side bridge panel sections, drawing rows, status badges and the 2D preview canvas.
+ * Deep CAD UI (ribbon, model space, command line, properties) belongs to OpenVietCAD, not this workbench. */
 .studio-cad-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
 .studio-cad-actions>button,.studio-cad-actions>label{margin:0}
-.studio-cad-help>summary,.studio-cad-properties details>summary{cursor:pointer;font-size:12px;font-weight:600;padding:4px 0}
+.studio-cad-help>summary{cursor:pointer;font-size:12px;font-weight:600;padding:4px 0}
 .studio-cad-help p{font-size:11px;color:var(--ovg-ui-muted)}
 .studio-cad-bridge>summary{cursor:pointer;font-weight:600;padding:4px 0}
 .studio-cad-section{display:grid;gap:6px;padding:8px 0;border-bottom:1px solid var(--ovg-ui-line)}
@@ -156,7 +125,7 @@
 .ovg-studio .studio-global-toolbar .studio-ribbon-group>button:hover:not(:disabled){border-color:var(--ovg-ui-line);background:var(--ovg-ui-surface);color:var(--ovg-ui-ink)}
 .ovg-studio .studio-global-toolbar .studio-ribbon-group>button[aria-pressed=true]{border-color:var(--ovg-ui-primary);background:var(--ovg-ui-selected);color:var(--ovg-ui-primary)}
 .ovg-studio .studio-global-toolbar .studio-ribbon-group>button:disabled{cursor:default;background:transparent;border-color:transparent}
-.ovg-studio :is(.studio-global-toolbar,.studio-cad-ribbon,.studio-menubar) button:focus-visible,.studio-menu summary:focus-visible,.studio-appearance-menu>summary:focus-visible{outline:2px solid var(--ovg-ui-focus);outline-offset:1px}
+.ovg-studio :is(.studio-global-toolbar,.studio-menubar) button:focus-visible,.studio-menu summary:focus-visible,.studio-appearance-menu>summary:focus-visible{outline:2px solid var(--ovg-ui-focus);outline-offset:1px}
 .studio-menubar .core-ribbon-group>button:hover:not(:disabled),.studio-menubar .studio-menu summary:hover{background:var(--ovg-ui-surface)}
 .studio-menubar .core-ribbon-group>button[aria-expanded=true]{color:var(--ovg-ui-primary)}
 .studio-dropdown button:hover:not(:disabled){background:var(--ovg-ui-panel)}
