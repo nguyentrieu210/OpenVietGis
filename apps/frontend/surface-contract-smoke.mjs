@@ -1,5 +1,9 @@
 import {chromium} from "@playwright/test";
 import assert from "node:assert/strict";
+import {mkdirSync} from "node:fs";
+import {fileURLToPath} from "node:url";
+// Evidence captures go where the E17 workflow uploads (dist/e17), so reviewers see the real built workspace.
+const shots=new URL("../../dist/e17/surfaces/",import.meta.url);mkdirSync(shots,{recursive:true});
 const browser=await chromium.launch({headless:true,executablePath:process.env.OVG_CHROMIUM_PATH||undefined,args:["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 try{
  const context=await browser.newContext({viewport:{width:1280,height:850}});
@@ -79,5 +83,33 @@ try{
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"no horizontal overflow");
  await props.getByRole("button",{name:"Hủy",exact:true}).click();await props.waitFor({state:"detached"});
  console.log("PASS phone inspector bottom sheet");
+ // Wave 11: representative viewports. The map keeps a usable area, nothing overflows sideways and no top-bar
+ // control is clipped off-screen; captures of each state are kept as evidence.
+ const shoot=(n)=>page.screenshot({path:fileURLToPath(new URL(n+".jpg",shots)),type:"jpeg",quality:70});
+ const viewports=[["desktop-1920",1920,1080],["desktop-1440",1440,900],["tablet-landscape",1024,768],["tablet-portrait",768,1024],["phone-portrait",390,844],["phone-landscape",844,390]];
+ const metrics=[];
+ for(const [label,width,height] of viewports){
+  await page.setViewportSize({width,height});
+  await page.waitForFunction(()=>{const c=document.querySelector(".maplibregl-canvas"),p=c?.closest(".maplibregl-map");if(!c||!p)return false;const r=c.getBoundingClientRect();return Math.abs(r.width-p.clientWidth)<2&&Math.abs(r.height-p.clientHeight)<2},null,{timeout:15000});
+  const m=await page.evaluate(()=>{
+   const r=document.querySelector(".maplibregl-canvas").getBoundingClientRect();
+   const clipped=[...document.querySelectorAll("button")].filter(b=>{const x=b.getBoundingClientRect();return x.width>0&&x.height>0&&x.top<110&&x.bottom>0&&getComputedStyle(b).visibility!=="hidden"&&(x.left<-1||x.right>innerWidth+1)}).map(b=>b.getAttribute("aria-label")||b.textContent.trim().slice(0,30));
+   return {map:[Math.round(r.width),Math.round(r.height)],mapShare:Math.round(r.width*r.height/(innerWidth*innerHeight)*100),overflow:document.documentElement.scrollWidth-innerWidth,clipped};
+  });
+  metrics.push({label,width,height,...m});
+  assert.ok(m.overflow<=1,label+": horizontal overflow "+m.overflow+"px");
+  assert.deepEqual(m.clipped,[],label+": top-bar controls clipped off-screen");
+  assert.ok(m.map[0]>=200&&m.map[1]>=150,label+": map viewport too small "+m.map.join("x"));
+  await shoot(label);
+ }
+ console.log("SURFACE_VIEWPORTS "+JSON.stringify(metrics));
+ // Captures of the surface kinds on desktop: modeless inspector beside the usable map, then a blocking decision.
+ await page.setViewportSize({width:1440,height:900});
+ await name.dblclick();await props.waitFor();await shoot("desktop-1440-modeless-properties");
+ await page.setViewportSize({width:390,height:844});await shoot("phone-properties-sheet");
+ await page.setViewportSize({width:1440,height:900});await props.getByRole("button",{name:"Hủy",exact:true}).click();await props.waitFor({state:"detached"});
+ await crsButton.click();await crs.waitFor();await shoot("desktop-1440-modal-crs");
+ await page.keyboard.press("Escape");await crs.waitFor({state:"detached"});
+ console.log("PASS Wave 11 viewports 1920/1440/tablet/phone portrait+landscape with captures");
  assert.equal(errors.length,0,errors.join(" | "));
 }finally{await browser.close()}
