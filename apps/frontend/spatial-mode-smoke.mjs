@@ -61,7 +61,8 @@ try{
  await find.click();
  await search.waitFor();
  // Arco's 400ms zoom-in eases past scale 1 (cubic-bezier(.3,1.3,.3,1)) around the click point: measure the settled palette.
- await palette.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+ // A cancelled animation rejects finished with AbortError: that also means it no longer runs.
+ await palette.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{}))));
  const menuBox=await palette.boundingBox();
  assert.ok(menuBox.x>=0&&menuBox.x+menuBox.width<=391);
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
