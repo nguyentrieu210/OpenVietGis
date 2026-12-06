@@ -147,7 +147,10 @@ export function OgcPublishing({ client, org, projectId }: Props) {
     }
   };
 
-  /** One principal per project with a viewer grant; each token is capped at project.read. */
+  /**
+   * One principal per project with a viewer grant. Each token has an empty permission ceiling:
+   * the server accepts it on the OGC endpoints only (published layers), never on the REST API.
+   */
   const issue = async () => {
     setTokenBusy(true);
     setTokenError("");
@@ -174,7 +177,7 @@ export function OgcPublishing({ client, org, projectId }: Props) {
       const days = Number(expiryDays);
       const credential = await issueServiceCredential(client, org, owner.id, {
         name: tokenName.trim() || "OGC",
-        permission_ceiling: ["project.read"],
+        permission_ceiling: [],
         expires_at: days > 0 ? new Date(Date.now() + days * 86_400_000).toISOString() : null
       });
       setIssued(credential);
@@ -208,7 +211,8 @@ export function OgcPublishing({ client, org, projectId }: Props) {
         <h3>Xuất bản dịch vụ OGC</h3>
         <p className="live-note">
           Lớp đã bật được phục vụ qua OGC API - Features, WFS 2.0 và WMS 1.3.0 cho QGIS, ArcGIS
-          và đơn vị khác. Mọi yêu cầu cần mã truy cập; quyền đọc giống hệt API của dự án.
+          và đơn vị khác. Mọi yêu cầu cần mã truy cập; mã chỉ dùng được cho dịch vụ OGC và chỉ
+          đọc các lớp đã xuất bản.
         </p>
       </header>
 
