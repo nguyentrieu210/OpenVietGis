@@ -67,7 +67,7 @@ try{
 
  page.on("dialog",d=>d.accept());
  await command("MODELER");
- const model=page.getByRole("dialog",{name:"Processing Modeler",exact:true});
+ const model=page.getByRole("region",{name:"Processing Modeler",exact:true});
  await model.waitFor();
  await model.getByRole("button",{name:/Buffer · Vùng đệm/}).click();
  await model.getByRole("button",{name:/Dissolve · Gộp vùng/}).click();

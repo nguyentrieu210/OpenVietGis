@@ -1082,7 +1082,7 @@ try{
  console.log("PASS synthetic Chromium: incomplete whole-layer CSV blocked, server GeoJSON checksum verified");
 
  await focusCommandLine();await command.fill("MODELER");await command.press("Enter");
- const modeler=page.getByRole("dialog",{name:"Processing Modeler"});await modeler.waitFor();
+ const modeler=page.getByRole("region",{name:"Processing Modeler"});await modeler.waitFor();
  await modeler.getByRole("button",{name:/Buffer · Vùng đệm/}).waitFor();
  assert.equal(await modeler.getByRole("button",{name:/Dissolve · Gộp vùng/}).count(),0);
  await modeler.getByRole("button",{name:/Buffer · Vùng đệm/}).click();

@@ -1,4 +1,5 @@
 import React,{useMemo,useState,useRef,useEffect} from "react";
+import {useHostedDialog} from "@openvietgis/ui-react";
 import {createPortal} from "react-dom";
 import {ApiClient,downloadIntegrationLayerExport,previewExport,confirmExport,getDerivedArtifact,downloadDerivedArtifact,loadCsrfToken,type ExportPreviewInput,type IntegrationExportFormat,type SpatialLayer} from "@openvietgis/client-sdk";
 import {validateBinaryPreview,validateBinaryArtifact,validateBinaryBytes,type BinaryPlan} from "./binary-export";
@@ -77,7 +78,9 @@ export function ExportDialog({client,org,pid,projectName,layers,rows,selection,i
   }catch(e){if(mounted.current)setDone(String(e))}finally{running.current=false;if(mounted.current)setBusy("")}};
 
  const shown=layers.filter(l=>canRead(l)&&l.name.toLocaleLowerCase("vi").includes(q.toLocaleLowerCase("vi")));
- return createPortal(<div className="qgis-studio ovg-ws-shade" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)close()}}><div className="xp" role="dialog" aria-modal="true" aria-label="Xuất dữ liệu" onKeyDown={e=>{if(e.key==="Escape"&&!busy)close()}}>
+ // Shared modal lifecycle (Tab trap, Escape priority over nested popups, focus return); not while exporting.
+ const dialogRef=useRef<HTMLDivElement>(null);useHostedDialog(dialogRef,()=>{if(!busy)close()},true,()=>!!busy);
+ return createPortal(<div className="qgis-studio ovg-ws-shade" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)close()}}><div ref={dialogRef} tabIndex={-1} className="xp" role="dialog" aria-modal="true" aria-label="Xuất dữ liệu">
   <header><div><b>Xuất dữ liệu</b><small>{projectName}</small></div><button type="button" aria-label="Đóng" disabled={!!busy} onClick={close}>×</button></header>
   <div className="xp-body">
    <section inert={!!busy} className="xp-layers" aria-label="Lớp">
