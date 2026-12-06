@@ -21,6 +21,7 @@ const BODY: f32 = 9.5;
 const LEGEND_H: f32 = 26.;
 const LIMIT: usize = 64 << 20;
 pub const NOT_RUN: &str = "Chưa chạy";
+const NO_PER_CAMERA: &str = "Không có sai số từng camera: lần tối ưu camera chỉ ghi RMSE.";
 pub const NOT_RECORDED: &str = "Chưa ghi nhận";
 const TITLE: &str = "BÁO CÁO XỬ LÝ ẢNH FLYCAM";
 const FOOTER: &str = "OpenVietGIS · Báo cáo xử lý ảnh Flycam";
@@ -806,8 +807,13 @@ pub fn render(
         );
     }
     d.para(
-        "Tham số theo mô hình camera COLMAP của mô hình thưa gốc; cx, cy tính từ góc trên trái ảnh. \
-         σ để trống: COLMAP không xuất ma trận hiệp phương sai.",
+        if m.optimized_id.is_some() {
+            "Tham số sau tối ưu camera (mô hình Brown–Conrady: k1–k3 xuyên tâm, p1–p2 tiếp tuyến); \
+             cx, cy tính từ góc trên trái ảnh. σ để trống: lần tối ưu không ghi ma trận hiệp phương sai."
+        } else {
+            "Tham số theo mô hình camera COLMAP của mô hình thưa gốc; cx, cy tính từ góc trên trái ảnh. \
+             σ để trống: COLMAP không xuất ma trận hiệp phương sai."
+        },
         BODY - 1.,
         false,
     );
@@ -815,7 +821,9 @@ pub fn render(
     d.section("Vị trí camera");
     match &m.camera_locations {
         Some(cl) => {
-            d.sub("Hình 2. Sai số vị trí camera so với GNSS");
+            if !cl.errors.is_empty() {
+                d.sub("Hình 2. Sai số vị trí camera so với GNSS");
+            }
             let pts: Vec<_> = cl
                 .errors
                 .iter()
@@ -861,13 +869,17 @@ pub fn render(
                     ]
                 })
                 .collect();
-            d.sub("Các ảnh có sai số mặt bằng lớn nhất");
-            d.table(
-                &["Ảnh", "ΔX (m)", "ΔY (m)", "ΔXY (m)"],
-                &[2., 1., 1., 1.],
-                &rows,
-                &[],
-            );
+            if rows.is_empty() {
+                d.para(NO_PER_CAMERA, BODY - 1., false);
+            } else {
+                d.sub("Các ảnh có sai số mặt bằng lớn nhất");
+                d.table(
+                    &["Ảnh", "ΔX (m)", "ΔY (m)", "ΔXY (m)"],
+                    &[2., 1., 1., 1.],
+                    &rows,
+                    &[],
+                );
+            }
         }
         None => d.not_run(
             "cần kết quả căn chỉnh điểm khống chế theo WGS 84 / UTM và ảnh có GPS trong EXIF",
@@ -911,7 +923,11 @@ pub fn render(
             };
             error_figure(&mut d, &pts, context);
             d.caption("Tam giác xanh: điểm khống chế · tròn cam: điểm kiểm tra · X đỏ: khống chế bị loại · chấm xám: tâm chụp.");
-            let controls = c.marks.iter().filter(|k| k.role == "control").count() as u64;
+            // Only estimated controls enter the control RMSE.
+            let controls = c.control_residuals.as_ref().map_or_else(
+                || c.marks.iter().filter(|k| k.role == "control").count(),
+                Vec::len,
+            ) as u64;
             let check_rmse = c.check_rmse_m.unwrap_or(Rmse {
                 z: Some(c.check_z_rmse_m),
                 xy: Some(c.check_xy_rmse_m),
@@ -1222,7 +1238,11 @@ pub fn render(
         ("Ngày lập (UTC)", m.created_utc.clone()),
         ("Mô hình thưa", m.sparse_id.clone()),
         (
-            "Căn chỉnh theo điểm khống chế",
+            if m.optimized_id.is_some() {
+                "Tối ưu camera"
+            } else {
+                "Căn chỉnh theo điểm khống chế"
+            },
             m.control
                 .as_ref()
                 .map_or_else(|| NOT_RUN.into(), |c| c.alignment_id.clone()),

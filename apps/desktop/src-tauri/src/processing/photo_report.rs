@@ -34,12 +34,12 @@ pub async fn desktop_photo_report(
         let guard = acquire(handle, id, JobKind::Report)?;
         let cancel = &guard.0.cancel;
         let stopped = || cancel.load(Ordering::Acquire) || h.generation(handle).is_err();
+        // SPEC 100: one report states one georeference.
+        if optimized_id.is_some() && (alignment_id.is_some() || product_id.is_some()) {
+            return Err("PHOTO_REPORT_SOURCE_CONFLICT");
+        }
         if product_id.is_some() && alignment_id.is_none() {
             return Err("PHOTO_ALIGNMENT_REQUIRED");
-        }
-        // SPEC 100: one report states one georeference.
-        if optimized_id.is_some() && alignment_id.is_some() {
-            return Err("PHOTO_REPORT_SOURCE_CONFLICT");
         }
         let sparse = sparse_receipt(&project, sparse_id)?;
         let dataset = read_dataset(&project)?.ok_or("PHOTO_DATASET_REQUIRED")?;
@@ -137,12 +137,21 @@ pub async fn desktop_photo_report(
             m.parameters = rm::alignment_parameters(&gcp_policy(&q));
         }
         if let Some((oid, q, r)) = optimized {
+            // The run's geoid grid converts GCP heights only when the CRS differs.
+            let geoid = match q.report.geoid_sha256.as_deref() {
+                Some(sha) if r.settings.gcp_crs != q.report.output_crs => {
+                    Some(georef::load_geoid(&project, sha)?)
+                }
+                _ => None,
+            };
+            let grid = geoid.as_ref().map(|g| g.grid());
             m.apply_georef(
                 &oid.to_string(),
                 &q.report,
                 &r.gcps,
                 &r.settings,
                 q.prior_source.label(),
+                grid.as_ref(),
             )
             .map_err(|_| "INVALID_PHOTO_RECEIPT")?;
         }

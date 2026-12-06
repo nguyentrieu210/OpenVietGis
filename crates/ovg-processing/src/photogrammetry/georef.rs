@@ -257,8 +257,12 @@ pub struct Report {
     pub reprojection_rmse_px: f64,
     pub control: Accuracy,
     pub check: Accuracy,
-    /// Adjusted minus prior camera centres, local east/north/up.
+    /// Adjusted minus prior camera centres, local east/north/up. Z and 3D are over
+    /// the `camera_prior_z` cameras whose prior constrained the height.
     pub camera_prior: Accuracy,
+    /// Cameras whose prior constrained Z (0 in receipts written before this field).
+    #[serde(default)]
+    pub camera_prior_z: usize,
     pub gcps: Vec<GcpResidual>,
     pub intrinsics: Vec<Calibration>,
     pub warnings: Vec<String>,
@@ -921,6 +925,18 @@ pub fn run(
             })
         })
         .collect();
+    // dp holds 0 for an unconstrained height: Z and 3D come from the constrained priors only.
+    let dz: Vec<[f64; 3]> = poses
+        .iter()
+        .filter_map(|c| {
+            c.prior
+                .filter(|p| p.sigma[2].is_finite())
+                .map(|p| [0., 0., c.center[2] - p.xyz[2]])
+        })
+        .collect();
+    let mut camera_prior = Accuracy::of(&dp);
+    camera_prior.rmse_m[2] = Accuracy::of(&dz).rmse_m[2];
+    camera_prior.rmse_3d_m = camera_prior.rmse_xy_m.hypot(camera_prior.rmse_m[2]);
     // Updated COLMAP text model in the local frame.
     let mut cameras_txt =
         String::from("# OpenVietGIS georeferenced model: local ENU metres, frame in report.json\n");
@@ -1035,7 +1051,8 @@ pub fn run(
         reprojection_rmse_px: rms(&px[..tie_observations]),
         control: Accuracy::of(&dc),
         check: Accuracy::of(&dk),
-        camera_prior: Accuracy::of(&dp),
+        camera_prior,
+        camera_prior_z: dz.len(),
         gcps: residuals,
         intrinsics: groups
             .iter()

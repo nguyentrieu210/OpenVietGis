@@ -81,7 +81,7 @@ fn save_json<T: Serialize>(path: &Path, v: &T) -> Result<(), &'static str> {
 fn read_picked<E>(p: Result<PathBuf, E>, cap: u64) -> Result<Vec<u8>, &'static str> {
     georef_io::read_file(&p.map_err(|_| "GEOREF_INVALID_INPUT")?, cap, false).map_err(georef_io::Error::code)
 }
-fn load_geoid(project: &Path, sha: &str) -> Result<Geoid, &'static str> {
+pub(crate) fn load_geoid(project: &Path, sha: &str) -> Result<Geoid, &'static str> {
     if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
         return Err("GEOREF_INVALID_INPUT");
     }

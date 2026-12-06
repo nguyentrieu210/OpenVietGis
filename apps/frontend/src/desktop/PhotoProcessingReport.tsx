@@ -50,11 +50,11 @@ export function ReportBody({m}:{m:PhotoReportModel}){
    rows={k.params.map(p=>{const px=["f","fx","fy","cx","cy"].includes(p.name);return [p.name,num(p.value,px?3:6,px?"px":""),num(p.sigma,px?3:6,px?"px":"","Chưa tính")]})}/>)}
   <h2>3. Vị trí camera</h2>
   {cl?<>{rmseRows([[cl.source,cl.compared,cl.rmse_m,"Không so sánh"]])}
-   <Table label="Các ảnh có sai số mặt bằng lớn nhất" head={["Ảnh","ΔX (m)","ΔY (m)","ΔXY (m)"]} rows={[...cl.errors].sort((a,b)=>Math.hypot(...b.delta_m)-Math.hypot(...a.delta_m)).slice(0,15)
-    .map(e=>[e.image,num(e.delta_m[0],3),num(e.delta_m[1],3),num(Math.hypot(...e.delta_m),3)])}/></>
+   {cl.errors.length?<Table label="Các ảnh có sai số mặt bằng lớn nhất" head={["Ảnh","ΔX (m)","ΔY (m)","ΔXY (m)"]} rows={[...cl.errors].sort((a,b)=>Math.hypot(...b.delta_m)-Math.hypot(...a.delta_m)).slice(0,15)
+    .map(e=>[e.image,num(e.delta_m[0],3),num(e.delta_m[1],3),num(Math.hypot(...e.delta_m),3)])}/>:<p>Không có sai số từng camera: lần tối ưu camera chỉ ghi RMSE.</p>}</>
    :notRun("cần kết quả căn chỉnh điểm khống chế theo WGS 84 / UTM và ảnh có GPS trong EXIF")}
   <h2>4. Điểm khống chế và điểm kiểm tra</h2>
-  {c?<>{rmseRows([["Điểm khống chế",c.marks.filter(k=>k.role==="control").length,c.control_rmse_m,NOT_RECORDED],["Điểm kiểm tra",c.check_count,c.check_rmse_m,NOT_RECORDED]])}
+  {c?<>{rmseRows([["Điểm khống chế",c.control_residuals?.length??c.marks.filter(k=>k.role==="control").length,c.control_rmse_m,NOT_RECORDED],["Điểm kiểm tra",c.check_count,c.check_rmse_m,NOT_RECORDED]])}
    {kv("Kết quả căn chỉnh",[["RMSE XY điểm kiểm tra (kết quả căn chỉnh)",num(checked(c.check_xy_rmse_m),3,"m")],["RMSE Z điểm kiểm tra (kết quả căn chỉnh)",num(checked(c.check_z_rmse_m),3,"m")],
     ["Sai số 3D lớn nhất",num(checked(c.check_max_3d_m),3,"m")],["Điểm khống chế bị loại",c.rejected_controls.join(", ")||"Không có"]])}
    <Table label="Danh sách điểm" head={["Mã","Vai trò","X","Y","Z","σ (m)","Số ảnh"]} rows={c.marks.map(k=>[k.id,k.role==="control"?"Khống chế":"Kiểm tra",...k.target.map(v=>num(v,3)),num(k.sigma_m,3),int(k.images)])}/>
@@ -103,7 +103,8 @@ export default function PhotoProcessingReport({handle,sparse,alignment,product,b
  useEffect(()=>{
   if(busy)return;
   let live=true;
-  photoGeoref.list(handle).then(r=>{if(live)setRuns(r.filter(v=>v.sparse_id===sparse.job_id&&v.model_sha256===sparse.model_sha256))},()=>{if(live)setRuns([])});
+  photoGeoref.list(handle).then(r=>{if(live)setRuns(r.filter(v=>v.sparse_id===sparse.job_id&&v.model_sha256===sparse.model_sha256))},
+   ()=>{if(live){setRuns([]);setNotice("Không đọc được danh sách kết quả tối ưu camera.")}});
   return()=>{live=false};
  },[handle,sparse.job_id,sparse.model_sha256,busy]);
  const chosen=runs.some(r=>r.job_id===optimized)?optimized:"";
@@ -117,7 +118,7 @@ export default function PhotoProcessingReport({handle,sparse,alignment,product,b
  })};
  return <>{runs.length>0&&<label>Nguồn sai số <select value={chosen} disabled={busy} onChange={e=>setOptimized(e.target.value)}>
   <option value="">{alignment?"Căn chỉnh GCP đang chọn":"Không dùng kết quả tối ưu camera"}</option>
-  {runs.map((r,i)=><option key={r.job_id} value={r.job_id}>Tối ưu camera lần {i+1} · EPSG:{r.report.output_crs.epsg}</option>)}
+  {runs.map(r=><option key={r.job_id} value={r.job_id}>Tối ưu camera {r.job_id.slice(0,8)} · EPSG:{r.report.output_crs.epsg}</option>)}
  </select></label>}
  <Button disabled={busy} onClick={()=>void build(false)}>Báo cáo xử lý</Button>
  <Button disabled={busy} onClick={()=>void build(true)}>Xuất báo cáo xử lý (PDF)</Button>

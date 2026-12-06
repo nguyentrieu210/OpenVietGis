@@ -4,9 +4,10 @@ use super::{
     colmap_model::Alignment,
     colmap_model::View,
     control_network, exif, flight,
-    geodesy::{Crs as Crs3, Height},
+    geodesy::{Crs as Crs3, Geoid, Height},
     georef, preview,
 };
+use ovg_spatial::transform::NATIVE_VN2000_ZONES;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -48,6 +49,8 @@ pub struct ReportModel {
     pub products: Option<Vec<Product>>,
     pub mesh: Option<Mesh>,
     pub overlap: Overlap,
+    /// SPEC 100: the "Tối ưu camera" run behind control, CRS and calibration.
+    pub optimized_id: Option<String>,
 }
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Summary {
@@ -346,10 +349,11 @@ pub fn dense_parameters(g: super::ortho::Grid, min_coverage: f64) -> Vec<Paramet
     )
 }
 
-fn height_name(h: Height) -> &'static str {
-    match h {
-        Height::Ellipsoidal => "cao ellipsoid",
-        Height::Orthometric => "cao thủy chuẩn (lưới geoid)",
+fn height_name(h: Height, geoid: bool) -> &'static str {
+    match (h, geoid) {
+        (Height::Ellipsoidal, _) => "cao ellipsoid",
+        (Height::Orthometric, true) => "cao thủy chuẩn (lưới geoid)",
+        (Height::Orthometric, false) => "cao thủy chuẩn",
     }
 }
 
@@ -364,6 +368,7 @@ impl ReportModel {
         gcps: &[georef::Gcp],
         s: &georef::Settings,
         prior_source: &str,
+        g: Geoid<'_>,
     ) -> Result<(), Error> {
         use super::report_pdf::{dec, int};
         use georef::Role;
@@ -390,25 +395,19 @@ impl ReportModel {
                 })
                 .collect()
         };
-        // Targets are drawn and listed in the output CRS. The height kind is held, so no
-        // geoid is needed and E/N do not depend on it; Z stays as surveyed.
-        let held = |c: Crs3| Crs3 {
-            height: r.frame.height,
-            ..c
-        };
+        // Targets are listed in the output CRS and height kind, like the CRS section;
+        // `g` is the run's geoid grid, needed only when the height kinds differ.
         let target = |t: [f64; 3]| -> Result<[f64; 3], Error> {
-            if s.gcp_crs.epsg == r.output_crs.epsg {
+            if s.gcp_crs == r.output_crs {
                 return Ok(t);
             }
             let (v, _) = r
                 .frame
-                .to_local(held(s.gcp_crs), t, None)
+                .to_local(s.gcp_crs, t, g)
                 .map_err(|_| Error::Invalid)?;
-            let [e, n, _] = r
-                .frame
-                .from_local(held(r.output_crs), v, None)
-                .map_err(|_| Error::Invalid)?;
-            Ok([e, n, t[2]])
+            r.frame
+                .from_local(r.output_crs, v, g)
+                .map_err(|_| Error::Invalid)
         };
         let marks = gcps
             .iter()
@@ -449,7 +448,7 @@ impl ReportModel {
         self.crs = Some(Crs {
             epsg,
             name: crs_name(epsg),
-            vertical_datum: height_name(r.output_crs.height).into(),
+            vertical_datum: height_name(r.output_crs.height, r.geoid_sha256.is_some()).into(),
             geoid: r.geoid_sha256.clone(),
         });
         self.tie_points.bundle_rmse_px = Some(r.reprojection_rmse_px);
@@ -488,13 +487,22 @@ impl ReportModel {
             })
             .collect();
         // The run records only the RMSE of adjusted minus prior centres, no per-camera list.
+        // Z only over cameras with a height prior; the 3D total only when all had one.
+        let mut prior = rmse(&r.camera_prior).unwrap_or_default();
+        if r.camera_prior_z == 0 {
+            prior.z = None;
+        }
+        if r.camera_prior_z != r.camera_prior.count {
+            prior.total = None;
+        }
         self.camera_locations = (r.camera_prior.count > 0).then(|| CameraLocations {
             source: prior_source.into(),
             compared: r.camera_prior.count as u32,
-            rmse_m: rmse(&r.camera_prior).unwrap_or_default(),
+            rmse_m: prior,
             errors: Vec::new(),
         });
-        let crs = |c: Crs3| format!("EPSG:{} · {}", c.epsg, height_name(c.height));
+        self.optimized_id = Some(run_id.into());
+        let crs = |c: Crs3| format!("EPSG:{} · {}", c.epsg, height_name(c.height, false));
         const FREE: [&str; 8] = ["f", "cx", "cy", "k1", "k2", "k3", "p1", "p2"];
         let free: Vec<&str> = FREE
             .iter()
@@ -530,7 +538,18 @@ pub fn crs_name(epsg: u16) -> String {
     match epsg {
         32601..=32660 => format!("WGS 84 / UTM zone {}N", epsg - 32600),
         32701..=32760 => format!("WGS 84 / UTM zone {}S", epsg - 32700),
-        _ => format!("EPSG:{epsg}"),
+        4326 => "WGS 84".into(),
+        4756 => "VN-2000".into(),
+        _ => match NATIVE_VN2000_ZONES
+            .iter()
+            .find(|z| z.code == u32::from(epsg))
+        {
+            Some(z) => format!(
+                "VN-2000 / kinh tuyến trục {}°",
+                z.central_meridian.to_string().replace('.', ",")
+            ),
+            None => format!("EPSG:{epsg}"),
+        },
     }
 }
 
@@ -1262,6 +1281,7 @@ mod tests {
             control: acc(1, 0.01),
             check: acc(1, 0.02),
             camera_prior: acc(47, 0.03),
+            camera_prior_z: 47,
             gcps: vec![
                 res("C1", Role::Control, Some([0.01, -0.01, 0.02])),
                 res("C2", Role::Control, None),
@@ -1318,7 +1338,8 @@ mod tests {
     fn georef_run_fills_control_crs_calibration_and_priors() {
         let (r, gcps, s) = georef_run(4326, 32648);
         let mut m = ReportModel::default();
-        m.apply_georef("run-1", &r, &gcps, &s, "PPK").unwrap();
+        m.apply_georef("run-1", &r, &gcps, &s, "PPK", None).unwrap();
+        assert_eq!(m.optimized_id.as_deref(), Some("run-1"));
         let c = m.control.as_ref().unwrap();
         assert_eq!(c.alignment_id, "run-1");
         assert_eq!(c.rejected_controls, ["C2"]);
@@ -1356,13 +1377,13 @@ mod tests {
             ("control", 0.03, 3)
         );
         assert_eq!(c.marks[2].role, "checkpoint");
-        // Geographic targets are listed in the output UTM zone (Krüger series); Z as surveyed.
+        // Geographic targets are listed in the output UTM zone (Krüger series), same ellipsoid.
         let [e, n, z] = c.marks[2].target;
         assert!(
             (e - 583_145.072).abs() < 0.01 && (n - 2_322_355.667).abs() < 0.01,
             "{e} {n}"
         );
-        assert_eq!(z, 17.);
+        assert!((z - 17.).abs() < 1e-6, "{z}");
         assert_eq!(
             m.crs,
             Some(Crs {
@@ -1403,6 +1424,7 @@ mod tests {
             (cl.source.as_str(), cl.compared, cl.rmse_m.z),
             ("PPK", 47, Some(0.06))
         );
+        assert_eq!(cl.rmse_m.total, Some(r.camera_prior.rmse_3d_m));
         assert!(cl.errors.is_empty());
         let free = m
             .parameters
@@ -1414,24 +1436,49 @@ mod tests {
     }
 
     #[test]
-    fn georef_run_without_checks_records_no_check_rmse() {
+    fn georef_run_without_checks_or_prior_heights_records_neither() {
         let (mut r, gcps, s) = georef_run(32648, 32648);
         r.check = Default::default();
         r.camera_prior = Default::default();
         r.gcps.retain(|g| g.role == georef::Role::Control);
         let mut m = ReportModel::default();
-        m.apply_georef("run-2", &r, &gcps, &s, "Không dùng")
+        m.apply_georef("run-2", &r, &gcps, &s, "Không dùng", None)
             .unwrap();
-        let c = m.control.unwrap();
+        let c = m.control.as_ref().unwrap();
         assert_eq!(c.check_rmse_m, Some(Rmse::default()));
         assert_eq!(c.check_residuals, Some(vec![]));
         // Same CRS: targets pass through unchanged.
         assert_eq!(c.marks[0].target, [105.81, 21.01, 15.]);
         assert!(m.camera_locations.is_none());
-        r.output_crs.epsg = 70_000;
+        // Priors without heights: Z and the 3D total are not compared.
+        r.camera_prior = georef::Accuracy {
+            count: 5,
+            rmse_m: [0.1, 0.1, 0.],
+            rmse_xy_m: 0.15,
+            rmse_3d_m: 0.15,
+            max_3d_m: 0.2,
+        };
+        r.camera_prior_z = 0;
+        m.apply_georef("run-2", &r, &gcps, &s, "Không dùng", None)
+            .unwrap();
+        let cl = m.camera_locations.unwrap();
         assert_eq!(
-            ReportModel::default().apply_georef("run-3", &r, &gcps, &s, "x"),
+            (cl.rmse_m.xy, cl.rmse_m.z, cl.rmse_m.total),
+            (Some(0.15), None, None)
+        );
+        // A height-kind change needs the run's geoid grid.
+        let mut s2 = s;
+        s2.gcp_crs.height = Height::Orthometric;
+        assert_eq!(
+            ReportModel::default().apply_georef("run-3", &r, &gcps, &s2, "x", None),
             Err(Error::Invalid)
         );
+        r.output_crs.epsg = 70_000;
+        assert_eq!(
+            ReportModel::default().apply_georef("run-3", &r, &gcps, &s, "x", None),
+            Err(Error::Invalid)
+        );
+        assert_eq!(crs_name(5897), "VN-2000 / kinh tuyến trục 105°");
+        assert_eq!(crs_name(5899), "VN-2000 / kinh tuyến trục 107,75°");
     }
 }

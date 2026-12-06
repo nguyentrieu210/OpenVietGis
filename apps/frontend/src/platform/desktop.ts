@@ -43,7 +43,7 @@ export type PhotoRenderReceipt={job_id:string;result:{revision:number;tiles:numb
 export type PhotoOverview={width:number;height:number;corners:[[number,number],[number,number],[number,number],[number,number]];rgba:Uint8ClampedArray};
 // SPEC 099 ReportModel (schema openvietgis.photo.report.v1); null = stage not run or value not recorded.
 export type PhotoRmse={x:number|null;y:number|null;z:number|null;xy:number|null;total:number|null};
-export type PhotoReportModel={schema:string;created_utc:string;sparse_id:string;input_sha256:string;model_sha256:string;
+export type PhotoReportModel={schema:string;created_utc:string;sparse_id:string;input_sha256:string;model_sha256:string;optimized_id?:string|null;
  summary:{images_total:number;images_aligned:number;images_with_gps:number;flying_altitude_m:number|null;gsd_m:number|null;coverage_area_m2:number|null};
  cameras:{id:number;model:string;width:number;height:number;images:number|null;params:{name:string;value:number;sigma:number|null}[]}[];
  camera_locations:{source:string;compared:number;rmse_m:PhotoRmse;errors:{image:string;position:[number,number,number];delta_m:[number,number];dz_m:number|null}[]}|null;
@@ -520,7 +520,7 @@ export type GeorefRequest={settings:GeorefSettings;gcps:GeorefGcp[];prior_source
 export type GeorefAccuracy={count:number;rmse_m:[number,number,number];rmse_xy_m:number;rmse_3d_m:number;max_3d_m:number};
 export type GeorefResidual={id:string;role:"control"|"checkpoint";images:number;delta_m:[number,number,number]|null;distance_m:number|null;reprojection_rmse_px:number|null;estimated:[number,number,number]|null};
 export type GeorefIntrinsics={f:number;aspect:number;cx:number;cy:number;k:[number,number,number];p:[number,number]};
-export type GeorefReport={schema:string;gcp_crs:GeorefCrs;output_crs:GeorefCrs;frame:{datum:"wgs84"|"vn2000";height:GeorefHeight;origin:[number,number,number]};geoid_sha256:string|null;cameras:number;cameras_dropped:string[];tie_points:number;tie_observations:number;iterations:number;initial_cost:number;final_cost:number;reprojection_rmse_px:number;control:GeorefAccuracy;check:GeorefAccuracy;camera_prior:GeorefAccuracy;gcps:GeorefResidual[];intrinsics:{width:number;height:number;images:number;intrinsics:GeorefIntrinsics}[];warnings:string[]};
+export type GeorefReport={schema:string;gcp_crs:GeorefCrs;output_crs:GeorefCrs;frame:{datum:"wgs84"|"vn2000";height:GeorefHeight;origin:[number,number,number]};geoid_sha256:string|null;cameras:number;cameras_dropped:string[];tie_points:number;tie_observations:number;iterations:number;initial_cost:number;final_cost:number;reprojection_rmse_px:number;control:GeorefAccuracy;check:GeorefAccuracy;camera_prior:GeorefAccuracy;camera_prior_z?:number;gcps:GeorefResidual[];intrinsics:{width:number;height:number;images:number;intrinsics:GeorefIntrinsics}[];warnings:string[]};
 export type GeorefReceipt={job_id:string;sparse_id:string;model_sha256:string;prior_source:GeorefPriorSource;priors:number;report:GeorefReport};
 export type GeorefPpkOptions={mrk:boolean;offset_s:number;allow_float:boolean;max_gap_s:number};
 export type GeorefPpk={options:GeorefPpkOptions;pos_sha256:string;mrk_sha256:string|null;priors:{name:string;prior:GeorefPositionPrior;height:GeorefHeight}[];missing:string[]};
