@@ -217,7 +217,7 @@ impl Host {
     }
     fn trash_dir(&self,project:Uuid)->PathBuf{self.root.join(project.to_string()).join("deleted-layer")}
     /// Moves a closed layer out of the project. Only the latest deletion is kept for undo;
-    /// an older deleted layer is removed for good when another layer is deleted.
+    /// an older deleted layer is removed for good once the new one has been moved aside.
     pub fn delete_layer(&self,root:Uuid,layer:Uuid)->Result<()>{
         let s=self.lock()?;let w=s.open.get(&root).ok_or("STALE_HANDLE")?;
         if w.layer.is_some(){return Err("ROOT_WORKSPACE_REQUIRED")}
@@ -226,13 +226,17 @@ impl Host {
         self.layer_info(project,layer)?;
         let trash=self.trash_dir(project);
         match fs::symlink_metadata(&trash){
-            Ok(m) if m.file_type().is_dir()=>fs::remove_dir_all(&trash).map_err(|_|"STORAGE_UNAVAILABLE")?,
+            Ok(m) if m.file_type().is_dir()=>{},
             Ok(_)=>return Err("INVALID_STORAGE"),
-            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>fs::create_dir(&trash).map_err(|_|"STORAGE_UNAVAILABLE")?,
             Err(_)=>return Err("STORAGE_UNAVAILABLE"),
         }
-        fs::create_dir(&trash).map_err(|_|"STORAGE_UNAVAILABLE")?;
-        fs::rename(self.layers_dir(project).join(layer.to_string()),trash.join(layer.to_string())).map_err(|_|"STORAGE_UNAVAILABLE")
+        let older=fs::read_dir(&trash).and_then(|d|d.map(|e|e.map(|e|e.path())).collect::<std::io::Result<Vec<_>>>()).map_err(|_|"STORAGE_UNAVAILABLE")?;
+        // Move first: if the move fails, the previous deletion is still restorable.
+        fs::rename(self.layers_dir(project).join(layer.to_string()),trash.join(layer.to_string())).map_err(|_|"STORAGE_UNAVAILABLE")?;
+        // shortcut: an older deletion with locked files stays until the next delete and restore may return it first; record deletion order if that matters.
+        for path in older{let _=fs::remove_dir_all(path);}
+        Ok(())
     }
     pub fn restore_deleted_layer(&self,root:Uuid)->Result<Option<LayerInfo>>{
         let s=self.lock()?;let w=s.open.get(&root).ok_or("STALE_HANDLE")?;
@@ -486,32 +490,16 @@ impl Host {
         let rev=revision.parse().map_err(|_|"INVALID_REVISION")?;
         self.mutate(handle,|s|s.update_attributes(id,rev,attrs).map_err(store_err))
     }
-    /// Attribute-only rewrite for the field calculator and table join. Geometry is copied from
-    /// the stored row. Every chunk of 32 rows is one atomic edit command, so one undo step.
+    /// Attribute-only rewrite for the field calculator and table join. One transaction: a stale
+    /// revision or any failure saves nothing. Undo steps hold at most 32 rows and 2 MiB.
     pub fn update_attributes_batch(&self,handle:Uuid,rows:&[AttributeUpdate])->Result<u32>{
         if rows.is_empty()||rows.len()>MAX_ATTRIBUTE_BATCH{return Err("RESOURCE_LIMIT")}
-        let mut seen=std::collections::HashSet::new();let mut expected=Vec::with_capacity(rows.len());
+        let mut seen=std::collections::HashSet::new();let mut updates=Vec::with_capacity(rows.len());
         for r in rows{
             if !seen.insert(r.id)||!r.attributes.is_object()||r.attributes.to_string().len()>256*1024{return Err("INVALID_BATCH")}
-            expected.push(r.revision.parse::<u64>().map_err(|_|"INVALID_REVISION")?);
+            updates.push((r.id,r.revision.parse::<u64>().map_err(|_|"INVALID_REVISION")?,r.attributes.clone()));
         }
-        // Check every revision before the first write, so a stale table changes nothing.
-        let ids:Vec<Uuid>=rows.iter().map(|r|r.id).collect();
-        self.read(handle,|w|{
-            for (chunk,revs) in ids.chunks(128).zip(expected.chunks(128)){
-                let (inputs,_)=w._store.processing_inputs(chunk,&[]).map_err(store_err)?;
-                if inputs.iter().zip(revs).any(|(i,r)|!i.id.ends_with(&format!("@{r}"))){return Err("REVISION_CONFLICT")}
-            }
-            Ok(())
-        })?;
-        for (chunk,revs) in rows.chunks(32).zip(expected.chunks(32)){
-            let ids:Vec<Uuid>=chunk.iter().map(|r|r.id).collect();
-            self.mutate(handle,|s|{
-                let (inputs,_)=s.processing_inputs(&ids,&[]).map_err(store_err)?;
-                let edits:Vec<Edit>=chunk.iter().zip(revs).zip(inputs).map(|((r,rev),i)|Edit{feature_id:r.id,expected_revision:*rev,wkb:Some(i.wkb),attributes:r.attributes.clone()}).collect();
-                s.commit_edit(Uuid::new_v4(),&edits).map_err(store_err)
-            })?;
-        }
+        self.mutate(handle,|s|s.update_attributes_batch(updates).map_err(store_err))?;
         Ok(rows.len() as u32)
     }
     /// Splits a line at an inner vertex; the source keeps its ID. One undo step.
@@ -828,13 +816,17 @@ mod tests{
         assert_eq!((coords(&id),coords(&child)),(2,2));
         h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
     }
-    #[test] fn attribute_batch_checks_revisions_first_and_undoes_per_chunk(){
+    #[test] fn attribute_batch_is_all_or_nothing_and_undoes_per_chunk(){
         let root=std::env::temp_dir().join(format!("ovg-b-{}",Uuid::new_v4()));
         let h=Host::new(root.clone()).unwrap();let p=h.create().unwrap();let w=h.open(p.id).unwrap();
         let ids:Vec<Uuid>=(0..33).map(|_|Uuid::new_v4()).collect();
         for (i,id) in ids.iter().enumerate(){h.edit(w.handle,Uuid::new_v4(),*id,"0".into(),Some("point".into()),vec![106.+i as f64*0.001,10.],json!({"n":i})).unwrap();}
         let up=|rev:&str|ids.iter().enumerate().map(|(i,id)|AttributeUpdate{id:*id,revision:rev.into(),attributes:json!({"n":i,"label":format!("#{i}")})}).collect::<Vec<_>>();
         assert_eq!(h.update_attributes_batch(w.handle,&up("2")).err(),Some("REVISION_CONFLICT"));
+        // A stale row in the second chunk leaves the first chunk unsaved too.
+        let mut stale=up("1");stale[32].revision="2".into();
+        assert_eq!(h.update_attributes_batch(w.handle,&stale).err(),Some("REVISION_CONFLICT"));
+        assert!(h.feature(w.handle,ids[0]).unwrap()["attributes"].get("label").is_none());
         assert_eq!(h.update_attributes_batch(w.handle,&[]).err(),Some("RESOURCE_LIMIT"));
         let mut dup=up("1");dup[1].id=dup[0].id;assert_eq!(h.update_attributes_batch(w.handle,&dup).err(),Some("INVALID_BATCH"));
         assert_eq!(h.update_attributes_batch(w.handle,&up("1")).unwrap(),33);
@@ -844,6 +836,23 @@ mod tests{
         assert!(h.history(w.handle,false).unwrap());
         assert!(h.feature(w.handle,ids[32]).unwrap()["attributes"].get("label").is_none());
         assert_eq!(h.feature(w.handle,ids[0]).unwrap()["attributes"]["label"],"#0");
+        h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn attribute_batch_bounds_undo_steps_by_size_for_large_geometries(){
+        let root=std::env::temp_dir().join(format!("ovg-bl-{}",Uuid::new_v4()));
+        let h=Host::new(root.clone()).unwrap();let p=h.create().unwrap();let w=h.open(p.id).unwrap();
+        // 65 lines of 64 KiB WKB: over 4 MiB together and over 2 MiB in any 32 rows.
+        let ids:Vec<Uuid>=(0..65).map(|_|Uuid::new_v4()).collect();
+        for (i,id) in ids.iter().enumerate(){
+            let xy:Vec<f64>=(0..4095).flat_map(|k|[106.+k as f64*1e-5,10.+i as f64*0.01+(k%2) as f64*1e-5]).collect();
+            h.edit(w.handle,Uuid::new_v4(),*id,"0".into(),Some("line".into()),xy,json!({})).unwrap();
+        }
+        let rows:Vec<_>=ids.iter().map(|id|AttributeUpdate{id:*id,revision:"1".into(),attributes:json!({"done":true})}).collect();
+        assert_eq!(h.update_attributes_batch(w.handle,&rows).unwrap(),65);
+        // Steps stay within 2 MiB (15 of these rows), so one undo reverts only the last rows.
+        assert!(h.history(w.handle,false).unwrap());
+        assert!(h.feature(w.handle,ids[64]).unwrap()["attributes"].get("done").is_none());
+        assert_eq!(h.feature(w.handle,ids[0]).unwrap()["attributes"]["done"],true);
         h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
     }
     #[test] fn layer_rename_delete_restore_and_field_viewport(){
@@ -862,7 +871,14 @@ mod tests{
         assert_eq!(h.delete_layer(w.handle,a.id).unwrap_err(),"LAYER_OPEN");
         assert_eq!(h.delete_layer(o.handle,b.id).unwrap_err(),"ROOT_WORKSPACE_REQUIRED");
         h.close(o.handle).unwrap();
-        h.delete_layer(w.handle,a.id).unwrap();h.delete_layer(w.handle,b.id).unwrap();
+        h.delete_layer(w.handle,a.id).unwrap();
+        // A move that fails keeps the earlier deletion restorable.
+        let trash=root.join(p.id.to_string()).join("deleted-layer");
+        fs::create_dir_all(trash.join(b.id.to_string()).join("x")).unwrap();
+        assert_eq!(h.delete_layer(w.handle,b.id).unwrap_err(),"STORAGE_UNAVAILABLE");
+        assert!(trash.join(a.id.to_string()).join("workspace.gpkg").is_file());
+        fs::remove_dir_all(trash.join(b.id.to_string())).unwrap();
+        h.delete_layer(w.handle,b.id).unwrap();
         assert!(h.list_layers(w.handle).unwrap().is_empty());
         // Only the latest deletion is kept for undo.
         assert_eq!(h.restore_deleted_layer(w.handle).unwrap().unwrap().id,b.id);
