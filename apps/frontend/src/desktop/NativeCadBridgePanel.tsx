@@ -112,7 +112,19 @@ export default function NativeCadBridgePanel({handle,revision,assets,layer,onCha
  const discard=()=>run(async()=>{if(!editor||editor.state==="editing"||!(await uiConfirm("Bỏ bản sao chỉnh sửa? File gốc vẫn giữ nguyên.",{danger:true,okLabel:"Bỏ phiên"})))return;await nativeCad.editDiscard(handle,editor.session);if(alive.current)setEditor(undefined)});
  const quota=(assets.reduce((n,a)=>n+a.bytes,0)/1048576).toFixed(1);
  // Dock layout: status, drawings (per-drawing commands), CAD–GIS link and editor session as titled sections; limits fold into details.
+ // Direct path (owner 18:33): in CAD mode the drawing opens straight in the OpenVietCAD native editor through the
+ // existing bridge; the business confirmation and the editor-session save/adopt flow below stay as they are.
+ const latest=cadAssets.at(-1);
  return <details open className="studio-cad-bridge"><summary>OpenVietCAD native editor</summary>
+ <section className="studio-cad-section" aria-label="Mở bản vẽ trong OpenVietCAD"><h3>Mở bản vẽ</h3>
+  {!status?<p role="status" className="studio-hint">Đang kiểm tra OpenVietCAD…</p>
+  :!status.available?<p role="alert">OpenVietCAD chưa có trong bản cài này (thiếu sidecar CAD), nên chưa sửa được bản vẽ. Xem trước, georeference và liên kết CAD–GIS vẫn dùng được; để sửa cần bản cài kèm OpenVietCAD.</p>
+  :editor?<p role="status">Bản vẽ đang mở trong OpenVietCAD ({editor.format.toUpperCase()} · {editor.state==="editing"?"đang sửa":editor.changed?"có thay đổi, chờ lưu về dự án":"chưa thay đổi"}). Lưu hoặc bỏ kết quả ở mục Phiên editor bên dưới.</p>
+  :<div className="studio-cad-actions">
+   {latest&&<button type="button" className="studio-primary" disabled={busy} onClick={()=>openStored(latest.id)}>Mở {latest.kind==="cad-native-dwg"?"DWG":"DXF"} {latest.id.slice(0,8)} trong OpenVietCAD</button>}
+   <button type="button" disabled={busy} onClick={()=>open()}>{latest?"Mở bản vẽ khác…":"Chọn bản vẽ DWG/DXF…"}</button>
+  </div>}
+ </section>
  <section className="studio-cad-section" aria-label="Trạng thái CAD"><h3>Trạng thái</h3>
   <p><span className={"studio-cad-badge"+(status?.available?" ok":"")}>{status?.available?"Có sidecar CAD":"Chưa đóng gói sidecar CAD"}</span> <small className="studio-hint">{status?.source_revision.slice(0,12)}</small></p>
   <p className="studio-hint">Tài nguyên dự án: {assets.length}/32 · {quota} / 2048 MiB. Giữ lịch sử, không tự xóa bản vẽ.</p>{usage&&<p className="studio-hint">Dữ liệu asset thực: {(usage.physical_payload_bytes/1048576).toFixed(2)} MiB · khôi phục dùng chung {usage.aliases} payload · tiết kiệm {(usage.deduplicated_bytes/1048576).toFixed(2)} MiB (quota vẫn tính logic).</p>}
