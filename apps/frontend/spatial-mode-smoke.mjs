@@ -60,8 +60,9 @@ try{
  await page.setViewportSize({width:390,height:844});
  await find.click();
  await search.waitFor();
- // Arco's modal zoom eases with overshoot (cubic-bezier .3,1.3), so measure after the opening transition ends.
- await page.evaluate(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const running=()=>document.getAnimations().filter(a=>a instanceof CSSTransition);for(let i=0;i<10&&running().length;i++)await Promise.all(running().map(a=>a.finished.catch(()=>{})))});
+ // Arco's 400ms zoom-in eases past scale 1 (cubic-bezier(.3,1.3,.3,1)) around the click point: measure the settled palette.
+ // A cancelled animation rejects finished with AbortError: that also means it no longer runs.
+ await palette.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{}))));
  // The palette is measured once layout has settled after the resize; the bound itself is unchanged.
  for(let i=0;i<50;i++){const b=await palette.boundingBox();if(b&&b.x>=0&&b.x+b.width<=391&&await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))break;await page.waitForTimeout(100)}
  const menuBox=await palette.boundingBox();
