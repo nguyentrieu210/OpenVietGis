@@ -73,7 +73,7 @@ Conceptual architecture; not a claim that every host has converged.
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Release policy](docs/community/RELEASE_POLICY.md) · [Community QA](docs/community/README.md) · [Usage, governance & legal guidance](docs/archive/README-before-spec078.md)
 
-OpenVietGIS Core: [AGPL-3.0-or-later](LICENSE). Independent project; third-party components may have separate licenses.
+OpenVietGIS Core: [AGPL-3.0-or-later](LICENSE) · Commercial licensing & Open Core Enterprise modules: [LICENSING.md](LICENSING.md) · Core contributions: [CLA.md](CLA.md). Independent project; third-party components may have separate licenses.
 
 
 **Active specifications:** [SPEC 084 — Unified Frontend](specs/084-product-architecture/spec.md) · [SPEC 085 — Unified Rust Backend & Identity/Rauthy](specs/085-native-identity-kanidm/spec.md). Historical specs remain accessible through [the pinned archive](docs/spec-history.md); historical links are not release qualification.

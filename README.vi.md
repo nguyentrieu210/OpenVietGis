@@ -67,7 +67,7 @@ Cấu hình phát triển trong kho mã dùng [Rauthy qua OIDC](infra/dev/compos
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Release policy](docs/community/RELEASE_POLICY.md) · [Community QA](docs/community/README.md) · [Usage, governance & legal guidance](docs/archive/README-before-spec078.md)
 
-OpenVietGIS Core: [AGPL-3.0-or-later](LICENSE). Independent project; third-party components may have separate licenses.
+OpenVietGIS Core: [AGPL-3.0-or-later](LICENSE) · Bản quyền thương mại & mô hình Open Core (module Enterprise riêng): [LICENSING.md](LICENSING.md) · Đóng góp vào Core: [CLA.md](CLA.md). Dự án độc lập; thành phần bên thứ ba có thể áp dụng giấy phép riêng.
 
 
 **Đặc tả đang hoạt động** · [SPEC 084 — Frontend thống nhất](specs/084-product-architecture/spec.md) · [SPEC 085 — Rust Native Backend và định danh](specs/085-native-identity-kanidm/spec.md). [Kho lưu trữ đặc tả](docs/spec-history.md) lưu yêu cầu và bằng chứng lịch sử theo revision đã ghi nhận.
