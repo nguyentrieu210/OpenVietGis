@@ -52,7 +52,7 @@ test("real Web attribute editor hands unfinished values, selection and actual vi
     const command=page.getByRole("textbox",{name:"Dòng lệnh GIS",exact:true});
     await command.fill("ATTR");await command.press("Enter");
     const table=page.locator("section.qgis-table");
-    await table.getByLabel("Layer bảng thuộc tính",{exact:true}).selectOption(layer.id);
+    await table.getByLabel("Lớp của bảng thuộc tính",{exact:true}).selectOption(layer.id);
     const row=table.locator("tbody tr").filter({has:page.getByRole("cell",{name:"point_a",exact:true})});
     await expect(row).toHaveCount(1);await row.press("Enter");
     const edit=table.getByRole("button",{name:"Sửa thuộc tính",exact:true});

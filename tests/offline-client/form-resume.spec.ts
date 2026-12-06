@@ -96,7 +96,7 @@ test("Web edit hands raw invalid values and view to Offline, then survives an of
   const command=page.getByRole("textbox",{name:"Dòng lệnh GIS"});
   await command.fill("ATTR");await command.press("Enter");
   const table=page.locator("section.qgis-table");
-  await table.getByLabel("Layer bảng thuộc tính").selectOption("layer1");
+  await table.getByLabel("Lớp của bảng thuộc tính").selectOption("layer1");
   const row=table.locator("tbody tr").filter({has:page.getByRole("cell",{name:"pole1",exact:true})});
   await expect(row).toHaveCount(1);
   await row.press("Enter");

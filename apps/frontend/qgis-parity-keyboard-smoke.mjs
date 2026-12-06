@@ -590,9 +590,9 @@ try{
   await quick.locator("select").selectOption({index:1});
   await quick.getByText("Nền nhãn",{exact:true}).click();
   await quick.getByRole("button",{name:"Thiết lập nhãn…"}).click();
-  const styling=page.getByRole("complementary",{name:"Layer Styling"});await styling.waitFor();
-  const sw0=(await styling.boundingBox()).width;await drag(styling.getByRole("separator",{name:"Chiều rộng Layer Styling"}),-45,0);assert.ok((await styling.boundingBox()).width>=sw0+35);
-  await styling.getByRole("button",{name:"Đóng Layer Styling"}).click();
+  const styling=page.getByRole("complementary",{name:"Bảng kiểu lớp"});await styling.waitFor();
+  const sw0=(await styling.boundingBox()).width;await drag(styling.getByRole("separator",{name:"Chiều rộng bảng kiểu lớp"}),-45,0);assert.ok((await styling.boundingBox()).width>=sw0+35);
+  await styling.getByRole("button",{name:"Đóng bảng kiểu lớp"}).click();
   await page.getByRole("button",{name:"Thứ tự vẽ",exact:true}).click();
   const order=page.locator(".ovg-render-order");await order.getByRole("button",{name:"Đưa lên Second layer",exact:true}).click();
   assert.ok((await order.locator("div").first().innerText()).includes("Second layer"));
