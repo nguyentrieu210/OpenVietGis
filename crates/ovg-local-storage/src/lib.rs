@@ -51,7 +51,7 @@ pub mod media;
 mod exchange;
 const GPKG_CORE: &str = include_str!("geopackage_core.sql");
 const SCHEMA: &str = concat!(include_str!("geopackage_core.sql"), include_str!("schema.sql"));
-fn bbox(wkb:&[u8])->Result<BBox,Error>{
+fn wkb_bbox(wkb:&[u8])->Result<BBox,Error>{
     if wkb.len()>MAX_GEOMETRY {return Err(Error::Limit);}
     let geom=parse_xy_wkb(wkb,&ValidationLimits::default()).map_err(|_|Error::Invalid)?;
     Ok(validate_geometry(&geom.geometry,&ValidationLimits::default()).map_err(|_|Error::Invalid)?.bbox)
@@ -112,7 +112,7 @@ fn unpack(srid:u32,blob:&[u8])->Result<&[u8],Error>{
 fn index_bbox(blob:&[u8])->Result<BBox,Error>{
     if blob.len()<9 || &blob[..4]!=b"GP\x00\x01" {return Err(Error::Invalid);}
     if blob[4..8]==4326_u32.to_le_bytes() {return parse_geometry(4326,&blob[8..]).map(|r|r.1);}
-    bbox(&blob[8..])
+    wkb_bbox(&blob[8..])
 }
 fn install_functions(db:&Connection)->Result<(),Error>{
     let flags=FunctionFlags::SQLITE_UTF8|FunctionFlags::SQLITE_DETERMINISTIC;
@@ -272,7 +272,7 @@ impl LocalStore {
             let blob:Vec<u8>=row.get(3)?;let attr:String=row.get(4)?;
             if bytes+blob.len()+attr.len()>4*1024*1024 {if out.is_empty(){return Err(Error::Limit);}break;}
             let (wkb,b)=if self.srid==4326{let wkb=unpack(4326,&blob)?.to_vec();let b=parse_geometry(4326,&wkb)?.1;(wkb,b)}
-                else{let wkb=to_wgs84(self.srid,unpack(self.srid,&blob)?)?;let b=bbox(&wkb)?;(wkb,b)};
+                else{let wkb=to_wgs84(self.srid,unpack(self.srid,&blob)?)?;let b=wkb_bbox(&wkb)?;(wkb,b)};
             // SQLite RTree outward float rounding may return false positives.
             if b.max_x<minx||b.min_x>maxx||b.max_y<miny||b.min_y>maxy{continue;}
             bytes+=blob.len()+attr.len();
@@ -295,6 +295,9 @@ impl LocalStore {
             out.push((row.get(0)?,Feature{feature_id:Uuid::parse_str(&row.get::<_,String>(1)?).map_err(|_|Error::Invalid)?,revision:row.get(2)?,wkb:unpack(self.srid,&blob)?.to_vec(),attributes:serde_json::from_str(&attr).map_err(|_|Error::Invalid)?}));
         }
         Ok(out)
+    }
+    pub fn feature_count(&self)->Result<u64,Error>{
+        Ok(self.lock()?.query_row("SELECT count(*) FROM features",[],|r|r.get(0))?)
     }
     /// Grows with every feature write (the journal is append-only), so equal values
     /// before and after a multi-page read prove the pages come from one state.
@@ -323,7 +326,7 @@ impl LocalStore {
         while let Some(r)=rows.next()?{
             let blob:Vec<u8>=r.get(3)?;let attributes:String=r.get(4)?;
             // The bbox is for the map, so WGS 84.
-            let b=if self.srid==4326{parse_geometry(4326,unpack(4326,&blob)?)?.1}else{bbox(&to_wgs84(self.srid,unpack(self.srid,&blob)?)?)?};
+            let b=if self.srid==4326{parse_geometry(4326,unpack(4326,&blob)?)?.1}else{wkb_bbox(&to_wgs84(self.srid,unpack(self.srid,&blob)?)?)?};
             bytes+=attributes.len()+128;if bytes>1024*1024{if out.is_empty(){return Err(Error::Limit);}break;}
             out.push(serde_json::json!({"fid":r.get::<_,i64>(0)?,"id":r.get::<_,String>(1)?,"revision":r.get::<_,u64>(2)?,"bbox":[b.min_x,b.min_y,b.max_x,b.max_y],"attributes":serde_json::from_str::<serde_json::Value>(&attributes).map_err(|_|Error::Invalid)?}));
         }

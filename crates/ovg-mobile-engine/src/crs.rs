@@ -15,6 +15,8 @@ pub fn is_layer_crs(code:u32)->bool{ovg_core::crs::is_exchange_crs(code)}
 pub fn route_area(code:u32)->Option<[f64;4]>{
  ovg_core::crs::crs_route(4326,code).map(|r|{let b=r.profile.geographic_bounds;[b.min_x,b.min_y,b.max_x,b.max_y]})
 }
+/// Operation id, method, area, stated accuracy and evidence of the national route, as Web records them.
+pub fn route_provenance(source:u32,target:u32)->Option<serde_json::Value>{ovg_core::crs::crs_route(source,target).map(|r|r.to_wire())}
 /// `gpkg_spatial_ref_sys` name and OGC WKT of an exchange CRS.
 pub fn definition(code:u32)->Option<(&'static str,&'static str)>{
  ovg_core::crs::crs_definitions().find(|(c,_,_)|u32::try_from(*c)==Ok(code)).map(|(_,name,wkt)|(name,wkt))
