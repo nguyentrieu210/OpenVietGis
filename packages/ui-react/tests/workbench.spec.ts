@@ -297,3 +297,28 @@ test('phone-width header stays one row and opens the same tools under a disclosu
  await page.setViewportSize({width:1280,height:800});
  await expect(toggle).toBeHidden();await expect(tool).toBeVisible();
 });
+
+test('a tool opened at phone width becomes a readable drawer and explicit saves keep the wide layout',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?workbench');
+ const map=page.getByTestId('map-panel');await expect(map).toBeVisible();
+ await page.setViewportSize({width:390,height:800});
+ await expect(page.locator('.dv-edge-group')).toHaveCount(2);
+ // Hosts save through persistableLayout (layout catalog, copy, export); it must never be the phone form.
+ await page.getByRole('button',{name:'Read saved form'}).click();
+ await expect(page.getByTestId('saved-edges')).not.toHaveText('');
+ expect(await page.getByTestId('saved-edges').textContent()).not.toContain('layers');
+ await page.getByRole('button',{name:'Toggle plugin'}).click();
+ await page.getByLabel('Panel',{exact:true}).selectOption('plugin:survey:results');await page.getByRole('button',{name:'Open panel'}).click();
+ const plugin=page.getByTestId('plugin:survey:results-panel');
+ await expect(plugin).toBeVisible();
+ await expect(page.locator('.dv-edge-group .dv-tab',{hasText:'Survey results'})).toBeVisible();
+ // The drawer takes the room the map's 120px minimum leaves; it squeezed the tool to a sliver before.
+ await expect.poll(async()=>Math.round((await plugin.boundingBox())!.width)).toBeGreaterThanOrEqual(200);
+ expect(Math.round((await map.boundingBox())!.width)).toBeGreaterThanOrEqual(100);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+ await page.setViewportSize({width:1280,height:800});
+ await expect(page.locator('.dv-edge-group')).toHaveCount(0);
+ // It returns as a tab of the right-hand dock (the inactive tab's overlay stays hidden in place).
+ const tab=page.locator('.dv-groupview .dv-tab',{hasText:'Survey results'});
+ await expect.poll(async()=>{const t=(await tab.boundingBox())!,m=(await map.boundingBox())!;return t.x-(m.x+m.width)}).toBeGreaterThanOrEqual(-2);
+});

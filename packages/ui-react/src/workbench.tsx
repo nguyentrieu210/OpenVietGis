@@ -196,16 +196,24 @@ export function constrainWorkbench(api:DockviewApi,width:number,height:number,sp
 /** Below this body width a side dock cannot share the row with a usable map. */
 export const NARROW_WORKBENCH_WIDTH=600;
 type NarrowedDocks=Map<string,{side:'left'|'right';width:number}>;
+/** An expanded phone drawer: wide enough to read, leaving a strip of map to tap back to. */
+export const narrowDrawerWidth=(hostWidth:number)=>Math.max(160,Math.min(320,hostWidth-56));
+/** The layout a host may save. While a phone-width Workbench shows derived edge drawers,
+ * this is the wide layout it came from, so explicit saves never store the phone form. */
+const wideLayouts=new WeakMap<DockviewApi,SerializedDockview>();
+export const persistableLayout=(api:DockviewApi):SerializedDockview=>wideLayouts.get(api)??api.toJSON();
 /** Phone-width hosts: move side tool groups into collapsed edge strips (the same
  * Dockview edge groups as "auto-hide") so the map keeps the row. Records the
- * original side and width per panel so the wide layout can be restored. */
-export function collapseSideDocks(api:DockviewApi,specs:readonly PanelSpec[],narrowed:NarrowedDocks){
+ * original side and width per panel so the wide layout can be restored.
+ * With `only`, moves just the groups holding those panels and opens their drawer. */
+export function collapseSideDocks(api:DockviewApi,specs:readonly PanelSpec[],narrowed:NarrowedDocks,drawer=320,only?:ReadonlySet<string>){
  const map=api.getPanel('map');if(!map||map.api.isMaximized())return;
  const pinned=new Set(specs.filter(s=>s.document||s.persistent).map(s=>s.id));
  const m=map.group.element.getBoundingClientRect();
  // Classify against the current geometry first; each move re-lays out the grid.
  const moves=api.groups.flatMap(g=>{
   if(g===map.group||g.api.location.type!=='grid'||!g.api.isVisible||g.panels.some(p=>pinned.has(p.id)))return [];
+  if(only&&!g.panels.some(p=>only.has(p.id)))return [];
   const r=g.element.getBoundingClientRect();
   const side=r.right<=m.left+1?'left' as const:r.left>=m.right-1?'right' as const:null;
   return side?[{g,side,width:g.width}]:[];
@@ -213,7 +221,10 @@ export function collapseSideDocks(api:DockviewApi,specs:readonly PanelSpec[],nar
  for(const {g,side,width} of moves){
   for(const p of g.panels)narrowed.set(p.id,{side,width});
   api.revealEdgeGroupWithData(side,{groupId:g.id},{autoHide:false});
-  api.getEdgeGroup(side)?.collapse();
+  const edge=api.getEdgeGroup(side);if(!edge)continue;
+  // Size first: a collapsed edge keeps this as its expanded size.
+  edge.setSize({width:drawer});
+  if(only)edge.expand();else edge.collapse();
  }
 }
 /** Undo collapseSideDocks. Panels the user re-docked or closed meanwhile are left alone. */
@@ -329,13 +340,19 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  const registry=useMemo(()=>Object.fromEntries(registryIds.split('|').map(id=>[id,RegisteredPanel])),[registryIds]);
  const specs=new Map(panels.map(s=>[s.id,s]));
  // A narrow-host layout is derived from the saved wide one; never persist it.
- const narrowed=useRef<NarrowedDocks>(new Map()),narrowMode=useRef(false);
+ const narrowed=useRef<NarrowedDocks>(new Map()),narrowMode=useRef(false),openedNarrow=useRef(new Set<string>());
  const persist=(a:DockviewApi)=>{if(windowFlight.current||a.getPopouts().length||hidden.current.size||narrowMode.current)return;live.current.onSettledLayout?.(a);if(!persistLayout||fixedState.current)return;try{const saved=saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
  // Constraints and persistence run after the gesture/host resize settles, never
  // while Dockview is applying a pointer delta. A constraint cannot schedule itself.
  const settle=(a:DockviewApi)=>{clearTimeout(timer.current);timer.current=setTimeout(()=>{const host=bodyRef.current;if(!host||dragging.current||sizing.current||!host.clientWidth||!host.clientHeight)return;sizing.current=true;try{
   // Only on crossing the threshold, so a dock the user re-pins on a phone stays put.
-  if(!fixedState.current&&!fixedDockOrder&&!liveLock.current){const narrow=host.clientWidth<NARROW_WORKBENCH_WIDTH;if(narrow&&!narrowMode.current){narrowMode.current=true;collapseSideDocks(a,live.current.panels,narrowed.current)}else if(!narrow&&narrowMode.current){narrowMode.current=false;restoreSideDocks(a,narrowed.current)}}
+  if(!fixedState.current&&!fixedDockOrder&&!liveLock.current){
+   const narrow=host.clientWidth<NARROW_WORKBENCH_WIDTH,drawer=narrowDrawerWidth(host.clientWidth),opened=openedNarrow.current;openedNarrow.current=new Set();
+   if(narrow&&!narrowMode.current){narrowMode.current=true;wideLayouts.set(a,a.toJSON());collapseSideDocks(a,live.current.panels,narrowed.current,drawer)}
+   else if(!narrow&&narrowMode.current){narrowMode.current=false;wideLayouts.delete(a);restoreSideDocks(a,narrowed.current)}
+   // A tool opened on a phone becomes an open drawer instead of squeezing the map.
+   else if(narrow&&opened.size)collapseSideDocks(a,live.current.panels,narrowed.current,drawer,opened);
+  }
   constrainWorkbench(a,host.clientWidth,host.clientHeight,live.current.panels,!!fixedState.current||fixedDockOrder)}finally{sizing.current=false}persist(a)},180)};
  // The map can occupy the whole group without a redundant tab strip. Restore
  // the native header as soon as another document joins that group.
@@ -352,6 +369,7 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
   if(!restored)initPreset(a,panels,preset,visiblePanels);
   syncMapHeader(a);
   disposables.current.push(a.onDidLayoutChange(()=>{syncMapHeader(a);if(!sizing.current&&!dragging.current)settle(a)}));
+  disposables.current.push(a.onDidAddPanel(p=>{if(narrowMode.current&&!sizing.current&&!dragging.current)openedNarrow.current.add(p.id)}));
   disposables.current.push(a.onDidRemovePopoutGroup(()=>{if(!a.getPopouts().length){reportWindow(false);setWindowNotice('');clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}}));
   setApi(a);live.current.onReady?.(a);persist(a);
  };
