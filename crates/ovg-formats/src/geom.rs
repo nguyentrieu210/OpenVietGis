@@ -154,12 +154,18 @@ impl Geometry {
             s: text.as_bytes(),
             i: 0,
         };
-        let kind = c.word().to_ascii_uppercase();
+        let word = c.word().to_ascii_uppercase();
+        // QGIS writes `PointZ (...)`: the dimension tag may be attached to the type name.
+        let kind = ["ZM", "Z", "M"]
+            .iter()
+            .find_map(|t| word.strip_suffix(t))
+            .unwrap_or(&word);
         let tag = c.word().to_ascii_uppercase();
-        if !matches!(tag.as_str(), "" | "Z" | "M" | "ZM") {
+        let attached = kind.len() < word.len();
+        if !matches!(tag.as_str(), "" | "Z" | "M" | "ZM") || (attached && !tag.is_empty()) {
             return None;
         }
-        let g = match kind.as_str() {
+        let g = match kind {
             "POINT" => {
                 let p = c.seq()?;
                 (p.len() == 1).then_some(())?;
@@ -462,6 +468,14 @@ mod tests {
             Some(Geometry::Point([1.0, 2.0]))
         );
         assert_eq!(
+            Geometry::from_wkt("PointZ (1 2 3)"),
+            Some(Geometry::Point([1.0, 2.0]))
+        );
+        assert_eq!(
+            Geometry::from_wkt("MultiPointZM ((1 2 3 4), (3 4 5 6))"),
+            Geometry::from_wkt("MULTIPOINT (1 2, 3 4)")
+        );
+        assert_eq!(
             Geometry::from_wkt("MULTIPOINT (1 2, 3 4)"),
             Some(Geometry::MultiPoint(vec![[1.0, 2.0], [3.0, 4.0]]))
         );
@@ -479,6 +493,7 @@ mod tests {
             "GEOMETRYCOLLECTION (POINT (1 2))",
             "LINESTRING (1 1)",
             "POINT (nan 1)",
+            "POINTZ Z (1 2 3)",
         ] {
             assert_eq!(Geometry::from_wkt(bad), None, "{bad}");
         }

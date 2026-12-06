@@ -19,6 +19,8 @@ fn text(n: Node<'_, '_>, name: &str) -> Option<String> {
 
 fn coordinates(n: Node<'_, '_>) -> Option<Vec<Pos>> {
     let raw = child(n, "coordinates")?.text()?;
+    // Some writers put spaces around the comma inside a tuple ("106.7, 10.8").
+    let raw = raw.split(',').map(str::trim).collect::<Vec<_>>().join(",");
     raw.split_ascii_whitespace()
         .map(|tuple| {
             let mut it = tuple.split(',').map(|v| v.trim().parse::<f64>().ok());
@@ -311,7 +313,7 @@ mod tests {
 <ExtendedData><Data name="ma"><value>01</value></Data><SchemaData><SimpleData name="dt">5</SimpleData></SchemaData></ExtendedData>
 <Polygon><outerBoundaryIs><LinearRing><coordinates>106,10,0 107,10,0 107,11,0</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>
 <Placemark><name>no geometry</name></Placemark></Folder>
-<Placemark><MultiGeometry><Point><coordinates>1,2</coordinates></Point><Point><coordinates>3,4</coordinates></Point></MultiGeometry></Placemark>
+<Placemark><MultiGeometry><Point><coordinates>1,2</coordinates></Point><Point><coordinates> 3, 4 </coordinates></Point></MultiGeometry></Placemark>
 </Document></kml>"#;
         let d = read(kml).unwrap();
         assert_eq!((d.features.len(), d.skipped), (2, 1));
