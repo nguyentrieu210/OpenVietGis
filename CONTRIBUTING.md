@@ -2,7 +2,7 @@
 
 Cảm ơn bạn đã giúp OpenVietGIS trở thành một không gian làm việc GIS/CAD/3D đáng tin cậy. Dự án hiện là **public beta candidate**, **không phải bản đã nghiệm thu production**.
 
-> **Lưu ý giấy phép (cập nhật 2026-11-24):** Dự án công bố **AGPL-3.0-or-later** tại [LICENSE](LICENSE). Việc sử dụng, sửa đổi và phân phối tuân theo giấy phép áp dụng; người gửi đóng góp phải có quyền đối với mã/tài sản cung cấp. Dữ liệu, plugin độc lập, bản đồ nền và thành phần bên thứ ba có thể có giấy phép riêng. Có file LICENSE **không đồng nghĩa** mọi quyền tác giả đã được rà soát hoặc sản phẩm được nghiệm thu production.
+> **Lưu ý giấy phép & Open Core (cập nhật 2026-12-06):** OpenVietGIS Core phát hành theo **AGPL-3.0-or-later** tại [LICENSE](LICENSE) cùng mô hình **Open Core & Dual-Licensing** (giấy phép thương mại và các module Enterprise tách ở repo riêng) quy định tại [LICENSING.md](LICENSING.md). Mọi đóng góp (PR/patch) gửi vào kho Core này tuân theo [CLA.md](CLA.md); người gửi đóng góp phải có quyền hợp pháp đối với mã/tài sản cung cấp. Dữ liệu, plugin độc lập (phát triển ngoài repo qua Plugin SDK), bản đồ nền và thành phần bên thứ ba giữ giấy phép riêng. Có file LICENSE **không đồng nghĩa** mọi quyền tác giả đã được rà soát hoặc sản phẩm được nghiệm thu production.
 
 ## Bắt đầu
 
@@ -44,4 +44,4 @@ Các suite integration/E2E cần DB và OIDC test riêng, và một số phép t
 Định dạng kết quả: [Ma trận nghiệm thu](docs/community/ACCEPTANCE_MATRIX.md) và [Runbook](docs/community/TEST_RUNBOOK.md). Xem thêm [chính sách release](docs/community/RELEASE_POLICY.md) và [báo cáo bảo mật](SECURITY.md).
 
 ### English quick note
-OpenVietGIS is a public, not-yet-release-certified candidate. The project declares **AGPL-3.0-or-later** in [LICENSE](LICENSE); verify copyright notices and third-party licenses before redistribution. Please use synthetic local/test data, file reproducible issues, and submit scoped draft PRs with pinned-commit evidence. No production-data testing or unreviewed deployment.
+OpenVietGIS is a public, not-yet-release-certified candidate following an Open Core and Dual-Licensing model ([LICENSING.md](LICENSING.md)). OpenVietGIS Core declares **AGPL-3.0-or-later** in [LICENSE](LICENSE), and proprietary Enterprise/vertical modules remain separate from this public repository. Core contributions are governed by [CLA.md](CLA.md); independent external plugins built against the Plugin SDK keep their own licenses. Please verify copyright notices and third-party licenses before redistribution, use synthetic local/test data, file reproducible issues, and submit scoped draft PRs with pinned-commit evidence. No production-data testing or unreviewed deployment.

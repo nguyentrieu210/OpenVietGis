@@ -28,6 +28,7 @@ Closes #
 - [ ] Test trên commit cuối; không dùng test ở SHA cũ làm bằng chứng phát hành
 - [ ] Những điểm chưa chạy/FAIL/BLOCKED được ghi rõ
 - [ ] Không deploy tự động production từ PR này
+- [ ] Đóng góp vào Core tuân thủ [CLA.md](CLA.md) và chính sách giấy phép tại [LICENSING.md](LICENSING.md)
 
 ## Giới hạn và rủi ro
 

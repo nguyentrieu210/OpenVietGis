@@ -25,6 +25,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            apps/desktop/src-tauri -> target
+          # Release jobs: cache the registry and the installed tauri-cli, not multi-GB release targets.
+          cache-targets: false
       - uses: pnpm/action-setup@v4
         with:
           version: 12.21.0

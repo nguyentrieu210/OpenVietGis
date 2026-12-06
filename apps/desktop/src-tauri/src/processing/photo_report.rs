@@ -25,6 +25,7 @@ pub async fn desktop_photo_report(
     sparse_id: Uuid,
     alignment_id: Option<Uuid>,
     product_id: Option<Uuid>,
+    optimized_id: Option<Uuid>,
     pdf: bool,
 ) -> Reply<Option<rm::ReportModel>> {
     let app = window.app_handle().clone();
@@ -33,6 +34,10 @@ pub async fn desktop_photo_report(
         let guard = acquire(handle, id, JobKind::Report)?;
         let cancel = &guard.0.cancel;
         let stopped = || cancel.load(Ordering::Acquire) || h.generation(handle).is_err();
+        // SPEC 100: one report states one georeference.
+        if optimized_id.is_some() && (alignment_id.is_some() || product_id.is_some()) {
+            return Err("PHOTO_REPORT_SOURCE_CONFLICT");
+        }
         if product_id.is_some() && alignment_id.is_none() {
             return Err("PHOTO_ALIGNMENT_REQUIRED");
         }
@@ -61,6 +66,16 @@ pub async fn desktop_photo_report(
                 // Re-qualifying gives the verified transform for heights, GSD and camera errors.
                 let aligned = qualify_gcp(&root, &sparse, &q, cancel)?;
                 Some((a, q, aligned))
+            }
+            None => None,
+        };
+        let optimized = match optimized_id {
+            Some(oid) => {
+                let (q, r) = georef::completed(&project, oid)?;
+                if q.sparse_id != sparse_id || q.model_sha256 != sparse.model_sha256 {
+                    return Err("PHOTO_MODEL_MISMATCH");
+                }
+                Some((oid, q, r))
             }
             None => None,
         };
@@ -120,6 +135,25 @@ pub async fn desktop_photo_report(
                 geoid: None,
             });
             m.parameters = rm::alignment_parameters(&gcp_policy(&q));
+        }
+        if let Some((oid, q, r)) = optimized {
+            // The run's geoid grid converts GCP heights only when the CRS differs.
+            let geoid = match q.report.geoid_sha256.as_deref() {
+                Some(sha) if r.settings.gcp_crs != q.report.output_crs => {
+                    Some(georef::load_geoid(&project, sha)?)
+                }
+                _ => None,
+            };
+            let grid = geoid.as_ref().map(|g| g.grid());
+            m.apply_georef(
+                &oid.to_string(),
+                &q.report,
+                &r.gcps,
+                &r.settings,
+                q.prior_source.label(),
+                grid.as_ref(),
+            )
+            .map_err(|_| "INVALID_PHOTO_RECEIPT")?;
         }
         let (mut dsm, mut overview) = (None, None);
         if let Some(pid) = product_id {

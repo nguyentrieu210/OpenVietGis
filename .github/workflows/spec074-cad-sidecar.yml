@@ -33,6 +33,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            apps/desktop/src-tauri -> target
+            infra/desktop/tooling -> target
+          # Release jobs: cache the registry and the installed tauri-cli, not multi-GB release targets.
+          cache-targets: false
       - uses: pnpm/action-setup@v4
         with:
           version: 12.21.0
