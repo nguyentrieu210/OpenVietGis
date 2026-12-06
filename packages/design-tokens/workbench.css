@@ -10,6 +10,10 @@
  --ovg-wb-shadow:var(--ovg-arco-shadow2-down,0 4px 10px rgb(0 0 0 / 10%));
  --ovg-wb-shadow-ink:rgb(0 0 0 / 12%);
  --ovg-wb-overlay:rgb(0 0 0 / 36%);
+ /* Surface stacking bands (packages/ui-react workbench/surfaces.ts). The order is the contract:
+    workbench < floating tool windows/drawers < blocking modal < confirmation < popups/menus (a popup
+    belongs to the surface that opened it, so it must sit above any of them). */
+ --ovg-z-base:0;--ovg-z-floating:3900;--ovg-z-modal:4800;--ovg-z-confirm:5000;--ovg-z-popover:5100;
  --ovg-wb-overlay-strong:rgb(0 0 0 / 56%);
  --ovg-wb-disabled:var(--color-text-4,var(--ovg-ui-muted));
  --ovg-wb-subtle:var(--color-text-3,var(--ovg-ui-muted));

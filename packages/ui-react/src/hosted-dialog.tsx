@@ -55,6 +55,30 @@ export function useHostedDialog(ref:React.RefObject<HTMLElement|null>,close:()=>
  },[ref,enabled]);
 }
 
+/** Modeless window lifecycle (surface kind "modeless"): no trap and no backdrop, so the map stays usable.
+ * Focus moves into the window when it opens and returns to the opener when it closes, if focus was still in
+ * the window. Escape closes it only while focus is inside it, and never while an inner popup (an expanded
+ * select/menu) or a nested dialog owns the key. */
+export function useModelessSurface(ref:React.RefObject<HTMLElement|null>,close:()=>void,enabled=true,escapeBlocked?:()=>boolean){
+ const latest=useRef(close);latest.current=close;const blocked=useRef(escapeBlocked);blocked.current=escapeBlocked;
+ useLayoutEffect(()=>{
+  const el=ref.current;if(!enabled||!el)return;
+  const active=document.activeElement,opener=active instanceof HTMLElement&&active!==document.body&&!el.contains(active)?active:null;
+  const target=()=>el.querySelector<HTMLElement>('[autofocus]')??el.querySelector<HTMLElement>('[role=dialog]')??el;
+  const raf=requestAnimationFrame(()=>{if(!el.contains(document.activeElement)&&!visibleModal())target().focus({preventScroll:true})});
+  const key=(e:KeyboardEvent)=>{
+   if(e.key!=='Escape'||e.defaultPrevented||e.isComposing||blocked.current?.())return;
+   const t=e.target instanceof Element?e.target:null,inner=t?.closest('[role=dialog]');
+   if(inner&&inner!==(el.querySelector('[role=dialog]')??el))return;
+   if(t?.closest('[aria-expanded="true"]'))return;
+   e.preventDefault();e.stopPropagation();latest.current();
+  };
+  el.addEventListener('keydown',key);
+  return()=>{cancelAnimationFrame(raf);el.removeEventListener('keydown',key);const inside=el.contains(document.activeElement);
+   requestAnimationFrame(()=>{const current=document.activeElement;if(opener?.isConnected&&(inside||!current||current===document.body)&&!opener.closest('[inert],[hidden]'))opener.focus({preventScroll:true})})};
+ },[ref,enabled]);
+}
+
 export type HostedDialogProps=HTMLAttributes<HTMLElement>&{as?:'section'|'div';title:string;onRequestClose:()=>void;modal?:boolean;escapeBlocked?:()=>boolean};
 export function HostedDialog({as='section',title,onRequestClose,modal=true,escapeBlocked,children,...props}:HostedDialogProps){
  const ref=useRef<HTMLElement>(null);useHostedDialog(ref,onRequestClose,modal,escapeBlocked);

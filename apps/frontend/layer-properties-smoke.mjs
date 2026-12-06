@@ -38,7 +38,7 @@ try{
 
  const command=async(t)=>{const input=page.getByRole("textbox",{name:"Dòng lệnh GIS"});await input.fill(t);await input.press("Enter")};
  await command("LAYER");
- const dialog=page.getByRole("dialog",{name:/Thuộc tính layer/});await dialog.waitFor();
+ const dialog=page.getByRole("dialog",{name:/Thuộc tính lớp/});await dialog.waitFor();
  assert.equal(await dialog.getByRole("tab").count(),7);
  await dialog.getByRole("tab",{name:"Ký hiệu",exact:true}).click();
  await dialog.getByLabel("Kiểu ký hiệu").selectOption("categorized");await dialog.getByLabel("Trường phân loại").selectOption("ten_duong");assert.equal(await dialog.locator(".lp-categories>div").count(),2);await dialog.getByLabel("Màu Đường A").fill("#ff0055");

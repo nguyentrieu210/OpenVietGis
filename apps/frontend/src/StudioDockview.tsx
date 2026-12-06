@@ -1,7 +1,7 @@
 import {Checkbox} from "@openvietgis/ui-react/arco";
 import type {DockLayout} from "@openvietgis/ui-react/workbench/chrome-preferences";
 import {useEffect,useRef,useState,type ReactNode,type ComponentProps} from "react";
-import {Workbench,layoutKey,saveLayout,readLayout,restoreVisibleLayout,portableLayout,resetPresetInPlace,type PanelSpec,type Scope} from "@openvietgis/ui-react/workbench";
+import {Workbench,layoutKey,saveLayout,persistableLayout,readLayout,restoreVisibleLayout,portableLayout,resetPresetInPlace,type PanelSpec,type Scope} from "@openvietgis/ui-react/workbench";
 import {WorkbenchSlots,useWorkbenchSlot,visiblePanelIds,registerPanelContributions} from "@openvietgis/ui-react/workbench/panel-slots";
 import {Button,Input,Select} from "@openvietgis/ui-react/arco";
 import {PluginDockHost} from "./plugins/PluginWorkspace";
@@ -62,13 +62,13 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
   finally{queueMicrotask(()=>{layoutApplying.current=false})}
  };
  const readyApi=(a:Api)=>{setApi(a);if(catalog.active!==scope.workspace)applyWorkspace(catalog.active,a)};
- const saveSettledLayout=(a:Api)=>{if(layoutApplying.current||a.getPopouts().length||a.groups.some(g=>!g.api.isVisible))return;try{saveLayout(localStorage,layoutKey({...scope,workspace:catalog.active}),a.toJSON(),panelsRef.current)}catch{/* optional presentation storage */}};
+ const saveSettledLayout=(a:Api)=>{if(layoutApplying.current||a.getPopouts().length||a.groups.some(g=>!g.api.isVisible))return;try{saveLayout(localStorage,layoutKey({...scope,workspace:catalog.active}),persistableLayout(a),panelsRef.current)}catch{/* optional presentation storage */}};
  const commitCatalog=(next:WorkspaceCatalog,apply=false)=>{
   operationEpoch.current++;
   if(!saveWorkspaceCatalog(localStorage,scope,next)){setNotice("Không lưu được danh sách bố cục.");return false}
   const changed=next.active!==catalog.active;setCatalog(next);setNotice("");if(changed){setWindowBusy(false);setOverview(false);if(apply)applyWorkspace(next.active)}return true;
  };
- const flush=()=>{if(!api||api.getPopouts().length||api.groups.some(g=>!g.api.isVisible)){setNotice("Hiện tất cả nhóm và gắn lại cửa sổ trước khi đổi bố cục.");return false}try{return saveLayout(localStorage,layoutKey(activeScope),api.toJSON(),panels)}catch{return false}};
+ const flush=()=>{if(!api||api.getPopouts().length||api.groups.some(g=>!g.api.isVisible)){setNotice("Hiện tất cả nhóm và gắn lại cửa sổ trước khi đổi bố cục.");return false}try{return saveLayout(localStorage,layoutKey(activeScope),persistableLayout(api),panels)}catch{return false}};
  const change=(id:string)=>{
   if(locked||id===catalog.active)return;
   const next=selectWorkspace(catalog,id);
@@ -82,7 +82,7 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
   if(!next){setNotice("Tên không hợp lệ, bị trùng hoặc đã đủ 20 bố cục.");return}
   if(!flush()){setNotice("Không lưu được bố cục hiện tại.");return}
   const target=layoutKey({...scope,workspace:id});
-  if(copy&&!saveLayout(localStorage,target,api!.toJSON(),panels)){setNotice("Không sao chép được bố cục.");return}
+  if(copy&&!saveLayout(localStorage,target,persistableLayout(api!),panels)){setNotice("Không sao chép được bố cục.");return}
   if(commitCatalog(next,true))setName("");
   else if(copy)try{localStorage.removeItem(target)}catch{/* storage unavailable */}
  };
@@ -95,7 +95,7 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
  };
  const exportFile=()=>{
   if(locked||!api||!flush())return;
-  const raw=portableLayout(JSON.stringify({version:1,layout:api.toJSON()}),panels);
+  const raw=portableLayout(JSON.stringify({version:1,layout:persistableLayout(api)}),panels);
   if(!raw){setNotice("Bố cục không đủ điều kiện xuất.");return}
   const url=URL.createObjectURL(new Blob([raw],{type:"application/json"}));const a=document.createElement("a");
   a.href=url;a.download="openvietgis-layout.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -125,7 +125,7 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
    if(epoch!==operationEpoch.current||guard.current)return;
    if(!Number.isSafeInteger(remote.revision)||remote.revision<0)throw Error("Invalid server revision");
    if(push){
-    const raw=portableLayout(JSON.stringify({version:1,layout:api.toJSON()}),corePanels);
+    const raw=portableLayout(JSON.stringify({version:1,layout:persistableLayout(api)}),corePanels);
     if(!raw){setNotice("Chỉ đồng bộ bố cục Core, không chứa panel plugin.");return}
     if(remote.revision>0&&!window.confirm("Thay thế bố cục đã lưu trên máy chủ?"))return;
     await loadCsrfToken(apiClient);

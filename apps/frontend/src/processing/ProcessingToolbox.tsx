@@ -1,7 +1,7 @@
 import React,{useEffect,useMemo,useState} from "react";
 import {listProcessingAlgorithms,type ApiClient,type ProcessingAlgorithm} from "@openvietgis/client-sdk";
-import {Input} from "@openvietgis/ui-react/arco";
-import {IconSearch} from "@openvietgis/ui-react/arco-icons";
+import {Button,Input} from "@openvietgis/ui-react/arco";
+import {IconClose,IconSearch} from "@openvietgis/ui-react/arco-icons";
 import {commandDisabledReason,type CoreCommand} from "../CoreCommandBar";
 import {GisIcon} from "@openvietgis/ui-react/toolbar/gis-icons";
 import {searchProcessingToolboxEntries,filterProcessingToolboxEntries,processingToolboxEntries,type ProcessingToolboxEntry} from "./processing-toolbox-registry";
@@ -38,9 +38,9 @@ export function ProcessingToolbox({client,commands,close,storageKey,organization
  const run=(c:CoreCommand)=>{if(c.disabled)return;const next=recordRecent(recent,c.alias);setRecent(next);write(storageKey+":recent",next);close();window.dispatchEvent(new CustomEvent("ovg:menu-command",{detail:c.alias}))};
  const row=(entry:ProcessingToolboxEntry)=>{const c=entry.command,a=entry.algorithm;const metadata=a.provider_name+" · "+a.category+" · "+a.capabilities.join(", ");const title=(c.disabled?commandDisabledReason(c):a.description)+" · "+metadata;return <div className="processing-command-row" key={c.alias}><button type="button" disabled={c.disabled} title={title} onClick={()=>run(c)}><GisIcon name={c.group==="CAD"?"line":c.group==="Phân tích"?"query":"layer"} size={16}/><span><b>{c.label}</b><small className="processing-algorithm-meta">{metadata}</small></span><code>{c.alias}</code></button><button type="button" className="processing-star" aria-label={(favorites.includes(c.alias)?"Bỏ yêu thích ":"Yêu thích ")+c.label} aria-pressed={favorites.includes(c.alias)} onClick={()=>toggleFavorite(c.alias)}>{favorites.includes(c.alias)?"★":"☆"}</button></div>};
  return <aside className="panel processing-toolbox" aria-label="Hộp công cụ xử lý">
-  <header><div><small>GIS CORE · PROCESSING</small><b>Hộp công cụ xử lý</b></div><button aria-label="Đóng hộp công cụ xử lý" onClick={close}><GisIcon name="close"/></button></header>
+  {/* The dock tab already names the panel; the header carries only search and close. */}
+  <header><Input size="small" prefix={<IconSearch/>} aria-label="Tìm thuật toán" placeholder="Tìm Buffer, Clip, Dissolve…" value={query} onChange={setQuery}/><Button size="small" type="text" icon={<IconClose/>} aria-label="Đóng hộp công cụ xử lý" title="Đóng hộp công cụ xử lý" onClick={close}/></header>
   <section>
-   <Input size="small" prefix={<IconSearch/>} aria-label="Tìm thuật toán" placeholder="Tìm Buffer, Clip, Dissolve…" value={query} onChange={setQuery}/>
    <div className="processing-views" role="group" aria-label="Danh sách công cụ">{([["all","Tất cả"],["favorites","Yêu thích"],["recent","Đã mở gần đây"]] as const).map(([id,label])=><button type="button" key={id} aria-pressed={view===id} onClick={()=>setView(id)}>{label}</button>)}</div>
    <div className="processing-filter processing-filter-registry"><select aria-label="Danh mục thuật toán" value={category} onChange={e=>setCategory(e.target.value)}><option value="">Tất cả danh mục</option>{categories.map(value=><option key={value} value={value}>{value}</option>)}</select><select aria-label="Nhà cung cấp xử lý" value={provider} onChange={e=>setProvider(e.target.value)}><option value="">Tất cả nhà cung cấp</option>{providers.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></div>
    <div className="processing-filter processing-filter-registry"><select aria-label="Khả năng xử lý" value={capability} onChange={e=>setCapability(e.target.value)}><option value="">Tất cả khả năng</option>{capabilities.map(value=><option key={value} value={value}>{value}</option>)}</select><label><input type="checkbox" checked={available} onChange={e=>setAvailable(e.target.checked)}/> Khả dụng</label></div>

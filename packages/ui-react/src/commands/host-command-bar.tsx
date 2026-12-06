@@ -1,4 +1,5 @@
 import {visibleModal} from "../hosted-dialog";
+import {shortcutTargetsSurface} from "../workbench/surfaces";
 import {CommandPaletteView} from "./palette-view";
 import React,{useEffect,useId,useMemo,useRef,useState} from "react";
 import {flushSync} from "react-dom";
@@ -85,6 +86,9 @@ export function CoreCommandBar(host:Host){
   if(e.defaultPrevented||e.isComposing||e.repeat&&["Escape","F2","F3","F8"].includes(e.key))return;
   const t=e.target as HTMLElement|null,own=t===ref.current,modal=!!visibleModal(),otherForm=editable(t)&&!own,button=!!t?.closest("button,a,[role=button]");
   if(host.keyboardScope==="command-line"&&!own&&!((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==="k")&&e.key!=="F2")return;
+  // Keys aimed at a modeless window, drawer or popup belong to it (Escape closes that window); only the
+  // command palette shortcut stays global.
+  if(shortcutTargetsSurface(t)&&!((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==="k"))return;
   if(e.key==="Escape"){if(modal||otherForm||document.querySelector(".qgis-context,.dock-menu-pop"))return;e.preventDefault();latest.current.escape();return}
   if(e.altKey)return;
   if(otherForm)return;

@@ -10,7 +10,7 @@ export function GisDemo(){
  <LayerTree nodes={nodes} selected={selected} onSelect={(id,extend)=>setSelected(v=>extend?[...new Set([...v,id])]:[id])} onVisibility={changes=>setNodes(v=>v.map(g=>g.kind==='group'?{...g,children:g.children.map(n=>n.kind==='layer'?{...n,visible:changes.find(c=>c.id===n.id)?.visible??n.visible}:n)}:g))} onMove={(id,direction)=>setEvent(JSON.stringify({id,direction}))}/>
  <Legend partial items={[{id:'a',label:'Roads',family:'line',symbol:style}]}/>
  <CrsSelector options={catalog} value={crs} onChange={setCrs}/>
- <SymbolEditor family="polygon" value={style} onApply={v=>{setStyle(v);setEvent(JSON.stringify(v))}}/>
+ <SymbolEditor locale={new URLSearchParams(location.search).has('vi')?'vi':'en'} family="polygon" value={style} onApply={v=>{setStyle(v);setEvent(JSON.stringify(v))}}/>
  <ColorRamp from="#000000" to="#ffffff" steps={3} onApply={v=>setEvent(JSON.stringify(v))}/>
  <CoordinateInput context={{crsId:crs,unit:crs==='EPSG:4326'?'degree':'metre',axisOrder:'xy',geographic:crs==='EPSG:4326'}} onSubmit={v=>setEvent(JSON.stringify(v))}/>
  <SnapToolbar value={snap} available={['vertex','edge']} onChange={v=>{setSnap(v);setEvent(JSON.stringify(v))}}/>

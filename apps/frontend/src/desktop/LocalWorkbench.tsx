@@ -564,7 +564,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const canEditAttributes=selected&&!busy&&!kind&&!vertexMode&&geometryText===JSON.stringify(selected.geometry,null,2)&&tablePage.rows.some(r=>r.id===selected.id);
   const columns=attributeColumns(tablePage.rows);
   const attributes=<section className="ovg-local-table studio-attributes" aria-label="Bảng thuộc tính">
-      <AttributeTableToolbar scope={<span>{activeName}</span>}
+      <AttributeTableToolbar showTitle={false} scope={<span>{activeName}</span>}
         filter={{value:tablePage.query,onChange:tablePage.changeQuery}}
         summary={tablePage.loading?"Đang tải trang thuộc tính…":tablePage.error?"":tablePage.rows.length+" đối tượng trên trang"}>
         <AttributeEditAction disabledReason={selected&&!busy&&(kind||vertexMode||geometryText!==JSON.stringify(selected.geometry,null,2))?"Hoàn tất bản nháp hình học trước khi mở biểu mẫu thuộc tính.":undefined} open={canEditAttributes?()=>{setAttrError("");setAttrEditor({id:selected.id,revision:selected.revision,original:attributeDraft})}:undefined}/>
@@ -636,7 +636,7 @@ history:<div className="studio-ribbon-group"><span>Lịch sử</span><Button dis
   return <section className="ovg-local-workbench studio-gis-workbench">
     {write.phase==="unknown"&&<p role="alert">Chưa xác định kết quả giao dịch GeoPackage. Yêu cầu ban đầu đang được giữ nguyên; kho hiện tại chưa có API biên nhận theo payload. Không gửi lại, đổi lớp hoặc bỏ nháp trước khi xác minh dữ liệu.</p>}
     {kind&&newFeatureId.current&&createFields!==undefined&&createPortal(<div className="ovg-feature-dialog">
-      <Modal title="Tạo đối tượng GIS" size="sm" close={()=>{if(!working.current&&fence.getSnapshot().phase==="idle")setCreateFields(undefined)}} footer={<>
+      <Modal id="desktop.create-feature" title="Tạo đối tượng GIS" size="sm" close={()=>{if(!working.current&&fence.getSnapshot().phase==="idle")setCreateFields(undefined)}} footer={<>
         <Button disabled={busy} onClick={()=>setCreateFields(undefined)}>Trở lại bản đồ</Button>
         <Button variant="primary" disabled={busy||!!parsedAttributes.problem||createIssues.size>0} onClick={()=>void run(async()=>{
           try{await saveDrawing(createFields)}catch(error){if(alive.current)setCreateError(String(error));throw error}

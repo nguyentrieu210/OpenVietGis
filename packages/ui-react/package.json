@@ -39,6 +39,7 @@
     "./workbench/catalog": "./src/workbench/catalog.ts",
     "./workbench/splitter": "./src/workbench/splitter.tsx",
     "./workbench/window": "./src/workbench/window.tsx",
+    "./workbench/surfaces": "./src/workbench/surfaces.ts",
     "./workbench/extension-catalog": "./src/workbench/extension-catalog.tsx",
     "./workbench/dock-sizing": "./src/workbench/dock-sizing.ts",
     "./workbench/splitter-lifecycle": "./src/workbench/splitter-lifecycle.ts",

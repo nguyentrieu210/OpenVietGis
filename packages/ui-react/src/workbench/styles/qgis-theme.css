@@ -27,11 +27,11 @@
 .qgis-studio :is(.live-modal-body,.core-workbench-body) label{font-size:12px;color:var(--ovg-ink)}
 
 /* buttons: neutral by default, one primary colour, primary actions sit at the right like QGIS OK */
-.qgis-studio :is(.live-modal-body,.core-workbench-body) button:where(:not([class*="ovg-v2-"])){min-height:28px;padding:3px 12px;border:1px solid var(--ovg-line);border-radius:3px;background:var(--ovg-surface);color:var(--ovg-ink);font-size:12.5px;font-weight:500;box-shadow:none;background-image:none}
-.qgis-studio :is(.live-modal-body,.core-workbench-body) button:where(:not([class*="ovg-v2-"])):not(:disabled):hover{background:var(--ovg-wb-hover);border-color:var(--ovg-ui-line)}
+.qgis-studio :is(.live-modal-body,.core-workbench-body) button:where(:not([class*="ovg-v2-"]):not(.lp-tabs>button)){min-height:28px;padding:3px 12px;border:1px solid var(--ovg-line);border-radius:3px;background:var(--ovg-surface);color:var(--ovg-ink);font-size:12.5px;font-weight:500;box-shadow:none;background-image:none}
+.qgis-studio :is(.live-modal-body,.core-workbench-body) button:where(:not([class*="ovg-v2-"]):not(.lp-tabs>button)):not(:disabled):hover{background:var(--ovg-wb-hover);border-color:var(--ovg-ui-line)}
 .qgis-studio :is(.live-modal-body,.core-workbench-body) :is(button.primary,button[type=submit]):where(:not([class*="ovg-v2-"])){background:var(--ovg-primary);border-color:var(--ovg-primary);color:var(--ovg-ui-on-primary);width:auto;min-width:110px;display:block;margin-left:auto}
 .qgis-studio :is(.live-modal-body,.core-workbench-body) :is(button.primary,button[type=submit]):where(:not([class*="ovg-v2-"])):not(:disabled):hover{background:var(--ovg-primary-hover)}
-.qgis-studio :is(.live-modal-body,.core-workbench-body) button:where(:not([class*="ovg-v2-"])):disabled{opacity:.5;cursor:not-allowed}
+.qgis-studio :is(.live-modal-body,.core-workbench-body) button:where(:not([class*="ovg-v2-"]):not(.lp-tabs>button)):disabled{opacity:.5;cursor:not-allowed}
 .qgis-studio :is(.live-modal-body,.core-workbench-body) :is(button.danger,.danger>button):where(:not([class*="ovg-v2-"])){color:var(--ovg-danger)}
 .qgis-studio .live-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
 
@@ -489,7 +489,8 @@
 .qgis-studio .maplibregl-ctrl-group button{width:32px;height:32px;background-color:transparent!important}
 .qgis-studio .maplibregl-ctrl-group button+button{border-top:1px solid var(--ovg-ui-line)!important}
 .qgis-studio .maplibregl-ctrl-group button:hover{background-color:var(--ovg-wb-hover)!important}
-.qgis-studio .maplibregl-ctrl-group .maplibregl-ctrl-icon{filter:invert(1) brightness(1.6)}
+/* MapLibre glyphs are dark (#333); invert only on the dark chrome, or zoom/compass fade to near-white in light. */
+[data-ovg-theme=dark] .qgis-studio .maplibregl-ctrl-group .maplibregl-ctrl-icon{filter:invert(1) brightness(1.6)}
 
 /* Collapsed chat shrinks to its title pill (ignore the remembered open size) */
 .ovg-live-chat.closed{width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;resize:none!important}

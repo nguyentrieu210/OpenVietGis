@@ -208,6 +208,62 @@ test('auto-hide moves a tool group to a persisted edge strip without remounting 
  await page.getByLabel('Panel',{exact:true}).selectOption('layers');await page.getByRole('button',{name:'Pin from edge'}).click();
  await expect(page.locator('.dv-edge-group')).toHaveCount(0);await expect(page.getByTestId('layers-panel')).toBeVisible();
 });
+test('phone width collapses side docks to edge strips, restores them when widened and never persists the derived layout',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?workbench');
+ const map=page.getByTestId('map-panel');await expect(map).toBeVisible();const mount=await map.getAttribute('data-mount');
+ await map.getByRole('button',{name:'Edit 0'}).click();
+ const key=layoutKey({account:'a',project:'p1',workspace:'gis'});
+ await expect.poll(()=>page.evaluate(k=>localStorage.getItem(k),key)).not.toBeNull();await page.waitForTimeout(400);
+ const saved=await page.evaluate(k=>localStorage.getItem(k),key);
+ await page.setViewportSize({width:390,height:800});
+ await expect(page.locator('.dv-edge-group')).toHaveCount(2);
+ await expect.poll(async()=>Math.round((await map.boundingBox())!.width)).toBeGreaterThanOrEqual(300);
+ await page.waitForTimeout(500);expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe(saved);
+ const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);expect(overflow).toBeLessThanOrEqual(1);
+ await page.locator('.dv-edge-group .dv-tab',{hasText:'Layers'}).click();await expect(page.getByTestId('layers-panel')).toBeVisible();
+ await page.setViewportSize({width:1280,height:800});
+ await expect(page.locator('.dv-edge-group')).toHaveCount(0);
+ await expect(page.getByTestId('layers-panel')).toBeVisible();await expect(page.getByTestId('inspector-panel')).toBeVisible();
+ const layers=(await page.getByTestId('layers-panel').boundingBox())!,inspector=(await page.getByTestId('inspector-panel').boundingBox())!,mapBox=(await map.boundingBox())!;
+ expect(layers.x).toBeLessThan(mapBox.x);expect(inspector.x).toBeGreaterThan(mapBox.x);
+ await expect(map).toHaveAttribute('data-mount',mount!);await expect(map.getByRole('button',{name:'Edit 1'})).toBeVisible();
+});
+test('a locked phone viewport never overwrites the saved wide layout',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});
+ await page.goto('/?workbench');
+ const key=layoutKey({account:'a',project:'p1',workspace:'gis'});
+ await expect.poll(()=>page.evaluate(k=>localStorage.getItem(k),key)).not.toBeNull();
+ await page.getByRole('button',{name:'Lock layout'}).click();
+ const saved=await page.evaluate(k=>localStorage.getItem(k),key);
+
+ await page.setViewportSize({width:390,height:800});
+ await expect(page.getByTestId('map-panel')).toBeVisible();
+ await page.waitForTimeout(500);
+ expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe(saved);
+
+ await page.reload();
+ await expect(page.getByRole('button',{name:'Unlock layout'})).toBeVisible();
+ await page.waitForTimeout(500);
+ expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe(saved);
+});
+test('opening directly at phone width keeps the wide layout for the next wide session',async({page})=>{
+ await page.setViewportSize({width:390,height:800});await page.goto('/?workbench');
+ await expect(page.getByTestId('map-panel')).toBeVisible();await expect(page.locator('.dv-edge-group')).toHaveCount(2);
+ await page.waitForTimeout(500);
+ const key=layoutKey({account:'a',project:'p1',workspace:'gis'});
+ expect(await page.evaluate(k=>Object.keys(JSON.parse(localStorage.getItem(k)||'{}').layout?.edgeGroups??{}).length,key)).toBe(0);
+ await page.setViewportSize({width:1280,height:800});await page.reload();
+ await expect(page.getByTestId('layers-panel')).toBeVisible();await expect(page.locator('.dv-edge-group')).toHaveCount(0);
+});
+test('tab context menu paints above always-rendered panels and its actions are clickable',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?workbench');
+ await expect(page.getByTestId('inspector-panel')).toBeVisible();
+ await page.locator('.dv-tab',{hasText:'Layers'}).first().click({button:'right'});
+ const item=page.getByRole('menuitem',{name:'Maximize / restore'});
+ expect(await item.evaluate(e=>{const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return e===hit||e.contains(hit)})).toBe(true);
+ await item.click({timeout:3000});
+ await expect(page.getByTestId('map-panel')).toBeHidden();await expect(page.getByTestId('layers-panel')).toBeVisible();
+});
 test('holding a sash does not persist or snap the layout until release',async({page})=>{
  await page.setViewportSize({width:1280,height:800});await page.goto('/?workbench&studioPreset');const map=page.getByTestId('map-panel');await expect(map).toBeVisible();await page.waitForTimeout(400);
  await page.evaluate(()=>{const original=Storage.prototype.setItem;const writes:string[]=[];(window as any).__layoutWrites=writes;Storage.prototype.setItem=function(key,value){if(key.startsWith('ovg:workbench:')&&!key.endsWith(':locked'))writes.push(key);return original.call(this,key,value)}});
@@ -241,4 +297,79 @@ test('preferred tool tabs keep the map usable without remounting the renderer',a
  await expect(page.getByTestId('tool-0-panel')).toBeVisible();
  await expect(map).toHaveAttribute('data-mount',mount!);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test('phone-width header stays one row and opens the same tools under a disclosure',async({page})=>{
+ await page.setViewportSize({width:390,height:800});await page.goto('/?frame');
+ const header=page.locator('header.ovg-project-header'),toggle=page.getByRole('button',{name:'Công cụ',exact:true}),tool=page.getByRole('button',{name:'Công việc 3',exact:true});
+ await expect(toggle).toHaveAttribute('aria-expanded','false');await expect(tool).toBeHidden();
+ // Tool search stays one tap away in the closed header row (E17 spatial-mode smoke relies on it).
+ const search=page.getByRole('button',{name:'Tìm công cụ',exact:true});
+ await search.click();await expect(page.getByTestId('frame-event')).toHaveText('search');await expect(toggle).toHaveAttribute('aria-expanded','false');
+ const closed=(await header.boundingBox())!.height;expect(closed).toBeLessThan(60);
+ await toggle.click();await expect(toggle).toHaveAttribute('aria-expanded','true');
+ await tool.click();await expect(page.getByTestId('frame-event')).toHaveText('tool 3');
+ expect((await header.boundingBox())!.height).toBe(closed);
+ await page.locator('summary[aria-label="Phím tắt"]').click();
+ const inline=page.getByRole('button',{name:'Tắt phím tắt'});
+ expect(await inline.evaluate(e=>{const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return e===hit||e.contains(hit)})).toBe(true);
+ await tool.focus();await page.keyboard.press('Escape');
+ await expect(toggle).toHaveAttribute('aria-expanded','false');await expect(toggle).toBeFocused();await expect(tool).toBeHidden();
+ // A tap outside (the map, a panel) closes the row instead of leaving it over the map.
+ await toggle.click();await expect(toggle).toHaveAttribute('aria-expanded','true');
+ await page.mouse.click(200,700);await expect(toggle).toHaveAttribute('aria-expanded','false');await expect(tool).toBeHidden();
+ await page.setViewportSize({width:1280,height:800});
+ await expect(toggle).toBeHidden();await expect(tool).toBeVisible();
+});
+
+test('a tool opened at phone width becomes a readable drawer and explicit saves keep the wide layout',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?workbench');
+ const map=page.getByTestId('map-panel');await expect(map).toBeVisible();
+ await page.setViewportSize({width:390,height:800});
+ await expect(page.locator('.dv-edge-group')).toHaveCount(2);
+ // Hosts save through persistableLayout (layout catalog, copy, export); it must never be the phone form.
+ await page.getByRole('button',{name:'Read saved form'}).click();
+ await expect(page.getByTestId('saved-edges')).not.toHaveText('');
+ expect(await page.getByTestId('saved-edges').textContent()).not.toContain('layers');
+ await page.getByRole('button',{name:'Toggle plugin'}).click();
+ await page.getByLabel('Panel',{exact:true}).selectOption('plugin:survey:results');await page.getByRole('button',{name:'Open panel'}).click();
+ const plugin=page.getByTestId('plugin:survey:results-panel');
+ await expect(plugin).toBeVisible();
+ await expect(page.locator('.dv-edge-group .dv-tab',{hasText:'Survey results'})).toBeVisible();
+ // The drawer takes the room the map's 120px minimum leaves; it squeezed the tool to a sliver before.
+ await expect.poll(async()=>Math.round((await plugin.boundingBox())!.width)).toBeGreaterThanOrEqual(200);
+ expect(Math.round((await map.boundingBox())!.width)).toBeGreaterThanOrEqual(100);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+ await page.setViewportSize({width:1280,height:800});
+ await expect(page.locator('.dv-edge-group')).toHaveCount(0);
+ // It returns as a tab of the right-hand dock (the inactive tab's overlay stays hidden in place).
+ const tab=page.locator('.dv-groupview .dv-tab',{hasText:'Survey results'});
+ await expect.poll(async()=>{const t=(await tab.boundingBox())!,m=(await map.boundingBox())!;return t.x-(m.x+m.width)}).toBeGreaterThanOrEqual(-2);
+});
+
+test('phone drawers follow a loaded layout and reopened tools, and widening keeps separate groups',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?workbench&captureLayout');
+ const map=page.getByTestId('map-panel');await expect(map).toBeVisible();
+ const gridGroups=page.locator('.dv-grid-view .dv-groupview:not(.dv-edge-group .dv-groupview)');
+ const wideGroups=await gridGroups.count();
+ await page.getByRole('button',{name:'Capture layout'}).click();
+ await page.setViewportSize({width:390,height:800});
+ await expect(page.locator('.dv-edge-group')).toHaveCount(2);
+ // A layout loaded while narrow (workspace switch, layout catalog) is phone-sized again, not docked beside the map.
+ await page.getByRole('button',{name:'Restore captured layout'}).click();
+ await expect(page.locator('.dv-edge-group')).toHaveCount(2);
+ await expect.poll(async()=>Math.round((await map.boundingBox())!.width)).toBeGreaterThanOrEqual(300);
+ // A tool closed and opened again on the phone is a new tool: it opens as a drawer.
+ const openPlugin=async()=>{await page.getByLabel('Panel',{exact:true}).selectOption('plugin:survey:results');await page.getByRole('button',{name:'Open panel'}).click()};
+ await page.getByRole('button',{name:'Toggle plugin'}).click();await openPlugin();
+ await expect(page.locator('.dv-edge-group .dv-tab',{hasText:'Survey results'})).toBeVisible();
+ await page.getByRole('button',{name:'Toggle plugin'}).click();
+ await expect(page.getByTestId('plugin:survey:results-panel')).toHaveCount(0);
+ await page.getByRole('button',{name:'Toggle plugin'}).click();await openPlugin();
+ await expect(page.locator('.dv-edge-group .dv-tab',{hasText:'Survey results'})).toBeVisible();
+ await page.getByRole('button',{name:'Toggle plugin'}).click();
+ // Back to wide: every original side group returns as its own group, not merged into tabs.
+ await page.setViewportSize({width:1280,height:800});
+ await expect(page.locator('.dv-edge-group')).toHaveCount(0);
+ await expect(gridGroups).toHaveCount(wideGroups);
 });

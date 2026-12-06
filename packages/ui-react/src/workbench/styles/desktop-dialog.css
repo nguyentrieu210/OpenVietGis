@@ -20,7 +20,7 @@
 .ovg-tool-loading,.ovg-tool-error{display:grid;gap:8px;padding:16px;max-width:100%;border:1px solid var(--ovg-ui-line);border-radius:4px;background:var(--ovg-ui-surface);color:var(--ovg-ui-ink)}
 .ovg-tool-loading progress{width:100%;height:6px}
 @container(max-width:500px){.qgis-studio .core-workbench-body .ovg-grid-2{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:600px){.qgis-studio .live-shade:not(.partner-docked){padding:6px}.qgis-studio .live-shade:not(.partner-docked)>.live-modal{max-height:calc(100dvh - 12px)}.qgis-studio .core-workbench,.qgis-studio .core-workbench.wide{width:calc(100% - 12px);right:6px}}
+@media(max-width:600px){.qgis-studio .live-shade[data-surface=modal]{padding:6px}.qgis-studio .live-shade[data-surface=modal]>.live-modal{max-height:calc(100dvh - 12px)}.qgis-studio .core-workbench,.qgis-studio .core-workbench.wide{width:calc(100% - 12px);right:6px}}
 
 .ovg-algorithm-picker{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:6px;margin-bottom:10px}
 .qgis-studio .core-workbench .ovg-algorithm-choice{display:grid;gap:4px;text-align:left;padding:10px;min-width:0}

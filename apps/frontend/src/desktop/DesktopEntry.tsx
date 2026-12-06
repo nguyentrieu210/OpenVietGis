@@ -2,6 +2,7 @@ import {WorkbenchStatusRegion} from "@openvietgis/ui-react/statusbar";
 import {ProjectStorageMode,ProjectSwitcherButton,ProjectWorkbenchFrame} from "../ProjectWorkbenchFrame";
 import {AdaptiveRail,WorkbenchSearchButton} from "../AdaptiveRail";
 import {visibleModal} from "@openvietgis/ui-react";
+import {shortcutTargetsSurface} from "@openvietgis/ui-react/workbench/surfaces";
 import type {WorkArea} from "../adaptive-workbench";
 import {CoreCommandBar,CoreRibbon,type CoreCommand} from "../CoreCommandBar";
 import {aliasBySemanticId} from "../workbench-command-aliases";
@@ -13,6 +14,9 @@ import {useCallback,useEffect,useRef,useState} from "react";
 import DesktopProject from "./DesktopProject";
 import UnifiedWorkbench,{type AdvancedMode} from "./UnifiedWorkbench";
 import {desktop,localPlugins,type ConnectedStatus,type Capabilities,type Project,type Opened,type WorkspaceDisplay,type DetachedPayload} from "../platform/desktop";
+// The shared toolbar, layer rows and attribute grid take their layout from the same
+// stylesheet as Web; without it the Desktop toolbar stacked each group on its own row.
+import "@openvietgis/ui-react/workbench/styles/qgis-workspace.css";
 import "./desktop.css";
 import "./studio.css";
 import {StudioHome,STUDIO_COMMAND_EVENT,type StudioMode,type Command,type StudioDocumentActivity,type StudioDocumentLifecycle,type StudioMapStatus,readRecent,saveRecent} from "./StudioShell";
@@ -220,7 +224,7 @@ export default function DesktopEntry(){
   });
   useEffect(()=>{
     const key=(event:KeyboardEvent)=>{
-      if(visibleModal()||document.querySelector(".core-ribbon-menu-fixed"))return;
+      if(visibleModal()||shortcutTargetsSurface(event.target)&&!event.ctrlKey&&!event.metaKey||document.querySelector(".core-ribbon-menu-fixed"))return;
       void registry.keyboard(event,commandContext).catch(reportDenied);
     };
     window.addEventListener("keydown",key);
@@ -234,7 +238,7 @@ export default function DesktopEntry(){
     if(!ready||advancedBusy)return "Hoàn tất thao tác hiện tại trước khi chuyển phân hệ.";
     if(area!=="home"&&registry.reason(workspaceCommands[area],commandContext()))return "Không khả dụng trong dự án hiện tại.";
   };
-  return <ProjectWorkbenchFrame className="ovg-desktop ovg-studio" adaptive
+  return <ProjectWorkbenchFrame className="ovg-desktop ovg-studio" adaptive compactHeader
     rail={<AdaptiveRail active={activeArea} unavailable={railReason} onChoose={area=>{
       if(area==="home")requestHome();
       else if(area!=="ai")nativeCommandRef.current(workspaceCommands[area]);
