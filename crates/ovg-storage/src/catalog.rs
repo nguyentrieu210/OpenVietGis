@@ -694,9 +694,12 @@ impl<'a> ProjectRead<'a> {
         &mut self,
         client: &crate::mobile_identity::Client,
         raw: &str,
-        actor_id: Uuid,
         session_id: Uuid,
     ) -> Result<Duration, AppError> {
+        if self.service_display_name.is_some() {
+            return Err(AppError::unauthorized("authentication required"));
+        }
+        let actor_id = self.tx.actor_id();
         crate::mobile_identity::authority_remaining_in_transaction(
             self.tx.tx_mut(),
             client,

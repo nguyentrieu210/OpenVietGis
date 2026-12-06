@@ -11,7 +11,7 @@ use axum::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::{Signer, SigningKey};
-use ovg_core::timestamp::{Duration, Timestamp};
+use ovg_core::Timestamp;
 use ovg_storage::{
     editing::{CommitRequest, EditError, EditOperation, EditScope, Guard, OpType, Permission},
     mobile_identity as native,
@@ -541,6 +541,8 @@ async fn bootstrap(
         ));
     }
     let package = serde_json::to_vec(&pages).map_err(|_| unavailable())?;
+    // Read before the deadline query, so now + time left never passes it.
+    let now = Timestamp::now().timestamp_millis();
     // Capture credential + parent human expiry under this same transaction.
     let authority = edit
         .native_authority_remaining(&context.client, access(&headers)?, context.actor.session_id)
@@ -551,13 +553,10 @@ async fn bootstrap(
         .and_then(|s| Timestamp::parse_rfc3339(s).ok())
         .map(|t| t.timestamp_millis())
         .ok_or_else(unavailable)?;
-    let now = Timestamp::now().timestamp_millis();
-    // At most five minutes, so the cast cannot overflow.
-    let lease = authority.min(Duration::minutes(5)).whole_milliseconds() as i64;
-    let expires = (now + lease).min(session_expiry);
-    if expires <= now {
-        return Err(invalid());
-    }
+    let expires = super::lease_end_ms(now, authority)
+        .map(|end| end.min(session_expiry))
+        .filter(|&end| end > now)
+        .ok_or_else(invalid)?;
     let scope = context.scope();
     let (can_create, can_delete, can_export) =
         lease_action_claims(input.request_edit, &session["capabilities"]);

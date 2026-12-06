@@ -249,9 +249,13 @@ async fn token_response(
     let actor = mobile::authenticate(pool, client, &tokens.access)
         .await
         .map_err(map_error)?;
+    let remaining = actor.expires_in.whole_seconds().min(600);
+    if remaining <= 0 {
+        return Err(invalid());
+    }
     Ok(no_store(
         json!({"access_token":tokens.access,"refresh_token":tokens.refresh,"token_type":"Bearer",
-        "expires_in":600,"iss":issuer,"sub":actor.user_id,"session_id":actor.session_id,"device_id":actor.device_id}),
+        "expires_in":remaining,"iss":issuer,"sub":actor.user_id,"session_id":actor.session_id,"device_id":actor.device_id}),
     ))
 }
 async fn session(
@@ -629,20 +633,14 @@ async fn offline_package(
         ));
     }
     let package = serde_json::to_vec(&pages).map_err(|_| unavailable())?;
+    // Read before the deadline query, so now + time left never passes it.
+    let now = ovg_core::Timestamp::now().timestamp_millis();
     // Cap the lease at the credential and its human session, rechecked in this
     // transaction, like the desktop lease.
     let authority = read
-        .mobile_authority_remaining(&client, raw, actor.user_id, actor.session_id)
+        .mobile_authority_remaining(&client, raw, actor.session_id)
         .await?;
-    let now = ovg_core::Timestamp::now().timestamp_millis();
-    // At most five minutes, so the cast cannot overflow.
-    let expires = now
-        + authority
-            .min(ovg_core::timestamp::Duration::minutes(5))
-            .whole_milliseconds() as i64;
-    if expires <= now {
-        return Err(invalid());
-    }
+    let expires = super::lease_end_ms(now, authority).ok_or_else(invalid)?;
     // Short lease, no cross-session reuse. Edit authority (and the create claim that follows it) is granted only
     // when the caller asked for it and the device is edit-enrolled, checked above; delete and export are never granted.
     let claims = json!({"version":1,"scope":{"origin":issuer,"issuer":issuer,"subject":actor.user_id,"organization":org,"project":project,"device":actor.device_id,"session":actor.session_id},"key_id":key_id,"package_digest":hex::encode(Sha256::digest(&package)),"permission_epoch":epoch,"issued_ms":now,"expires_ms":expires,"can_edit":input.request_edit,"can_create":input.request_edit,"can_delete":false,"can_export":false});
