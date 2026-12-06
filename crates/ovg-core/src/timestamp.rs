@@ -37,7 +37,7 @@ impl Timestamp {
         Self(OffsetDateTime::now_utc())
     }
 
-    /// `None` outside the years -9999..=9999.
+    /// `None` outside the years -999999..=999999.
     #[must_use]
     pub fn from_unix_millis(millis: i64) -> Option<Self> {
         OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000)
@@ -386,7 +386,17 @@ mod tests {
 
     #[test]
     fn formats_like_chrono() {
-        for secs in SECONDS {
+        let far = |year| {
+            chrono::NaiveDate::from_ymd_opt(year, 3, 1)
+                .and_then(|d| d.and_hms_opt(4, 5, 6))
+                .unwrap()
+                .and_utc()
+                .timestamp()
+        };
+        for secs in SECONDS
+            .into_iter()
+            .chain([far(12_000), far(-5_000), far(262_000)])
+        {
             for nanos in NANOS {
                 let c = chrono_at(secs, nanos);
                 let t = Timestamp::from(c);

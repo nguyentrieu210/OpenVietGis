@@ -167,20 +167,32 @@ pub fn cell(col: &RawColumn, row: &[u8], enc: &str) -> Result<Cell, &'static str
     }
 }
 
-/// A real `YYYYMMDD` date as `YYYY-MM-DD`.
+/// A real date in chrono's `%Y%m%d` as `YYYY-MM-DD`: each field skips leading
+/// whitespace and takes up to 4 (year) or 2 digits.
 fn iso_date(raw: &str) -> Option<String> {
-    // shortcut: chrono also took unpadded month/day; DBF writes 8 digits. Add if a file needs it.
-    if raw.len() != 8 || !raw.bytes().all(|b| b.is_ascii_digit()) {
+    // shortcut: chrono also took a signed year (`+12026...`); DBF never writes one.
+    let mut rest = raw;
+    let mut parts = [0u32; 3];
+    for (part, width) in parts.iter_mut().zip([4, 2, 2]) {
+        rest = rest.trim_start();
+        let digits = rest
+            .bytes()
+            .take(width)
+            .take_while(u8::is_ascii_digit)
+            .count();
+        if digits == 0 {
+            return None;
+        }
+        *part = rest[..digits].parse().ok()?;
+        rest = &rest[digits..];
+    }
+    if !rest.is_empty() {
         return None;
     }
-    let part = |from: usize, to: usize| raw[from..to].parse::<u16>().ok();
-    let month = Month::try_from(u8::try_from(part(4, 6)?).ok()?).ok()?;
-    let date = Date::from_calendar_date(
-        i32::from(part(0, 4)?),
-        month,
-        u8::try_from(part(6, 8)?).ok()?,
-    )
-    .ok()?;
+    let [year, month, day] = parts;
+    let month = Month::try_from(u8::try_from(month).ok()?).ok()?;
+    let date =
+        Date::from_calendar_date(i32::try_from(year).ok()?, month, u8::try_from(day).ok()?).ok()?;
     Some(format!(
         "{:04}-{:02}-{:02}",
         date.year(),
@@ -249,7 +261,18 @@ mod tests {
         assert_eq!(iso_date("20261206").as_deref(), Some("2026-12-06"));
         assert_eq!(iso_date("00000101").as_deref(), Some("0000-01-01"));
         assert_eq!(iso_date("20240229").as_deref(), Some("2024-02-29"));
-        for bad in ["20260229", "20261306", "20261200", "2026126", "2026120a"] {
+        assert_eq!(iso_date("2026126").as_deref(), Some("2026-12-06"));
+        assert_eq!(iso_date("2026 1 6").as_deref(), Some("2026-01-06"));
+        assert_eq!(iso_date(" 20261206").as_deref(), Some("2026-12-06"));
+        for bad in [
+            "20260229",
+            "20261306",
+            "20261200",
+            "2026120a",
+            "20261206 ",
+            "2026",
+            "",
+        ] {
             assert_eq!(iso_date(bad), None, "{bad}");
         }
     }
