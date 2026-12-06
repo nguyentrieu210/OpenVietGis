@@ -1,5 +1,5 @@
 -- revision: 0075_processing_analysis_2
--- down_revision: 0072_processing_vector_analysis
+-- down_revision: 0074_project_data_rules
 -- SPEC 095: accept the second batch of vector analysis ids of the shared registry.
 ALTER TABLE processing.jobs DROP CONSTRAINT ck_processing_algo;
 

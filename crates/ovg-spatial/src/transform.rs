@@ -584,6 +584,56 @@ pub fn project_native_vn2000(
     }
 }
 
+/// Portable twin of the PostGIS route from `ovg_core::crs::crs_route`: inverse
+/// projection, EPSG:6960 when the datum changes, forward projection. Every
+/// geographic node must lie inside the route's area (Vietnam onshore).
+pub fn transform_national(source: u32, target: u32, point: Coord2D) -> Result<Coord2D, AppError> {
+    if !point.x.is_finite() || !point.y.is_finite() {
+        return Err(AppError::validation(
+            "INVALID_COORDINATE",
+            "Coordinates must be finite.",
+        ));
+    }
+    for code in [source, target] {
+        if !ovg_core::crs::is_exchange_crs(code) {
+            return Err(AppError::unsupported_crs(code));
+        }
+    }
+    if source == target {
+        return Ok(point);
+    }
+    let route = ovg_core::crs::crs_route(source, target)
+        .ok_or_else(|| AppError::unsupported_transformation(source, target))?;
+    let area = route.profile.geographic_bounds;
+    let inside = |c: Coord2D| {
+        if area.contains(c.x, c.y, 0.0) {
+            Ok(c)
+        } else {
+            Err(AppError::transformation_out_of_area(
+                "Coordinate lies outside the national VN-2000 operation area.",
+            ))
+        }
+    };
+    let geographic = match (source, ovg_core::crs::transverse_mercator(source)) {
+        (3857, _) => web_mercator_to_wgs84(point, WGS84_A)?,
+        (_, Some((meridian, k))) => tmerc_inverse(point, meridian, k, 500_000.0, 0.0, 0.0)?,
+        _ => point,
+    };
+    let geographic = inside(geographic)?;
+    let vn2000 = ovg_core::crs::is_native_vn2000;
+    let shifted = match (vn2000(source), vn2000(target)) {
+        (true, false) => helmert_vn2000_to_wgs84(geographic, EPSG_6960_VN2000_TO_WGS84),
+        (false, true) => helmert_wgs84_to_vn2000(geographic, EPSG_6960_VN2000_TO_WGS84),
+        _ => geographic,
+    };
+    let shifted = inside(shifted)?;
+    match (target, ovg_core::crs::transverse_mercator(target)) {
+        (3857, _) => wgs84_to_web_mercator(shifted, WGS84_A),
+        (_, Some((meridian, k))) => tmerc_forward(shifted, meridian, k, 500_000.0, 0.0, 0.0),
+        _ => Ok(shifted),
+    }
+}
+
 #[cfg(test)]
 mod native_vn2000_tests {
     use super::*;
@@ -843,6 +893,153 @@ mod tests {
             }
         }
         println!("maximum residuals in metres: {worst:?}");
+    }
+
+    #[test]
+    fn national_routes_match_postgis_epsg_6960_nationwide_within_one_centimetre() {
+        let fixture: serde_json::Value = serde_json::from_str(POSTGIS_FIXTURE).unwrap();
+        let points = fixture["points"].as_array().unwrap();
+        let mut zones = std::collections::BTreeSet::new();
+        for point in points {
+            let id = point["id"].as_str().unwrap();
+            let epsg = u32::try_from(point["epsg"].as_u64().unwrap()).unwrap();
+            zones.insert(epsg);
+            let geographic = xy(&point["vn2000_lonlat"]);
+            let wgs84 = xy(&point["wgs84_input"]);
+            let projected = xy(&point["projected_input"]);
+            let run = |s: u32, t: u32, c: Coord2D| {
+                transform_national(s, t, c).unwrap_or_else(|e| panic!("{id} {s}->{t}: {e:?}"))
+            };
+            let checks = [
+                (
+                    "4756->4326",
+                    geodesic_m(
+                        run(4756, 4326, geographic),
+                        xy(&point["wgs84_pipeline_6960"]),
+                    ),
+                ),
+                (
+                    "4326->4756",
+                    geodesic_m(
+                        run(4326, 4756, wgs84),
+                        xy(&point["wgs84_input_to_vn2000_pipeline_6960"]),
+                    ),
+                ),
+                (
+                    "zone->4326",
+                    geodesic_m(
+                        run(epsg, 4326, projected),
+                        xy(&point["projected_input_to_wgs84"]),
+                    ),
+                ),
+                (
+                    "4326->zone",
+                    euclidean_m(
+                        run(4326, epsg, wgs84),
+                        xy(&point["wgs84_input_to_projected"]),
+                    ),
+                ),
+                (
+                    "4756->zone",
+                    euclidean_m(run(4756, epsg, geographic), xy(&point["projected"])),
+                ),
+                (
+                    "zone->4756",
+                    geodesic_m(
+                        run(epsg, 4756, projected),
+                        xy(&point["projected_input_to_vn2000"]),
+                    ),
+                ),
+            ];
+            for (name, residual) in checks {
+                assert!(residual <= 0.01, "{id} {name}: {residual} m");
+            }
+            // The 2D Helmert drops the ellipsoidal height change (as PROJ's
+            // geog2D operation does), so a datum round trip is exact to ~1 mm only.
+            for (via, limit) in [(3857, 0.005), (32648, 0.005), (32649, 0.005), (5897, 1e-4)] {
+                let back = run(via, epsg, run(epsg, via, projected));
+                let residual = euclidean_m(back, projected);
+                assert!(residual <= limit, "{id} via {via}: {residual} m");
+            }
+            // WGS 84 UTM uses the same projection as VN-2000 UTM (EPSG:3405/3406),
+            // so PROJ's projected value of the same lon/lat is the reference.
+            if let Some(utm) = match epsg {
+                3405 => Some(32648),
+                3406 => Some(32649),
+                _ => None,
+            } {
+                let residual = euclidean_m(run(4326, utm, geographic), xy(&point["projected"]));
+                assert!(residual <= 0.01, "{id} UTM: {residual} m");
+            }
+        }
+        assert_eq!(zones.len(), NATIVE_VN2000_ZONES.len());
+    }
+
+    #[test]
+    fn national_route_matches_published_quang_ninh_wgs84_controls() {
+        // MAE Quang Ninh EIA Table 1.4: VN-2000 TM-3 107°45' X/Y and WGS-84 (0.01").
+        let dms = |[d, m, s]: [f64; 3]| d + m / 60.0 + s / 3600.0;
+        for (northing, easting, lat, lon) in [
+            (
+                2_291_039.83,
+                438_442.69,
+                [20.0, 42.0, 38.48],
+                [107.0, 9.0, 39.19],
+            ),
+            (
+                2_291_878.33,
+                437_957.55,
+                [20.0, 43.0, 5.69],
+                [107.0, 9.0, 22.31],
+            ),
+            (
+                2_292_185.83,
+                438_891.96,
+                [20.0, 43.0, 15.80],
+                [107.0, 9.0, 54.57],
+            ),
+            (
+                2_291_378.72,
+                439_365.92,
+                [20.0, 42.0, 49.61],
+                [107.0, 10.0, 11.05],
+            ),
+        ] {
+            let published = Coord2D::new(dms(lon), dms(lat));
+            let wgs84 = transform_national(5899, 4326, Coord2D::new(easting, northing)).unwrap();
+            assert!(geodesic_m(wgs84, published) <= 0.5, "{wgs84:?}");
+            let back = transform_national(4326, 5899, published).unwrap();
+            assert!(euclidean_m(back, Coord2D::new(easting, northing)) <= 0.5);
+        }
+    }
+
+    #[test]
+    fn national_route_rejects_unknown_codes_outside_vietnam_and_non_finite_input() {
+        let code = |r: Result<Coord2D, AppError>| r.unwrap_err().code();
+        let hanoi = Coord2D::new(105.85, 21.03);
+        assert_eq!(
+            code(transform_national(4326, 32650, hanoi)),
+            "UNSUPPORTED_CRS"
+        );
+        assert_eq!(
+            code(transform_national(2000, 4326, hanoi)),
+            "UNSUPPORTED_CRS"
+        );
+        for outside in [Coord2D::new(2.35, 48.85), Coord2D::new(112.0, 16.5)] {
+            assert_eq!(
+                code(transform_national(4326, 9212, outside)),
+                "TRANSFORMATION_OUT_OF_AREA"
+            );
+        }
+        assert_eq!(
+            code(transform_national(5899, 4326, Coord2D::new(500_000.0, 0.0))),
+            "TRANSFORMATION_OUT_OF_AREA"
+        );
+        assert_eq!(
+            code(transform_national(4756, 4326, Coord2D::new(f64::NAN, 21.0))),
+            "INVALID_COORDINATE"
+        );
+        assert_eq!(transform_national(9210, 9210, hanoi).unwrap(), hanoi);
     }
 
     #[test]

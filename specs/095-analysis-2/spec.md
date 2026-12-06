@@ -36,7 +36,7 @@ the processing workbench and the modeler.
   PostGIS SQL on Web and `geo` on Desktop/mobile.
 - FR-010 Web input bounds: hot spot, KDE and IDW at most 5000 features, kriging at most 256 samples,
   pairwise geometry tools at most 5000 features; refused before any work.
-- FR-011 Migration `0075_processing_analysis_2` (parent `0072_processing_vector_analysis`) extends
+- FR-011 Migration `0075_processing_analysis_2` (parent `0074_project_data_rules`) extends
   `ck_processing_algo` with the nine ids. 0073 and 0074 are reserved for other open branches; the
   later merge re-chains `down_revision`.
 
