@@ -61,9 +61,9 @@ struct AssignmentBody {
     scope_kind: String,
     scope_id: Uuid,
     assignee_actor_id: Uuid,
-    starts_on: chrono::NaiveDate,
+    starts_on: ovg_core::timestamp::CalendarDate,
     #[serde(default)]
-    ends_on: Option<chrono::NaiveDate>,
+    ends_on: Option<ovg_core::timestamp::CalendarDate>,
     #[serde(default)]
     target_count: Option<i64>,
 }

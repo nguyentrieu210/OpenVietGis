@@ -4,7 +4,7 @@ use crate::transfers::{
     codec::{decode_text, normalize_encoding},
     shapefile::{next_record, shape_header, unpack_with_limits, RawTable},
 };
-use chrono::NaiveDate;
+use ovg_core::timestamp::CalendarDate;
 use ovg_core::AppError;
 use serde_json::{json, Map, Value};
 
@@ -108,7 +108,7 @@ fn attribute(bytes: &[u8], kind: u8, scale: u8, enc: &str) -> Result<Value, AppE
                 return Ok(Value::Null);
             }
             let raw = std::str::from_utf8(bytes).map_err(|_| encoding_error())?;
-            Ok(json!(NaiveDate::parse_from_str(raw, "%Y%m%d")
+            Ok(json!(CalendarDate::parse_from_str(raw, "%Y%m%d")
                 .map(|d| d.to_string())
                 .unwrap_or_else(|_| raw.into())))
         }

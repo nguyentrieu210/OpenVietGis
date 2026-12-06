@@ -8,6 +8,7 @@
 use std::io::{Cursor, Write};
 
 use http::StatusCode;
+use ovg_core::timestamp::{Duration, SecondsFormat, Timestamp};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -522,7 +523,10 @@ async fn us5_offline_survey_sync_review_conflict_and_progress() {
 
     let actor = s.actor.clone();
     // Python used fixed Nov-Dec 2026 dates; keep the window around today so the target counts.
-    let today = chrono::Utc::now().date_naive();
+    let now = Timestamp::now();
+    let day = |offset| {
+        (now + Duration::days(offset)).to_rfc3339_opts(SecondsFormat::Secs, true)[..10].to_owned()
+    };
     expect(
         env.post(
             Who::Owner,
@@ -531,8 +535,8 @@ async fn us5_offline_survey_sync_review_conflict_and_progress() {
                 "scope_kind": "route",
                 "scope_id": s.route.to_string(),
                 "assignee_actor_id": actor,
-                "starts_on": (today - chrono::Duration::days(30)).to_string(),
-                "ends_on": (today + chrono::Duration::days(60)).to_string(),
+                "starts_on": day(-30),
+                "ends_on": day(60),
                 "target_count": 2,
             }),
         )

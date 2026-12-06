@@ -9,6 +9,7 @@
 //! Clone is one atomic transaction. Lineage rows are immutable provenance and never
 //! grant access to the origin.
 use super::*;
+use ovg_core::timestamp::Duration;
 use serde::Deserialize;
 use sqlx::postgres::PgRow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -210,7 +211,7 @@ impl CloneRelation {
 fn publication_wire(row: &PgRow) -> Result<Value, AppError> {
     let text = |key: &str| row.try_get::<String, _>(key).map_err(db_error);
     let stamp = |key: &str| {
-        row.try_get::<Option<DateTime<Utc>>, _>(key)
+        row.try_get::<Option<Timestamp>, _>(key)
             .map(|value| value.map(python_timestamp))
             .map_err(db_error)
     };
@@ -400,7 +401,7 @@ impl TenantTx {
         status: &'static str,
     ) -> Result<Uuid, AppError> {
         let id = Uuid::new_v4();
-        let now = Utc::now();
+        let now = Timestamp::now();
         sqlx::query(
             "INSERT INTO workspace.projects (
                  id, organization_id, workspace_id, name, slug, status, created_by_actor_type,
@@ -531,7 +532,7 @@ impl TenantTx {
             )
             .await?;
         let publication_id = Uuid::new_v4();
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut manifest = serde_json::to_value(&input.manifest)
             .map_err(|error| AppError::internal(format!("publication manifest: {error}")))?;
         // Kept beside the layers so commit can copy it into lineage.
@@ -552,7 +553,7 @@ impl TenantTx {
         .bind(&input.origin_ref)
         .bind(manifest)
         .bind(&fingerprint)
-        .bind(now + chrono::Duration::hours(PUBLICATION_TTL_HOURS))
+        .bind(now + Duration::hours(PUBLICATION_TTL_HOURS))
         .bind(now)
         .execute(&mut *self.tx)
         .await
@@ -683,8 +684,8 @@ impl TenantTx {
             }
             _ => {}
         }
-        let expires_at: DateTime<Utc> = row.try_get("expires_at").map_err(db_error)?;
-        if expires_at <= Utc::now() {
+        let expires_at: Timestamp = row.try_get("expires_at").map_err(db_error)?;
+        if expires_at <= Timestamp::now() {
             return Err(AppError::conflict(
                 "PUBLICATION_EXPIRED",
                 "publication expired; abort it and publish again",
@@ -761,7 +762,7 @@ impl TenantTx {
                 "a project with this slug already exists; abort and publish under another slug",
             ));
         }
-        let now = Utc::now();
+        let now = Timestamp::now();
         let activated = sqlx::query(
             "UPDATE workspace.projects SET status = 'active', updated_at = $3
              WHERE organization_id = $1 AND id = $2 AND status = 'staged'",
@@ -1019,7 +1020,7 @@ impl TenantTx {
         project_id: Uuid,
         reason: &str,
     ) -> Result<(), AppError> {
-        let now = Utc::now();
+        let now = Timestamp::now();
         sqlx::query(
             "UPDATE workspace.projects
              SET status = 'deleted', deleted_at = $3, updated_at = $3,
@@ -1373,7 +1374,7 @@ impl TenantTx {
             "sources_not_copied": skipped,
             "not_copied": NOT_COPIED,
         }))
-        .bind(Utc::now())
+        .bind(Timestamp::now())
         .bind(input.relation.as_str())
         .execute(&mut *self.tx)
         .await
@@ -1476,7 +1477,7 @@ impl TenantTx {
             "layer_map": layer_map,
             "completeness": completeness,
             "created_at": python_timestamp(
-                row.try_get::<DateTime<Utc>, _>("created_at").map_err(db_error)?
+                row.try_get::<Timestamp, _>("created_at").map_err(db_error)?
             ),
         }))
     }

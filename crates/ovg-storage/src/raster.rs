@@ -1,6 +1,6 @@
 //! E09 raster catalog read path over canonical RLS-protected raster tables.
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use ovg_core::timestamp::{SecondsFormat, Timestamp};
 use ovg_core::AppError;
 use serde_json::{Map, Value};
 use sqlx::postgres::PgRow;
@@ -14,7 +14,7 @@ fn db_error(error: sqlx::Error) -> AppError {
     AppError::internal("raster catalog database operation failed")
 }
 
-fn iso(value: DateTime<Utc>) -> String {
+fn iso(value: Timestamp) -> String {
     value.to_rfc3339_opts(SecondsFormat::AutoSi, false)
 }
 
@@ -24,7 +24,7 @@ fn wire(row: &PgRow) -> Result<Value, AppError> {
     let metadata = row.try_get::<Value, _>("metadata").map_err(db_error)?;
     let byte_size = row.try_get::<i64, _>("byte_size").map_err(db_error)?;
     let created_at = row
-        .try_get::<DateTime<Utc>, _>("created_at")
+        .try_get::<Timestamp, _>("created_at")
         .map_err(db_error)?;
     merge_wire(id, name, metadata, byte_size, created_at)
 }
@@ -34,7 +34,7 @@ fn merge_wire(
     name: String,
     metadata: Value,
     byte_size: i64,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 ) -> Result<Value, AppError> {
     let Value::Object(metadata) = metadata else {
         return Err(AppError::internal("raster metadata must be a JSON object"));
@@ -242,7 +242,7 @@ pub async fn insert_layer(edit: &mut ProjectRead<'_>, input: NewRaster) -> Resul
     .bind(serde_json::json!({
         "name": input.name, "method": method, "tiles": count, "byte_size": byte_size
     }))
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .bind(edit.actor_type())
     .execute(&mut **edit.transaction())
     .await
@@ -284,7 +284,7 @@ pub async fn delete_layer(
     .bind(display)
     .bind(layer_id)
     .bind(serde_json::json!({"name": name}))
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .bind(edit.actor_type())
     .execute(&mut **edit.transaction())
     .await
@@ -300,9 +300,7 @@ mod tests {
     #[test]
     fn metadata_merge_matches_python_dict_unpack_order() {
         let id = Uuid::new_v4();
-        let created = DateTime::parse_from_rfc3339("2026-11-26T03:04:05.123456+00:00")
-            .unwrap()
-            .with_timezone(&Utc);
+        let created = Timestamp::parse_rfc3339("2026-11-26T03:04:05.123456+00:00").unwrap();
         let value = merge_wire(
             id,
             "DB name".to_owned(),

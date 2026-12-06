@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use ovg_core::timestamp::{SecondsFormat, Timestamp};
 use ovg_core::AppError;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -18,7 +18,7 @@ fn db_error(error: sqlx::Error) -> AppError {
     AppError::internal("CAD document database operation failed")
 }
 
-fn iso(value: DateTime<Utc>) -> String {
+fn iso(value: Timestamp) -> String {
     value.to_rfc3339_opts(SecondsFormat::AutoSi, false)
 }
 
@@ -30,7 +30,7 @@ fn wire(row: &PgRow) -> Result<Value, AppError> {
         "sha256": row.try_get::<String, _>("sha256").map_err(db_error)?,
         "byte_size": row.try_get::<i32, _>("byte_size").map_err(db_error)?,
         "id": row.try_get::<Uuid, _>("document_id").map_err(db_error)?,
-        "created_at": iso(row.try_get::<DateTime<Utc>, _>("created_at").map_err(db_error)?),
+        "created_at": iso(row.try_get::<Timestamp, _>("created_at").map_err(db_error)?),
     }))
 }
 
@@ -228,7 +228,7 @@ pub async fn list_conversions(
                 "source_id": row.try_get::<Option<Uuid>, _>("source_id").map_err(db_error)?.map(|u| u.to_string()),
                 "layer_id": row.try_get::<Option<Uuid>, _>("layer_id").map_err(db_error)?.map(|u| u.to_string()),
                 "content_revision": row.try_get::<Option<String>, _>("content_revision").map_err(db_error)?,
-                "created_at": iso(row.try_get::<DateTime<Utc>, _>("created_at").map_err(db_error)?),
+                "created_at": iso(row.try_get::<Timestamp, _>("created_at").map_err(db_error)?),
             }))
         })
         .collect::<Result<Vec<_>, AppError>>()?;
@@ -387,7 +387,7 @@ pub async fn insert_cad_version(
     .bind(args.actor_display)
     .bind(args.doc_id)
     .bind(json!({ "version": args.version, "sha256": args.sha256, "byte_size": args.byte_size }))
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .execute(&mut **edit.transaction())
     .await
     .map_err(db_error)?;
@@ -445,7 +445,7 @@ fn conversion_wire(row: &PgRow) -> Result<Value, EditError> {
     let id: Uuid = row.try_get("id").map_err(edit_cad_db_err)?;
     let source_id: Option<Uuid> = row.try_get("source_id").map_err(edit_cad_db_err)?;
     let layer_id: Option<Uuid> = row.try_get("layer_id").map_err(edit_cad_db_err)?;
-    let created_at: DateTime<Utc> = row.try_get("created_at").map_err(edit_cad_db_err)?;
+    let created_at: Timestamp = row.try_get("created_at").map_err(edit_cad_db_err)?;
     Ok(json!({
         "id": id.to_string(),
         "direction": row.try_get::<String, _>("direction").map_err(edit_cad_db_err)?,
@@ -528,7 +528,7 @@ pub async fn insert_rejected_dwg_conversion(
     .bind(sha256)
     .bind(byte_size)
     .bind(scope.actor_id())
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .fetch_one(&mut **scope.tx_mut())
     .await
     .map_err(edit_cad_db_err)?;
@@ -608,7 +608,7 @@ pub async fn publish_cad_import(
     };
     let content_rev = sha256_hex_str(&format!("{out_source_id}:{}", args.sha256));
     let ref_key = format!("cad_dxf_{}", &out_source_id.simple().to_string()[..12]);
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     sqlx::query(
         "INSERT INTO spatial.data_sources (
@@ -1000,7 +1000,7 @@ pub async fn insert_dxf_export_conversion(
     .bind(layer_id)
     .bind(content_revision)
     .bind(scope.actor_id())
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .execute(&mut **scope.tx_mut())
     .await
     .map_err(edit_cad_db_err)?;
@@ -1347,9 +1347,7 @@ mod tests {
 
     #[test]
     fn python_isoformat_uses_explicit_utc_offset() {
-        let value = DateTime::parse_from_rfc3339("2026-11-26T05:06:07.123456+00:00")
-            .unwrap()
-            .with_timezone(&Utc);
+        let value = Timestamp::parse_rfc3339("2026-11-26T05:06:07.123456+00:00").unwrap();
         assert_eq!(iso(value), "2026-11-26T05:06:07.123456+00:00");
     }
 }

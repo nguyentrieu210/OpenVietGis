@@ -1,6 +1,6 @@
 //! Project activity history: committed edits merged with review events, keyset paged.
 
-use chrono::{DateTime, Utc};
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_core::AppError;
 use serde_json::{json, Value};
 use sqlx::postgres::{PgListener, PgPool};
@@ -51,7 +51,7 @@ const REVIEW_ACTIVITY: &str = "
 /// Keyset position: `(created_at, stream, id)` of the last row already delivered.
 #[derive(Debug, Clone, Copy)]
 pub struct ActivityPosition {
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub stream: i32,
     pub id: Uuid,
 }
@@ -67,7 +67,7 @@ pub async fn list_activities(
     tx: &mut Transaction<'_, Postgres>,
     organization: Uuid,
     project: Uuid,
-    cutoff: DateTime<Utc>,
+    cutoff: Timestamp,
     after: Option<ActivityPosition>,
     limit: i64,
 ) -> Result<Option<Vec<Activity>>, AppError> {
@@ -124,7 +124,7 @@ pub async fn list_activities(
     rows.iter()
         .map(|row| -> Result<Activity, AppError> {
             let id: Uuid = row.try_get("id").map_err(unavailable)?;
-            let created_at: DateTime<Utc> = row.try_get("created_at").map_err(unavailable)?;
+            let created_at: Timestamp = row.try_get("created_at").map_err(unavailable)?;
             let revision_ref: Option<String> = row.try_get("revision_ref").map_err(unavailable)?;
             let wire = json!({
                 "id": id,
@@ -207,13 +207,8 @@ fn listener_error(error: sqlx::Error) -> AppError {
 
 /// Python `datetime.isoformat()` of a UTC timestamp.
 #[must_use]
-pub fn isoformat(time: DateTime<Utc>) -> String {
-    let format = if time.timestamp_subsec_micros() == 0 {
-        "%Y-%m-%dT%H:%M:%S+00:00"
-    } else {
-        "%Y-%m-%dT%H:%M:%S%.6f+00:00"
-    };
-    time.format(format).to_string()
+pub fn isoformat(time: Timestamp) -> String {
+    time.isoformat()
 }
 
 fn unavailable(error: sqlx::Error) -> AppError {
@@ -226,15 +221,13 @@ fn unavailable(error: sqlx::Error) -> AppError {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
-
     use super::*;
 
     #[test]
     fn isoformat_matches_python() {
-        let whole = Utc.with_ymd_and_hms(2026, 11, 26, 1, 2, 3).unwrap();
+        let whole = Timestamp::from_ymd_hms_nano(2026, 11, 26, 1, 2, 3, 0).unwrap();
         assert_eq!(isoformat(whole), "2026-11-26T01:02:03+00:00");
-        let micros = whole + chrono::TimeDelta::microseconds(450);
+        let micros = whole + Duration::microseconds(450);
         assert_eq!(isoformat(micros), "2026-11-26T01:02:03.000450+00:00");
     }
 }

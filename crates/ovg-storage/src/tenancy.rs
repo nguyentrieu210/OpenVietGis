@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use chrono::{DateTime, SecondsFormat, Utc};
+use ovg_core::timestamp::{SecondsFormat, Timestamp};
 use ovg_core::AppError;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -654,7 +654,7 @@ impl TenantTx {
         name: &str,
         slug: &str,
     ) -> Result<(Uuid, Uuid), AppError> {
-        let initialized: Option<Option<DateTime<Utc>>> = sqlx::query_scalar(
+        let initialized: Option<Option<Timestamp>> = sqlx::query_scalar(
             "SELECT initialized_at FROM platform.installation_state
              WHERE singleton_key = 'installation' FOR UPDATE",
         )
@@ -685,7 +685,7 @@ impl TenantTx {
         let (org, owner) = self
             .create_organization(cleaned_name, &cleaned_slug)
             .await?;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let updated = sqlx::query(
             "UPDATE platform.installation_state
              SET initialized_at = $1,
@@ -723,7 +723,7 @@ impl TenantTx {
         name: &str,
         slug: &str,
     ) -> Result<(Organization, Membership), AppError> {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let organization = Organization {
             id: Uuid::new_v4(),
             name: name.to_owned(),
@@ -805,7 +805,7 @@ impl TenantTx {
         .bind(organization_id)
         .bind(name)
         .bind(status)
-        .bind(Utc::now())
+        .bind(Timestamp::now())
         .execute(&mut *self.tx)
         .await
         .map_err(db_error)?;
@@ -928,7 +928,7 @@ impl TenantTx {
         .bind(membership_id)
         .bind(role)
         .bind(status)
-        .bind(Utc::now())
+        .bind(Timestamp::now())
         .execute(&mut *self.tx)
         .await
         .map_err(db_error)?;
@@ -993,7 +993,7 @@ impl TenantTx {
         .bind(name)
         .bind(slug)
         .bind(self.actor_id)
-        .bind(Utc::now())
+        .bind(Timestamp::now())
         .bind(self.actor_type())
         .execute(&mut *self.tx)
         .await
@@ -1029,7 +1029,7 @@ impl TenantTx {
         .bind(previous.id)
         .bind(name)
         .bind(status)
-        .bind(Utc::now())
+        .bind(Timestamp::now())
         .execute(&mut *self.tx)
         .await
         .map_err(db_error)?;
@@ -1137,7 +1137,7 @@ impl TenantTx {
         .bind(name)
         .bind(slug)
         .bind(self.actor_id)
-        .bind(Utc::now())
+        .bind(Timestamp::now())
         .bind(self.actor_type())
         .execute(&mut *self.tx)
         .await
@@ -1173,7 +1173,7 @@ impl TenantTx {
         .bind(updated.workspace_id)
         .bind(&updated.name)
         .bind(&updated.status)
-        .bind(Utc::now())
+        .bind(Timestamp::now())
         .execute(&mut *self.tx)
         .await
         .map_err(db_error)?;
@@ -1203,7 +1203,7 @@ impl TenantTx {
         metadata: Value,
     ) -> Result<(), AppError> {
         let event = (action, resource_type, resource_id, outcome);
-        self.audit_at(organization_id, event, metadata, Utc::now())
+        self.audit_at(organization_id, event, metadata, Timestamp::now())
             .await
     }
 
@@ -1213,7 +1213,7 @@ impl TenantTx {
         organization_id: Uuid,
         (action, resource_type, resource_id, outcome): (&str, &str, Option<Uuid>, &str),
         metadata: Value,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<(), AppError> {
         if self.organization_id != Some(organization_id) {
             return Err(AppError::internal("audit requires the verified tenant"));
@@ -1315,7 +1315,7 @@ impl TenantTx {
             return Err(AppError::bad_request("invalid grant role"));
         }
         let id = Uuid::new_v4();
-        let now = Utc::now();
+        let now = Timestamp::now();
         sqlx::query(
             "INSERT INTO org.resource_grants (
                  id, organization_id, subject_kind, membership_id, service_principal_id,
@@ -1365,7 +1365,7 @@ impl TenantTx {
     /// Revoke once; duplicate requests do not create duplicate audit events.
     pub async fn revoke_grant(&mut self, organization_id: Uuid, id: Uuid) -> Result<(), AppError> {
         self.member(organization_id, true, false).await?;
-        let revoked: Option<DateTime<Utc>> = sqlx::query_scalar(
+        let revoked: Option<Timestamp> = sqlx::query_scalar(
             "SELECT revoked_at FROM org.resource_grants WHERE organization_id=$1 AND id=$2 FOR UPDATE",
         )
         .bind(organization_id).bind(id)
@@ -1496,10 +1496,10 @@ impl TenantTx {
              FROM org.service_credentials WHERE organization_id=$1 AND service_principal_id=$2 ORDER BY created_at DESC,id"
         ).bind(organization_id).bind(principal_id).fetch_all(&mut *self.tx).await.map_err(db_error)?;
         rows.iter().map(|row| -> Result<Value,sqlx::Error> {
-            let created: DateTime<Utc> = row.try_get("created_at")?;
-            let expiry: Option<DateTime<Utc>> = row.try_get("expires_at")?;
-            let last: Option<DateTime<Utc>> = row.try_get("last_used_at")?;
-            let revoked: Option<DateTime<Utc>> = row.try_get("revoked_at")?;
+            let created: Timestamp = row.try_get("created_at")?;
+            let expiry: Option<Timestamp> = row.try_get("expires_at")?;
+            let last: Option<Timestamp> = row.try_get("last_used_at")?;
+            let revoked: Option<Timestamp> = row.try_get("revoked_at")?;
             Ok(json!({"id":row.try_get::<Uuid,_>("id")?,"name":row.try_get::<String,_>("name")?,
                 "prefix":row.try_get::<String,_>("prefix")?,"permission_ceiling":row.try_get::<Option<Vec<String>>,_>("permission_ceiling")?,
                 "created_at":python_timestamp(created),"expires_at":expiry.map(python_timestamp),
@@ -1514,7 +1514,7 @@ impl TenantTx {
         principal_id: Uuid,
         name: &str,
         ceiling: Option<BTreeSet<String>>,
-        expires_at: Option<DateTime<Utc>>,
+        expires_at: Option<Timestamp>,
     ) -> Result<Value, AppError> {
         self.member(organization_id, true, false).await?;
         self.require(organization_id, None, None, SERVICE_PRINCIPAL_MANAGE)
@@ -1527,7 +1527,7 @@ impl TenantTx {
         {
             return Err(AppError::not_found("service principal not found"));
         }
-        let now = Utc::now();
+        let now = Timestamp::now();
         if expires_at.is_some_and(|expiry| expiry <= now) {
             return Err(AppError::bad_request(
                 "credential expiry must be in the future",
@@ -1595,7 +1595,7 @@ impl TenantTx {
         self.member(organization_id, true, false).await?;
         self.require(organization_id, None, None, SERVICE_PRINCIPAL_MANAGE)
             .await?;
-        let revoked: Option<DateTime<Utc>> = sqlx::query_scalar(
+        let revoked: Option<Timestamp> = sqlx::query_scalar(
             "SELECT revoked_at FROM org.service_credentials WHERE organization_id=$1 AND service_principal_id=$2 AND id=$3 FOR UPDATE"
         ).bind(organization_id).bind(principal_id).bind(id).fetch_optional(&mut *self.tx).await.map_err(db_error)?
           .ok_or_else(|| AppError::not_found("service credential not found"))?;
@@ -1638,8 +1638,8 @@ impl TenantTx {
                 } else {
                     row.try_get("service_principal_id")?
                 };
-                let created_at: DateTime<Utc> = row.try_get("created_at")?;
-                let revoked_at: Option<DateTime<Utc>> = row.try_get("revoked_at")?;
+                let created_at: Timestamp = row.try_get("created_at")?;
+                let revoked_at: Option<Timestamp> = row.try_get("revoked_at")?;
                 Ok(json!({
                     "id": row.try_get::<Uuid, _>("id")?,
                     "organization_id": row.try_get::<Uuid, _>("organization_id")?,
@@ -1677,7 +1677,7 @@ impl TenantTx {
         .map_err(db_error)?;
         rows.iter()
             .map(|row| -> Result<Value, sqlx::Error> {
-                let created_at: DateTime<Utc> = row.try_get("created_at")?;
+                let created_at: Timestamp = row.try_get("created_at")?;
                 Ok(json!({
                     "id": row.try_get::<Uuid, _>("id")?,
                     "organization_id": row.try_get::<Option<Uuid>, _>("organization_id")?,
@@ -1819,7 +1819,7 @@ impl TenantTx {
         max_storage_mb: i32,
         features_enabled: &[String],
     ) -> Result<Value, AppError> {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let row: EntitlementRow = sqlx::query_as(&format!(
             "INSERT INTO ops.organization_entitlements (
                  organization_id, deployment_profile, plan_tier, max_projects,
@@ -1871,7 +1871,7 @@ impl TenantTx {
 
 const ENTITLEMENT_COLUMNS: &str = "organization_id, deployment_profile, plan_tier, max_projects,
      max_storage_mb, features_enabled, updated_at";
-type EntitlementRow = (Uuid, String, String, i32, i32, Value, DateTime<Utc>);
+type EntitlementRow = (Uuid, String, String, i32, i32, Value, Timestamp);
 
 fn entitlement_wire(row: EntitlementRow) -> Value {
     let (
@@ -1933,7 +1933,7 @@ fn project((id, organization_id, workspace_id, name, slug, status): ProjectRow) 
 }
 
 /// Pydantic v2 JSON datetime: `Z` suffix, microseconds only when non-zero.
-fn python_timestamp(value: DateTime<Utc>) -> String {
+fn python_timestamp(value: Timestamp) -> String {
     let format = if value.timestamp_subsec_micros() == 0 {
         SecondsFormat::Secs
     } else {

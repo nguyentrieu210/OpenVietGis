@@ -10,9 +10,9 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     Engine,
 };
-use chrono::Utc;
 use hmac::{Hmac, Mac};
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use ovg_storage::identity::{
     self, ExternalIdentityClaims, IdentityLink, OidcIdentityError, OrganizationMembership,
     OrganizationProfile, SessionAuthenticationError, UserProfile, VerifiedSession,
@@ -843,7 +843,7 @@ async fn begin_login(
         redirect_uri,
         token_endpoint: meta.token_endpoint,
         jwks_uri: meta.jwks_uri,
-        exp: Utc::now().timestamp() + OIDC_TX_TTL_SECONDS,
+        exp: Timestamp::now().timestamp() + OIDC_TX_TTL_SECONDS,
     };
     let signed_tx = sign_oidc_transaction(&tx, secret)?;
     let tx_cookie = format_cookie(
@@ -874,7 +874,7 @@ async fn complete_login(
     }
 
     let secret = oidc_tx_secret(&state)?;
-    let now_ts = Utc::now().timestamp();
+    let now_ts = Timestamp::now().timestamp();
     let tx = session_cookie(&headers, OIDC_TX_COOKIE_NAME)
         .and_then(|raw| verify_oidc_transaction(raw, secret, now_ts));
     let Some(tx) = tx.filter(|tx| {

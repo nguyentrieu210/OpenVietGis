@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
@@ -137,7 +138,7 @@ async fn insert_case(
     .bind(case_class)
     .bind(estimated)
     .bind(actor.id)
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .fetch_one(&mut **edit.transaction())
     .await
     .map_err(db_error)?;
@@ -363,7 +364,7 @@ pub async fn resolve_case(
     .bind(resolution.trim())
     .bind(building_id)
     .bind(actor.id)
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .bind(expected_revision)
     .fetch_optional(&mut **edit.transaction())
     .await
@@ -406,7 +407,7 @@ async fn access_log(
     .bind(action)
     .bind(resource_id)
     .bind(metadata)
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .execute(&mut **edit.transaction())
     .await
     .map_err(db_error)?;
@@ -462,7 +463,7 @@ pub async fn upsert_private(
     if py_json_len(input.protected_data) > 64_000 {
         return Err(validation("protected household payload is too large"));
     }
-    let now = chrono::Utc::now();
+    let now = Timestamp::now();
     let (row, record_id, action) = match input.record_id {
         None => {
             let record_id = Uuid::new_v4();

@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
@@ -49,8 +50,8 @@ pub struct AssignmentInput {
     pub scope_kind: &'static str,
     pub scope_id: Uuid,
     pub assignee_actor_id: Uuid,
-    pub starts_on: chrono::NaiveDate,
-    pub ends_on: Option<chrono::NaiveDate>,
+    pub starts_on: ovg_core::timestamp::CalendarDate,
+    pub ends_on: Option<ovg_core::timestamp::CalendarDate>,
     pub target_count: Option<i32>,
 }
 
@@ -62,7 +63,7 @@ pub async fn create_assignment(
     if input.ends_on.is_some_and(|ends| ends < input.starts_on) {
         return Err(validation("assignment end date precedes start date"));
     }
-    let now = chrono::Utc::now();
+    let now = Timestamp::now();
     let id = Uuid::new_v4();
     let row = sqlx::query(
         "WITH inserted AS (
@@ -124,7 +125,7 @@ pub async fn reassign_assignment(
     .bind(edit.project_id())
     .bind(assignment_id)
     .bind(assignee_actor_id)
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .bind(expected_revision)
     .fetch_optional(&mut **edit.transaction())
     .await
@@ -236,7 +237,7 @@ pub async fn review_survey(
     .bind(edit.project_id())
     .bind(survey_id)
     .bind(decision)
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .fetch_one(&mut **edit.transaction())
     .await
     .map_err(db_error)?;
@@ -561,7 +562,7 @@ pub async fn sync_surveys(
     let (mut applied, mut replayed, mut conflicts, mut warnings_out) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::<Value>::new());
     let mut delegated = 0_i64;
-    let now = chrono::Utc::now();
+    let now = Timestamp::now();
     let empty = Map::new();
     for operation in operations {
         let item = operation.as_object().unwrap_or(&empty);
@@ -907,7 +908,7 @@ pub async fn sign_scope(
         .bind(ten_duong)
         .bind(i32::try_from(n).unwrap_or(i32::MAX))
         .bind(actor.id)
-        .bind(chrono::Utc::now())
+        .bind(Timestamp::now())
         .bind(note)
         .fetch_one(&mut **edit.transaction())
         .await
@@ -950,7 +951,7 @@ pub async fn revoke_signoff(
     .bind(edit.project_id())
     .bind(signoff_id)
     .bind(actor.id)
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .bind(reason)
     .fetch_optional(&mut **edit.transaction())
     .await

@@ -1,6 +1,6 @@
 //! E01 GIS Access scope, groups, rules, export, and changeset reviews storage.
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use ovg_core::timestamp::{SecondsFormat, Timestamp};
 use ovg_core::AppError;
 use serde_json::{json, Value};
 use sqlx::{Postgres, Row, Transaction};
@@ -21,7 +21,7 @@ fn app_db(e: sqlx::Error) -> AppError {
     AppError::internal("gis_access database error")
 }
 
-fn iso(v: DateTime<Utc>) -> String {
+fn iso(v: Timestamp) -> String {
     v.to_rfc3339_opts(SecondsFormat::AutoSi, false)
 }
 
@@ -78,7 +78,7 @@ async fn append_gis_audit(
     .bind(format!("gis_access.{action}"))
     .bind(resource_id)
     .bind(details)
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -247,7 +247,7 @@ pub async fn get_access_admin(
                 "feature_ids": r.try_get::<Option<Vec<String>>, _>("feature_ids").map_err(app_db)?,
                 "attribute_filter": r.try_get::<Option<Value>, _>("attribute_filter").map_err(app_db)?,
                 "region": r.try_get::<Option<Value>, _>("region").map_err(app_db)?,
-                "created_at": iso(r.try_get::<DateTime<Utc>, _>("created_at").map_err(app_db)?),
+                "created_at": iso(r.try_get::<Timestamp, _>("created_at").map_err(app_db)?),
             }))
         })
         .collect::<Result<_, AppError>>()?;
@@ -273,7 +273,7 @@ pub async fn get_access_admin(
                 "action": r.try_get::<String, _>("action").map_err(app_db)?,
                 "actor_display_snapshot": r.try_get::<String, _>("actor_display_snapshot").map_err(app_db)?,
                 "metadata": r.try_get::<Value, _>("metadata").map_err(app_db)?,
-                "created_at": iso(r.try_get::<DateTime<Utc>, _>("created_at").map_err(app_db)?),
+                "created_at": iso(r.try_get::<Timestamp, _>("created_at").map_err(app_db)?),
             }))
         })
         .collect::<Result<_, AppError>>()?;
@@ -946,7 +946,7 @@ pub async fn list_reviews(scope: &mut EditScope<'_>) -> Result<Value, EditError>
                 "summary": r.try_get::<Option<String>, _>("summary").map_err(db_err)?,
                 "actor_display_snapshot": r.try_get::<String, _>("actor_display_snapshot").map_err(db_err)?,
                 "operation_count": r.try_get::<i64, _>("operation_count").map_err(db_err)?,
-                "created_at": iso(r.try_get::<DateTime<Utc>, _>("created_at").map_err(db_err)?),
+                "created_at": iso(r.try_get::<Timestamp, _>("created_at").map_err(db_err)?),
                 "source_name": r.try_get::<String, _>("source_name").map_err(db_err)?,
                 "decisions": r.try_get::<Option<Value>, _>("decisions").map_err(db_err)?,
             }))

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{Duration, SecondsFormat, TimeZone, Utc};
+use ovg_core::timestamp::{Duration, SecondsFormat, Timestamp};
 use ovg_core::AppError;
 use serde_json::{json, Value};
 
@@ -173,7 +173,7 @@ fn canonical_cents(cents: i64) -> String {
 
 fn build_attributes(sequence: i64, feature_id: &str, label: &str) -> Value {
     let cents = (sequence - 1) * 37 * if sequence % 2 == 0 { -1 } else { 1 };
-    let epoch = Utc.with_ymd_and_hms(2025, 1, 1, 0, 0, 0).unwrap();
+    let epoch = Timestamp::from_ymd_hms_nano(2025, 1, 1, 0, 0, 0, 0).unwrap();
     let observed_ts = epoch + Duration::minutes(sequence - 1);
     let observed = if sequence % 11 == 0 {
         Value::Null

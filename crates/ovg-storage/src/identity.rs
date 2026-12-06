@@ -1,7 +1,7 @@
 //! Browser sessions and self-scoped identity reads against the existing PostgreSQL schema.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use chrono::{Duration, Utc};
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_core::AppError;
 use serde::Serialize;
 use serde_json::json;
@@ -327,7 +327,7 @@ async fn insert_identity_link_audit(
     resource_id: Option<Uuid>,
     outcome: &str,
     metadata: serde_json::Value,
-    created_at: chrono::DateTime<Utc>,
+    created_at: Timestamp,
 ) -> Result<(), AppError> {
     sqlx::query(
         "INSERT INTO audit.audit_events (
@@ -407,7 +407,7 @@ pub async fn complete_oidc_login(
     let mut tx = pool.inner().begin().await.map_err(db_error)?;
     lock_external_identity(&mut tx, &claims.issuer, &claims.subject).await?;
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let existing = find_external_identity_row(&mut tx, &claims.issuer, &claims.subject).await?;
     let email = lock_verified_email(&mut tx, claims).await?;
     // A new provider subject must not silently create a second user or inherit
@@ -632,7 +632,7 @@ pub async fn complete_oidc_link(
         return Err(OidcIdentityError::Conflict("user not found"));
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     lock_external_identity(&mut tx, &claims.issuer, &claims.subject).await?;
     let _email_lock = lock_verified_email(&mut tx, claims).await?;
     if let Some((existing_user_id, _, existing_link_id)) =

@@ -1,6 +1,6 @@
 //! E08 reusable processing-model repository over processing.models.
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use ovg_core::timestamp::{SecondsFormat, Timestamp};
 use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
 use sqlx::Row;
@@ -21,7 +21,7 @@ fn db_error(error: sqlx::Error) -> ModelStoreError {
     ModelStoreError::Database
 }
 
-fn iso(value: DateTime<Utc>) -> String {
+fn iso(value: Timestamp) -> String {
     value.to_rfc3339_opts(SecondsFormat::AutoSi, false)
 }
 
@@ -31,8 +31,8 @@ fn wire(row: &PgRow) -> Result<Value, ModelStoreError> {
         "name": row.try_get::<String, _>("name").map_err(db_error)?,
         "graph": row.try_get::<Value, _>("graph").map_err(db_error)?,
         "revision": row.try_get::<i32, _>("revision").map_err(db_error)?,
-        "created_at": iso(row.try_get::<DateTime<Utc>, _>("created_at").map_err(db_error)?),
-        "updated_at": iso(row.try_get::<DateTime<Utc>, _>("updated_at").map_err(db_error)?),
+        "created_at": iso(row.try_get::<Timestamp, _>("created_at").map_err(db_error)?),
+        "updated_at": iso(row.try_get::<Timestamp, _>("updated_at").map_err(db_error)?),
     }))
 }
 
@@ -64,7 +64,7 @@ async fn audit(
     .bind(action)
     .bind(resource_id)
     .bind(json!({"name": name}))
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .execute(&mut **tx)
     .await
     .map_err(db_error)?;
@@ -391,9 +391,7 @@ mod tests {
 
     #[test]
     fn timestamp_wire_matches_python_isoformat() {
-        let value = DateTime::parse_from_rfc3339("2026-11-26T08:09:10.123456+00:00")
-            .unwrap()
-            .with_timezone(&Utc);
+        let value = Timestamp::parse_rfc3339("2026-11-26T08:09:10.123456+00:00").unwrap();
         assert_eq!(iso(value), "2026-11-26T08:09:10.123456+00:00");
     }
 }

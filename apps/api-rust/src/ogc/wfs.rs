@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use chrono::{SecondsFormat, Utc};
+use ovg_core::timestamp::{SecondsFormat, Timestamp};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -96,7 +96,7 @@ async fn get_feature(svc: &mut Service<'_>) -> Result<Response, Fail> {
             "SRSNAME is not offered by this feature type",
         ));
     }
-    let timestamp = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+    let timestamp = Timestamp::now().to_rfc3339_opts(SecondsFormat::Secs, true);
     if query.hits {
         return Ok(respond(StatusCode::OK, GML, hits(&timestamp)));
     }

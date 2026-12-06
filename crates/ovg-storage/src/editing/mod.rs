@@ -18,7 +18,7 @@ mod versions;
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, SubsecRound, Utc};
+use ovg_core::timestamp::Timestamp;
 use ovg_core::{ActorContext, ActorType, TenantScope};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -489,7 +489,7 @@ impl<'a> EditScope<'a> {
         client: &crate::mobile_identity::Client,
         raw: &str,
         session_id: Uuid,
-    ) -> Result<DateTime<Utc>, EditError> {
+    ) -> Result<Timestamp, EditError> {
         if self.credential_id.is_some() {
             return Err(EditError::detail(
                 401,
@@ -505,6 +505,7 @@ impl<'a> EditScope<'a> {
         )
         .await
         .map_err(|_| EditError::detail(503, "native authentication unavailable"))?
+        .map(Timestamp::from)
         .ok_or_else(|| EditError::detail(401, "authentication required"))
     }
 
@@ -779,7 +780,7 @@ impl<'a> EditScope<'a> {
     /// R011 activity page after `authorize(Read)`; `Ok(None)` for an invisible boundary.
     pub async fn list_activities(
         &mut self,
-        cutoff: DateTime<Utc>,
+        cutoff: Timestamp,
         after: Option<ActivityPosition>,
         limit: i64,
     ) -> Result<Option<Vec<Activity>>, EditError> {
@@ -1141,7 +1142,7 @@ impl<'a> EditScope<'a> {
             (id,organization_id,actor_type,actor_id,actor_display_snapshot,action,resource_type,resource_id,outcome,metadata,created_at)
             VALUES ($1,$2,$3,$4,$5,$6,'relation',$7,'success',$8,$9)")
             .bind(Uuid::new_v4()).bind(org).bind(kind).bind(actor).bind(label).bind(action)
-            .bind(id).bind(metadata).bind(Utc::now().trunc_subsecs(6))
+            .bind(id).bind(metadata).bind(Timestamp::now().trunc_subsecs(6))
             .execute(&mut **self.tx_mut()).await.map_err(db_error)?;
         Ok(())
     }
@@ -1541,7 +1542,7 @@ impl<'a> EditScope<'a> {
             )
             .await?;
         }
-        let now = Utc::now().trunc_subsecs(6);
+        let now = Timestamp::now().trunc_subsecs(6);
 
         // Snapshot and validate every operation before mutating.
         let mut prepared = Vec::with_capacity(request.operations.len());
@@ -2350,13 +2351,8 @@ fn changeset_wire(row: &PgRow, operations: Vec<Value>) -> Result<Value, EditErro
 }
 
 /// Python `datetime.isoformat()` of a UTC timestamptz (the database runs in UTC).
-fn iso(ts: DateTime<Utc>) -> String {
-    let format = if ts.timestamp_subsec_micros() == 0 {
-        "%Y-%m-%dT%H:%M:%S+00:00"
-    } else {
-        "%Y-%m-%dT%H:%M:%S%.6f+00:00"
-    };
-    ts.format(format).to_string()
+fn iso(ts: Timestamp) -> String {
+    ts.isoformat()
 }
 
 fn get<'r, T>(row: &'r PgRow, key: &str) -> Result<T, EditError>

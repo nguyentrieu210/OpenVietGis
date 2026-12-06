@@ -6,8 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::Utc;
 use ovg_core::expr;
+use ovg_core::Timestamp;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
@@ -141,7 +141,7 @@ impl EditScope<'_> {
         if wanted.as_ref().is_some_and(|w| w.len() != rows.len()) {
             return Err(EditError::not_found("feature not found"));
         }
-        let now = expr::now_rfc3339(Utc::now().into());
+        let now = expr::now_rfc3339(Timestamp::now().into());
         let no_metrics = BTreeMap::new();
         let (mut changes, mut errors, mut failed): (Vec<Change>, Vec<Value>, usize) =
             (Vec::new(), Vec::new(), 0);

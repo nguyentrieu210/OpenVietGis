@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{SubsecRound, Utc};
+use ovg_core::timestamp::Timestamp;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
@@ -1618,8 +1618,8 @@ pub async fn tile(
     Ok(TileResult::Data { bytes: data, etag })
 }
 
-fn now_micros() -> chrono::DateTime<Utc> {
-    Utc::now().trunc_subsecs(6)
+fn now_micros() -> Timestamp {
+    Timestamp::now().trunc_subsecs(6)
 }
 
 /// Supplied geometry only, in the caller's authorized scoped transaction.

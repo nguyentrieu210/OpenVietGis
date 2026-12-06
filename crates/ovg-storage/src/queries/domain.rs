@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::fmt::Write;
 
-use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
+use ovg_core::timestamp::{Duration, SecondsFormat, Timestamp};
 use ovg_core::AppError;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -82,7 +82,7 @@ pub enum Param {
     Float(f64),
     Numeric(String),
     Bool(bool),
-    Timestamp(DateTime<Utc>),
+    Timestamp(Timestamp),
     Uuid(Uuid),
     Bytes(Vec<u8>),
 }
@@ -121,7 +121,7 @@ enum Typed {
     Int(i64),
     Decimal(String),
     Bool(bool),
-    Timestamp(DateTime<Utc>),
+    Timestamp(Timestamp),
 }
 
 impl Typed {
@@ -259,7 +259,7 @@ fn compare_decimal(a: &str, b: &str) -> Ordering {
 }
 
 /// RFC 3339 subset accepted by the reference `_canonical_timestamp`.
-fn parse_timestamp(value: &str) -> Result<DateTime<Utc>, ()> {
+fn parse_timestamp(value: &str) -> Result<Timestamp, ()> {
     let b = value.as_bytes();
     let digits = |range: std::ops::Range<usize>| -> Result<u32, ()> {
         let part = value.get(range).ok_or(())?;
@@ -319,25 +319,23 @@ fn parse_timestamp(value: &str) -> Result<DateTime<Utc>, ()> {
     if year < 1 {
         return Err(());
     }
-    let local = NaiveDate::from_ymd_opt(year, month, day)
-        .and_then(|d| d.and_hms_micro_opt(hour, minute, second, micro))
-        .ok_or(())?;
-    let utc = local
-        .checked_sub_signed(Duration::seconds(offset))
+    let utc = Timestamp::from_ymd_hms_nano(year, month, day, hour, minute, second, micro * 1000)
+        .and_then(|local| local.checked_sub(Duration::seconds(offset)))
         .ok_or(())?;
     if !(1..=9999).contains(&utc.year()) {
         return Err(());
     }
-    Ok(utc.and_utc())
+    Ok(utc)
 }
 
 /// Python `datetime.isoformat()` in UTC with a `Z` suffix.
-fn timestamp_string(value: DateTime<Utc>) -> String {
-    if value.timestamp_subsec_micros() == 0 {
-        value.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+fn timestamp_string(value: Timestamp) -> String {
+    let format = if value.timestamp_subsec_micros() == 0 {
+        SecondsFormat::Secs
     } else {
-        value.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
-    }
+        SecondsFormat::Micros
+    };
+    value.to_rfc3339_opts(format, true)
 }
 
 pub(crate) fn typed_column(column: &str, field_type: FieldType) -> String {

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use chrono::{DateTime, Duration, Utc};
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_core::{lookup_readable_crs, AppError};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -505,11 +505,10 @@ fn serialize_binding(row: &sqlx::postgres::PgRow, open_conflicts: i64) -> Result
     let base_schema_revision: String = row.try_get("base_schema_revision").map_err(edit_db_err)?;
     let state: String = row.try_get("state").map_err(edit_db_err)?;
     let revision: i32 = row.try_get("revision").map_err(edit_db_err)?;
-    let created_at: DateTime<Utc> = row.try_get("created_at").map_err(edit_db_err)?;
-    let updated_at: DateTime<Utc> = row.try_get("updated_at").map_err(edit_db_err)?;
-    let activated_at: Option<DateTime<Utc>> = row.try_get("activated_at").map_err(edit_db_err)?;
-    let last_paired_at: Option<DateTime<Utc>> =
-        row.try_get("last_paired_at").map_err(edit_db_err)?;
+    let created_at: Timestamp = row.try_get("created_at").map_err(edit_db_err)?;
+    let updated_at: Timestamp = row.try_get("updated_at").map_err(edit_db_err)?;
+    let activated_at: Option<Timestamp> = row.try_get("activated_at").map_err(edit_db_err)?;
+    let last_paired_at: Option<Timestamp> = row.try_get("last_paired_at").map_err(edit_db_err)?;
 
     let is_active = state == "active";
     let is_paired = is_active && last_paired_at.is_some();
@@ -552,10 +551,10 @@ fn serialize_token(row: &sqlx::postgres::PgRow) -> Result<Value, EditError> {
     let binding_id: Uuid = row.try_get("binding_id").map_err(edit_db_err)?;
     let label: String = row.try_get("label").map_err(edit_db_err)?;
     let token_prefix: String = row.try_get("token_prefix").map_err(edit_db_err)?;
-    let expires_at: DateTime<Utc> = row.try_get("expires_at").map_err(edit_db_err)?;
-    let last_used_at: Option<DateTime<Utc>> = row.try_get("last_used_at").map_err(edit_db_err)?;
-    let revoked_at: Option<DateTime<Utc>> = row.try_get("revoked_at").map_err(edit_db_err)?;
-    let created_at: DateTime<Utc> = row.try_get("created_at").map_err(edit_db_err)?;
+    let expires_at: Timestamp = row.try_get("expires_at").map_err(edit_db_err)?;
+    let last_used_at: Option<Timestamp> = row.try_get("last_used_at").map_err(edit_db_err)?;
+    let revoked_at: Option<Timestamp> = row.try_get("revoked_at").map_err(edit_db_err)?;
+    let created_at: Timestamp = row.try_get("created_at").map_err(edit_db_err)?;
     Ok(json!({
         "id": id.to_string(),
         "binding_id": binding_id.to_string(),
@@ -581,8 +580,8 @@ fn serialize_conflict(row: &sqlx::postgres::PgRow) -> Result<Value, EditError> {
     let status: String = row.try_get("status").map_err(edit_db_err)?;
     let resolved_value: Option<Value> = row.try_get("resolved_value").map_err(edit_db_err)?;
     let resolution_note: Option<String> = row.try_get("resolution_note").map_err(edit_db_err)?;
-    let created_at: DateTime<Utc> = row.try_get("created_at").map_err(edit_db_err)?;
-    let resolved_at: Option<DateTime<Utc>> = row.try_get("resolved_at").map_err(edit_db_err)?;
+    let created_at: Timestamp = row.try_get("created_at").map_err(edit_db_err)?;
+    let resolved_at: Option<Timestamp> = row.try_get("resolved_at").map_err(edit_db_err)?;
 
     Ok(json!({
         "id": id.to_string(),
@@ -629,7 +628,7 @@ async fn append_binding_audit(
     .bind(resource_type)
     .bind(resource_id)
     .bind(metadata)
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .execute(&mut **tx)
     .await
     .map_err(edit_db_err)?;
@@ -1196,7 +1195,7 @@ pub async fn issue_pairing_token(
     let secret_hash = Sha256::digest(secret.as_bytes()).to_vec();
     let cred_name: String = format!("QGIS · {label}").chars().take(200).collect();
     let ceiling = vec!["project.read".to_owned(), "project.edit".to_owned()];
-    let now = Utc::now();
+    let now = Timestamp::now();
     let expires_at = now + Duration::days(expires_in_days);
 
     sqlx::query(
@@ -1332,7 +1331,7 @@ pub async fn revoke_pairing_token(
     let Some(tok) = tok else {
         return Err(EditError::detail(404, "Pairing token not found."));
     };
-    let revoked_at: Option<DateTime<Utc>> = tok.try_get("revoked_at").map_err(edit_db_err)?;
+    let revoked_at: Option<Timestamp> = tok.try_get("revoked_at").map_err(edit_db_err)?;
     if revoked_at.is_none() {
         let sp_id: Uuid = tok.try_get("service_principal_id").map_err(edit_db_err)?;
         let cred_id: Uuid = tok.try_get("service_credential_id").map_err(edit_db_err)?;

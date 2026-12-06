@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -132,7 +133,7 @@ pub async fn create_building(
     .bind(input.eligibility)
     .bind(input.ineligibility_reason)
     .bind(actor.id)
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .fetch_one(&mut **edit.transaction())
     .await
     .map_err(db_error)?;
@@ -211,7 +212,7 @@ pub async fn update_building(
     .bind(input.source_id)
     .bind(input.feature_id)
     .bind(actor.id)
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .fetch_one(&mut **edit.transaction())
     .await
     .map_err(db_error)?;
@@ -232,7 +233,7 @@ async fn mark_removed(
     edit: &mut ProjectRead<'_>,
     actor: AuditActor<'_>,
     building_id: Uuid,
-    now: chrono::DateTime<chrono::Utc>,
+    now: Timestamp,
 ) -> Result<(), AppError> {
     sqlx::query(
         "UPDATE house_numbering.buildings
@@ -278,7 +279,7 @@ pub async fn retire_building(
             "building with an official number must use the split/merge or approval workflow",
         ));
     }
-    mark_removed(edit, actor, building_id, chrono::Utc::now()).await?;
+    mark_removed(edit, actor, building_id, Timestamp::now()).await?;
     let mut snapshot = building_snapshot(&current);
     snapshot["revision"] = json!(revision(&current));
     append_audit(
@@ -323,7 +324,7 @@ pub async fn set_building_eligibility(
     .bind(eligibility)
     .bind(reason)
     .bind(actor.id)
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .fetch_one(&mut **edit.transaction())
     .await
     .map_err(db_error)?;
@@ -377,7 +378,7 @@ pub async fn set_plaque_status(
     .bind(building_id)
     .bind(status)
     .bind(actor.id)
-    .bind(chrono::Utc::now())
+    .bind(Timestamp::now())
     .fetch_one(&mut **edit.transaction())
     .await
     .map_err(db_error)?;
@@ -525,7 +526,7 @@ pub async fn record_building_lineage(
         }
     }
 
-    let now = chrono::Utc::now();
+    let now = Timestamp::now();
     for predecessor in &predecessors {
         mark_removed(edit, actor, *predecessor, now).await?;
     }

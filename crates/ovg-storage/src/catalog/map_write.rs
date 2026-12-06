@@ -371,7 +371,7 @@ impl ProjectRead<'_> {
                 ));
             }
         }
-        let now = Utc::now();
+        let now = Timestamp::now();
         let new_revision = revision + 1;
         if revision == 0 {
             sqlx::query("INSERT INTO maps.project_maps(id,organization_id,project_id,configuration_revision,configuration,updated_at) VALUES($1,$2,$3,$4,$5,$6)")

@@ -56,6 +56,79 @@ impl Timestamp {
         self.0.nanosecond()
     }
 
+    /// chrono's `timestamp`: whole seconds since the Unix epoch.
+    #[must_use]
+    pub fn timestamp(self) -> i64 {
+        self.0.unix_timestamp()
+    }
+
+    /// chrono's `timestamp_millis`: whole milliseconds since the Unix epoch, rounded down.
+    #[must_use]
+    pub fn timestamp_millis(self) -> i64 {
+        self.0.unix_timestamp() * 1000 + i64::from(self.0.millisecond())
+    }
+
+    /// chrono's `timestamp_subsec_micros`.
+    #[must_use]
+    pub fn timestamp_subsec_micros(self) -> u32 {
+        self.0.microsecond()
+    }
+
+    /// chrono's `DateTime::from_timestamp`; `nanos` must be below one second.
+    #[must_use]
+    pub fn from_timestamp(secs: i64, nanos: u32) -> Option<Self> {
+        OffsetDateTime::from_unix_timestamp(secs)
+            .ok()?
+            .replace_nanosecond(nanos)
+            .ok()
+            .map(Self)
+    }
+
+    /// The UTC instant of a calendar date and wall time; `None` when a part is out of range.
+    #[must_use]
+    pub fn from_ymd_hms_nano(
+        year: i32,
+        month: u32,
+        day: u32,
+        hour: u32,
+        minute: u32,
+        second: u32,
+        nano: u32,
+    ) -> Option<Self> {
+        let date = CalendarDate::from_ymd(year, month, day)?.0;
+        let time = Time::from_hms_nano(
+            u8::try_from(hour).ok()?,
+            u8::try_from(minute).ok()?,
+            u8::try_from(second).ok()?,
+            nano,
+        )
+        .ok()?;
+        Some(Self(PrimitiveDateTime::new(date, time).assume_utc()))
+    }
+
+    #[must_use]
+    pub fn checked_sub(self, rhs: Duration) -> Option<Self> {
+        self.0.checked_sub(rhs).map(Self)
+    }
+
+    /// chrono's `NaiveDateTime::parse_from_str` (see [`strptime`]), read as UTC.
+    ///
+    /// # Errors
+    /// Returns [`ParseError`] when `s` does not match `fmt` or is not a real time.
+    pub fn parse_naive_utc(s: &str, fmt: &str) -> Result<Self, ParseError> {
+        let f = strptime(s, fmt).ok_or(ParseError)?;
+        Self::from_ymd_hms_nano(
+            f.year.ok_or(ParseError)?,
+            f.month.ok_or(ParseError)?,
+            f.day.ok_or(ParseError)?,
+            f.hour.ok_or(ParseError)?,
+            f.minute.ok_or(ParseError)?,
+            f.second.unwrap_or(0),
+            f.nanos,
+        )
+        .ok_or(ParseError)
+    }
+
     /// chrono's `trunc_subsecs`: drops fraction digits past `digits`.
     #[must_use]
     pub fn trunc_subsecs(self, digits: u16) -> Self {
@@ -237,6 +310,149 @@ fn parse(s: &str, relaxed: bool) -> Option<Timestamp> {
         .map(Timestamp)
 }
 
+/// A calendar date with chrono `NaiveDate`'s text forms: Display and serde write
+/// `YYYY-MM-DD`; serde reads chrono's `%Y-%m-%d` with spaces allowed around the parts.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CalendarDate(Date);
+
+impl CalendarDate {
+    #[must_use]
+    pub fn from_ymd(year: i32, month: u32, day: u32) -> Option<Self> {
+        let month = Month::try_from(u8::try_from(month).ok()?).ok()?;
+        Date::from_calendar_date(year, month, u8::try_from(day).ok()?)
+            .ok()
+            .map(Self)
+    }
+
+    /// chrono's `NaiveDate::parse_from_str` (see [`strptime`]).
+    ///
+    /// # Errors
+    /// Returns [`ParseError`] when `s` does not match `fmt` or is not a real date.
+    pub fn parse_from_str(s: &str, fmt: &str) -> Result<Self, ParseError> {
+        let f = strptime(s, fmt).ok_or(ParseError)?;
+        Self::from_ymd(
+            f.year.ok_or(ParseError)?,
+            f.month.ok_or(ParseError)?,
+            f.day.ok_or(ParseError)?,
+        )
+        .ok_or(ParseError)
+    }
+
+    #[must_use]
+    pub fn year(self) -> i32 {
+        self.0.year()
+    }
+}
+
+impl fmt::Display for CalendarDate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let year = self.0.year();
+        if (0..=9999).contains(&year) {
+            write!(f, "{year:04}")?;
+        } else {
+            write!(f, "{year:+05}")?;
+        }
+        write!(f, "-{:02}-{:02}", u8::from(self.0.month()), self.0.day())
+    }
+}
+
+impl fmt::Debug for CalendarDate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl FromStr for CalendarDate {
+    type Err = ParseError;
+
+    fn from_str(s: &str) -> Result<Self, ParseError> {
+        Self::parse_from_str(s, "%Y -%m -%d ")
+    }
+}
+
+impl Serialize for CalendarDate {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for CalendarDate {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl de::Visitor<'_> for Visitor {
+            type Value = CalendarDate;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a YYYY-MM-DD date")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<CalendarDate, E> {
+                v.parse().map_err(E::custom)
+            }
+        }
+        deserializer.deserialize_str(Visitor)
+    }
+}
+
+#[derive(Default)]
+struct Fields {
+    year: Option<i32>,
+    month: Option<u32>,
+    day: Option<u32>,
+    hour: Option<u32>,
+    minute: Option<u32>,
+    second: Option<u32>,
+    nanos: u32,
+}
+
+/// chrono's `parse_from_str` for `%Y %m %d %H %M %S %.f`, literal characters and
+/// spaces (a space matches any whitespace, including none). Numeric fields skip
+/// leading whitespace and take 1 to 4 (`%Y`) or 2 digits, as chrono does.
+fn strptime(mut s: &str, fmt: &str) -> Option<Fields> {
+    // shortcut: chrono also took signed years and second 60; add them if input needs them.
+    let mut f = Fields::default();
+    let mut rest = fmt;
+    while let Some(c) = rest.chars().next() {
+        if let Some(after) = rest.strip_prefix("%.f") {
+            rest = after;
+            if let Some(fraction) = s.strip_prefix('.') {
+                let digits = fraction.bytes().take_while(u8::is_ascii_digit).count();
+                if digits == 0 {
+                    return None;
+                }
+                let kept = digits.min(9);
+                f.nanos = fraction[..kept].parse::<u32>().ok()? * 10u32.pow(9 - kept as u32);
+                s = &fraction[digits..];
+            }
+        } else if let Some(after) = rest.strip_prefix('%') {
+            let spec = *after.as_bytes().first()?;
+            rest = &after[1..];
+            s = s.trim_start();
+            let width = if spec == b'Y' { 4 } else { 2 };
+            let digits = s.bytes().take(width).take_while(u8::is_ascii_digit).count();
+            if digits == 0 {
+                return None;
+            }
+            let value: u32 = s[..digits].parse().ok()?;
+            s = &s[digits..];
+            match spec {
+                b'Y' => f.year = Some(i32::try_from(value).ok()?),
+                b'm' => f.month = Some(value),
+                b'd' => f.day = Some(value),
+                b'H' => f.hour = Some(value),
+                b'M' => f.minute = Some(value),
+                b'S' => f.second = Some(value),
+                _ => return None,
+            }
+        } else if c.is_whitespace() {
+            rest = rest.trim_start();
+            s = s.trim_start();
+        } else {
+            rest = &rest[c.len_utf8()..];
+            s = s.strip_prefix(c)?;
+        }
+    }
+    s.is_empty().then_some(f)
+}
+
 impl fmt::Debug for Timestamp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.to_rfc3339_opts(SecondsFormat::AutoSi, true))
@@ -330,9 +546,9 @@ mod pg {
     use sqlx::error::BoxDynError;
     use sqlx::postgres::{PgArgumentBuffer, PgTypeInfo, PgValueRef};
     use sqlx::{Decode, Encode, Postgres, Type};
-    use time::{OffsetDateTime, UtcOffset};
+    use time::{Date, OffsetDateTime, UtcOffset};
 
-    use super::Timestamp;
+    use super::{CalendarDate, Timestamp};
 
     impl Type<Postgres> for Timestamp {
         fn type_info() -> PgTypeInfo {
@@ -357,6 +573,28 @@ mod pg {
                 at.checked_to_offset(UtcOffset::UTC)
                     .ok_or("timestamp outside the supported years")?,
             ))
+        }
+    }
+
+    impl Type<Postgres> for CalendarDate {
+        fn type_info() -> PgTypeInfo {
+            <Date as Type<Postgres>>::type_info()
+        }
+    }
+
+    impl Encode<'_, Postgres> for CalendarDate {
+        fn encode_by_ref(&self, buf: &mut PgArgumentBuffer) -> Result<IsNull, BoxDynError> {
+            Encode::<Postgres>::encode_by_ref(&self.0, buf)
+        }
+
+        fn size_hint(&self) -> usize {
+            Encode::<Postgres>::size_hint(&self.0)
+        }
+    }
+
+    impl<'r> Decode<'r, Postgres> for CalendarDate {
+        fn decode(value: PgValueRef<'r>) -> Result<Self, BoxDynError> {
+            <Date as Decode<Postgres>>::decode(value).map(CalendarDate)
         }
     }
 }
@@ -531,6 +769,101 @@ mod tests {
             assert!(s.parse::<DateTime<FixedOffset>>().is_ok(), "{s:?}");
             assert!(s.parse::<Timestamp>().is_err(), "{s:?}");
         }
+    }
+
+    #[test]
+    fn dates_and_naive_times_parse_like_chrono() {
+        use chrono::{NaiveDate, NaiveDateTime};
+        let date_inputs = [
+            ("2026-12-06", "%Y-%m-%d"),
+            ("2026-1-6", "%Y-%m-%d"),
+            (" 2026-12-06", "%Y-%m-%d"),
+            ("2026-12-06 ", "%Y-%m-%d"),
+            ("2026-02-29", "%Y-%m-%d"),
+            ("2024-02-29", "%Y-%m-%d"),
+            ("20261206", "%Y%m%d"),
+            ("2026126", "%Y%m%d"),
+            ("2026 1 6", "%Y%m%d"),
+            ("06/12/2026", "%d/%m/%Y"),
+            ("6/12/2026", "%d/%m/%Y"),
+            ("06-12-2026", "%d-%m-%Y"),
+            ("06-12-2026", "%d/%m/%Y"),
+            ("0000-01-01", "%Y-%m-%d"),
+            ("2026-12-06x", "%Y-%m-%d"),
+            ("", "%Y-%m-%d"),
+        ];
+        for (s, fmt) in date_inputs {
+            assert_eq!(
+                CalendarDate::parse_from_str(s, fmt)
+                    .ok()
+                    .map(|d| d.to_string()),
+                NaiveDate::parse_from_str(s, fmt)
+                    .ok()
+                    .map(|d| d.to_string()),
+                "{s:?} {fmt:?}"
+            );
+        }
+        for s in [
+            "2026-12-06",
+            " 2026 - 12 - 06 ",
+            "2026-1-6",
+            "2026/12/06",
+            "x",
+            "0099-01-02",
+        ] {
+            let json = serde_json::to_string(s).unwrap();
+            let ours = serde_json::from_str::<CalendarDate>(&json).ok();
+            let theirs = serde_json::from_str::<NaiveDate>(&json).ok();
+            assert_eq!(
+                ours.map(|d| d.to_string()),
+                theirs.map(|d| d.to_string()),
+                "{s:?}"
+            );
+            assert_eq!(
+                ours.map(|d| serde_json::to_string(&d).unwrap()),
+                theirs.map(|d| serde_json::to_string(&d).unwrap())
+            );
+        }
+        for (s, fmt) in [
+            ("2026-12-06T15:49:54", "%Y-%m-%dT%H:%M:%S%.f"),
+            ("2026-12-06T15:49:54.123456", "%Y-%m-%dT%H:%M:%S%.f"),
+            ("2026-12-06 15:49:54.1", "%Y-%m-%d %H:%M:%S%.f"),
+            ("2026-12-06T15:49:54.", "%Y-%m-%dT%H:%M:%S%.f"),
+            ("2026-12-06T24:00:00", "%Y-%m-%dT%H:%M:%S"),
+            ("2026-12-06T15:49:54Z", "%Y-%m-%dT%H:%M:%S%.f"),
+            ("2026-12-06T15:49", "%Y-%m-%dT%H:%M"),
+        ] {
+            assert_eq!(
+                Timestamp::parse_naive_utc(s, fmt)
+                    .ok()
+                    .map(Timestamp::timestamp),
+                NaiveDateTime::parse_from_str(s, fmt)
+                    .ok()
+                    .map(|d| d.and_utc().timestamp()),
+                "{s:?} {fmt:?}"
+            );
+        }
+        let t = Timestamp::from_ymd_hms_nano(2026, 12, 6, 15, 49, 54, 123_456_789).unwrap();
+        assert_eq!(t.timestamp(), 1_796_572_194);
+        assert_eq!(t.timestamp_subsec_micros(), 123_456);
+        for (secs, nanos) in [
+            (1_796_572_194, 123_456_789),
+            (-1, 999_999_999),
+            (-1, 1),
+            (0, 0),
+        ] {
+            assert_eq!(
+                Timestamp::from_timestamp(secs, nanos)
+                    .unwrap()
+                    .timestamp_millis(),
+                chrono_at(secs, nanos).timestamp_millis()
+            );
+        }
+        assert_eq!(
+            Timestamp::from_timestamp(t.timestamp(), 123_456_789),
+            Some(t)
+        );
+        assert_eq!(Timestamp::from_timestamp(0, 1_000_000_000), None);
     }
 
     #[test]

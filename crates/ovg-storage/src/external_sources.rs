@@ -1,8 +1,8 @@
 //! E12 external-source metadata and lifecycle on tenant-scoped transactions.
 //! No outbound provider request or credential access is performed here.
 
-use chrono::{DateTime, Utc};
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
@@ -129,7 +129,7 @@ fn allowlist_wire(row: &PgRow) -> Result<Value, AppError> {
         "has_secret_ref": row.try_get::<bool, _>("has_secret_ref").map_err(db_error)?,
         "secret_ref_name": null,
         "enabled": row.try_get::<bool, _>("enabled").map_err(db_error)?,
-        "created_at": isoformat(row.try_get::<DateTime<Utc>, _>("created_at").map_err(db_error)?),
+        "created_at": isoformat(row.try_get::<Timestamp, _>("created_at").map_err(db_error)?),
     }))
 }
 
@@ -192,7 +192,7 @@ pub async fn register_allowlist(
     .bind(json!(ports))
     .bind(secret)
     .bind(actor_id)
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .fetch_optional(&mut **tx.tx_mut())
     .await
     .map_err(db_error)?
@@ -398,7 +398,7 @@ pub async fn create_connection(
     .bind(json!(input.crs_codes))
     .bind(metadata_capabilities())
     .bind(actor_id)
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .fetch_one(&mut **edit.transaction())
     .await
     .map_err(db_error)?;
@@ -452,7 +452,7 @@ fn connection_wire(row: &PgRow) -> Result<Value, AppError> {
         "cache_generation": row.try_get::<i32, _>("cache_generation").map_err(db_error)?,
         "lifecycle": lifecycle,
         "availability": availability,
-        "created_at": isoformat(row.try_get::<DateTime<Utc>, _>("created_at").map_err(db_error)?),
+        "created_at": isoformat(row.try_get::<Timestamp, _>("created_at").map_err(db_error)?),
     }))
 }
 
@@ -519,7 +519,7 @@ pub async fn update_lifecycle(
     .bind(edit.project_id())
     .bind(connection_id)
     .bind(revoke)
-    .bind(Utc::now())
+    .bind(Timestamp::now())
     .fetch_optional(&mut **edit.transaction())
     .await
     .map_err(db_error)?
