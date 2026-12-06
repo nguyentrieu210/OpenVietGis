@@ -629,10 +629,23 @@ async fn offline_package(
         ));
     }
     let package = serde_json::to_vec(&pages).map_err(|_| unavailable())?;
+    // Cap the lease at the credential and its human session, rechecked in this
+    // transaction, like the desktop lease.
+    let authority = read
+        .mobile_authority_remaining(&client, raw, actor.user_id, actor.session_id)
+        .await?;
     let now = ovg_core::Timestamp::now().timestamp_millis();
+    // At most five minutes, so the cast cannot overflow.
+    let expires = now
+        + authority
+            .min(ovg_core::timestamp::Duration::minutes(5))
+            .whole_milliseconds() as i64;
+    if expires <= now {
+        return Err(invalid());
+    }
     // Short lease, no cross-session reuse. Edit authority (and the create claim that follows it) is granted only
     // when the caller asked for it and the device is edit-enrolled, checked above; delete and export are never granted.
-    let claims = json!({"version":1,"scope":{"origin":issuer,"issuer":issuer,"subject":actor.user_id,"organization":org,"project":project,"device":actor.device_id,"session":actor.session_id},"key_id":key_id,"package_digest":hex::encode(Sha256::digest(&package)),"permission_epoch":epoch,"issued_ms":now,"expires_ms":now+300_000,"can_edit":input.request_edit,"can_create":input.request_edit,"can_delete":false,"can_export":false});
+    let claims = json!({"version":1,"scope":{"origin":issuer,"issuer":issuer,"subject":actor.user_id,"organization":org,"project":project,"device":actor.device_id,"session":actor.session_id},"key_id":key_id,"package_digest":hex::encode(Sha256::digest(&package)),"permission_epoch":epoch,"issued_ms":now,"expires_ms":expires,"can_edit":input.request_edit,"can_create":input.request_edit,"can_delete":false,"can_export":false});
     let payload = serde_json::to_vec(&claims).map_err(|_| unavailable())?;
     let signature = signer.sign(&payload).to_bytes();
     let proof = format!(

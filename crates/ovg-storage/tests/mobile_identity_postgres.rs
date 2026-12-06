@@ -1,4 +1,5 @@
 //! Requires explicitly isolated fixture PostgreSQL database, restricted runtime role.
+use ovg_core::timestamp::Duration;
 use ovg_storage::{identity, mobile_identity as mobile, DbPool, DbPoolConfig};
 use uuid::Uuid;
 #[tokio::test]
@@ -86,6 +87,9 @@ async fn grant_rotation_reuse_and_revocation() {
         .unwrap();
     assert_eq!(actor.user_id, h.user_id());
     assert_eq!(actor.device_id, device);
+    // Ten minutes of access, measured by the database clock that enforces it.
+    let fresh = |left: Duration| left > Duration::minutes(9) && left <= Duration::minutes(10);
+    assert!(fresh(actor.expires_in), "{:?}", actor.expires_in);
     // Issued tokens die with the issuer: neither access nor refresh survives cutover.
     assert!(mobile::authenticate(&pool, &retired, &a.access)
         .await
@@ -109,9 +113,11 @@ async fn grant_rotation_reuse_and_revocation() {
     assert!(mobile::authenticate(&pool, &client, &a.access)
         .await
         .is_err());
-    assert!(mobile::authenticate(&pool, &client, &b.access)
+    let rotated = mobile::authenticate(&pool, &client, &b.access)
         .await
-        .is_ok());
+        .unwrap();
+    // Rotation sets the new deadline on the database clock too.
+    assert!(fresh(rotated.expires_in), "{:?}", rotated.expires_in);
     assert!(matches!(
         mobile::rotate(&pool, &client, &a.refresh).await,
         Err(mobile::Error::Revoked)

@@ -11,7 +11,7 @@ use axum::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::{Signer, SigningKey};
-use ovg_core::Timestamp;
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_storage::{
     editing::{CommitRequest, EditError, EditOperation, EditScope, Guard, OpType, Permission},
     mobile_identity as native,
@@ -248,9 +248,7 @@ async fn token_response(
     let actor = native::authenticate(pool, client, &tokens.access)
         .await
         .map_err(map_error)?;
-    let remaining = (actor.expires_at - Timestamp::now())
-        .whole_seconds()
-        .min(600);
+    let remaining = actor.expires_in.whole_seconds().min(600);
     if remaining <= 0 {
         return Err(invalid());
     }
@@ -545,17 +543,18 @@ async fn bootstrap(
     let package = serde_json::to_vec(&pages).map_err(|_| unavailable())?;
     // Capture credential + parent human expiry under this same transaction.
     let authority = edit
-        .native_authority_expires_at(&context.client, access(&headers)?, context.actor.session_id)
+        .native_authority_remaining(&context.client, access(&headers)?, context.actor.session_id)
         .await
-        .map_err(edit_error)?
-        .timestamp_millis();
+        .map_err(edit_error)?;
     let session_expiry = session["expires_at"]
         .as_str()
         .and_then(|s| Timestamp::parse_rfc3339(s).ok())
         .map(|t| t.timestamp_millis())
         .ok_or_else(unavailable)?;
     let now = Timestamp::now().timestamp_millis();
-    let expires = (now + 300_000).min(authority).min(session_expiry);
+    // At most five minutes, so the cast cannot overflow.
+    let lease = authority.min(Duration::minutes(5)).whole_milliseconds() as i64;
+    let expires = (now + lease).min(session_expiry);
     if expires <= now {
         return Err(invalid());
     }
@@ -778,7 +777,7 @@ async fn historical_receipt(
         )
         .await
         .map_err(edit_error)?;
-    edit.native_authority_expires_at(&context.client, access(&headers)?, context.actor.session_id)
+    edit.native_authority_remaining(&context.client, access(&headers)?, context.actor.session_id)
         .await
         .map_err(edit_error)?;
     edit.commit().await.map_err(edit_error)?;
@@ -833,7 +832,7 @@ async fn historical_prepare(
         )
         .await
         .map_err(edit_error)?;
-    edit.native_authority_expires_at(&context.client, access(&headers)?, context.actor.session_id)
+    edit.native_authority_remaining(&context.client, access(&headers)?, context.actor.session_id)
         .await
         .map_err(edit_error)?;
     edit.commit().await.map_err(edit_error)?;
