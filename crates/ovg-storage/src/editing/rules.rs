@@ -33,6 +33,13 @@ pub const TOPOLOGY_KINDS: [&str; 4] = [
     "must_be_covered_by",
     "endpoints_must_be_snapped",
 ];
+/// Whether `$3` can serve as the topology reference of layer `$4`: an active Polygon layer of
+/// the project with the same storage CRS. Checked on save and again whenever a rule runs.
+pub(super) const REFERENCE_SQL: &str = "SELECT EXISTS (SELECT 1 FROM spatial.data_sources r
+      WHERE r.organization_id=$1 AND r.project_id=$2 AND r.id=$3
+        AND r.lifecycle='active' AND r.geometry_family='Polygon'
+        AND r.stored_crs=(SELECT s.stored_crs FROM spatial.data_sources s
+          WHERE s.organization_id=$1 AND s.project_id=$2 AND s.id=$4))";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -566,6 +573,14 @@ impl Compiled {
         self.field_domains.is_empty() && self.subtype.is_none() && self.rules.is_empty()
     }
 
+    /// Name of the calculation rule that stores into `field`, if any.
+    pub(super) fn calculated_by(&self, field: &str) -> Option<&str> {
+        self.rules
+            .iter()
+            .find(|r| matches!(&r.kind, RuleKind::Calculation(target) if target == field))
+            .map(|r| r.name.as_str())
+    }
+
     /// Subtype defaults for a create: fills fields that are absent or null.
     pub(super) fn with_defaults(
         &self,
@@ -866,23 +881,18 @@ impl EditScope<'_> {
             )
             .with_details(json!({"current_revision": current})));
         }
-        let document = update.document;
-        let encoded = serde_json::to_value(&document)
-            .map_err(|e| EditError::Internal(format!("rules encode: {e}")))?;
+        let mut document = update.document;
         let invalid = |reason: String| EditError::validation("INVALID_DATA_RULES", reason);
-        if encoded.to_string().len() > MAX_DOCUMENT_BYTES {
-            return Err(invalid("tài liệu quy tắc vượt 1 MiB".to_owned()));
-        }
         compile_domains(&document).map_err(invalid)?;
         let sources: Vec<Uuid> = document.sources.keys().copied().collect();
         let rows = sqlx::query(
-            "SELECT s.id, s.geometry_family, f.field_id, f.type, f.nullable, f.schema_revision
+            "SELECT s.id, s.lifecycle='active' AS active, s.geometry_family,
+                    f.field_id, f.type, f.nullable, f.schema_revision
              FROM spatial.data_sources s
              LEFT JOIN spatial.source_fields f
                ON (f.organization_id,f.project_id,f.source_id)=(s.organization_id,s.project_id,s.id)
               AND f.schema_revision=s.schema_revision
              WHERE s.organization_id=$1 AND s.project_id=$2 AND s.id=ANY($3)
-               AND s.lifecycle='active'
              ORDER BY s.id, f.ordinal",
         )
         .bind(self.organization_id())
@@ -893,8 +903,13 @@ impl EditScope<'_> {
         .map_err(db_error)?;
         let mut families: BTreeMap<Uuid, String> = BTreeMap::new();
         let mut fields: BTreeMap<Uuid, Vec<FieldDef>> = BTreeMap::new();
+        let mut retired = BTreeSet::new();
         for row in &rows {
             let id: Uuid = get(row, "id")?;
+            if !get::<bool>(row, "active")? {
+                retired.insert(id);
+                continue;
+            }
             families.insert(
                 id,
                 get::<Option<String>>(row, "geometry_family")?.unwrap_or_default(),
@@ -909,6 +924,15 @@ impl EditScope<'_> {
                         .unwrap_or_default(),
                 });
             }
+        }
+        // The panel always sends the whole document and cannot edit a deleted layer's section:
+        // drop it (retirement is final) instead of refusing every later save. Unknown or
+        // foreign layers are still refused below.
+        document.sources.retain(|id, _| !retired.contains(id));
+        let encoded = serde_json::to_value(&document)
+            .map_err(|e| EditError::Internal(format!("rules encode: {e}")))?;
+        if encoded.to_string().len() > MAX_DOCUMENT_BYTES {
+            return Err(invalid("tài liệu quy tắc vượt 1 MiB".to_owned()));
         }
         for (source, section) in &document.sources {
             let (Some(source_fields), Some(family)) = (fields.get(source), families.get(source))
@@ -933,20 +957,14 @@ impl EditScope<'_> {
                     )));
                 }
                 if let Some(reference) = rule.reference_source_id {
-                    let ok: bool = sqlx::query_scalar(
-                        "SELECT EXISTS (SELECT 1 FROM spatial.data_sources r
-                          WHERE r.organization_id=$1 AND r.project_id=$2 AND r.id=$3
-                            AND r.lifecycle='active' AND r.geometry_family='Polygon'
-                            AND r.stored_crs=(SELECT s.stored_crs FROM spatial.data_sources s
-                              WHERE s.organization_id=$1 AND s.project_id=$2 AND s.id=$4))",
-                    )
-                    .bind(self.organization_id())
-                    .bind(self.project_id())
-                    .bind(reference)
-                    .bind(source)
-                    .fetch_one(&mut **self.tx_mut())
-                    .await
-                    .map_err(db_error)?;
+                    let ok: bool = sqlx::query_scalar(REFERENCE_SQL)
+                        .bind(self.organization_id())
+                        .bind(self.project_id())
+                        .bind(reference)
+                        .bind(source)
+                        .fetch_one(&mut **self.tx_mut())
+                        .await
+                        .map_err(db_error)?;
                     if !ok || reference == *source {
                         return Err(invalid(format!(
                             "quy tắc topology '{}': lớp tham chiếu phải là lớp vùng khác trong dự án, cùng CRS lưu trữ",
@@ -992,6 +1010,7 @@ impl EditScope<'_> {
             "revision": revision,
             "domains": document.domains.len(),
             "sources": document.sources.len(),
+            "dropped_retired_sources": retired,
         }))
         .bind(Utc::now().trunc_subsecs(6))
         .execute(&mut **self.tx_mut())

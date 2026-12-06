@@ -1481,7 +1481,7 @@ pub fn analysis_sql(tool: AlgorithmId, overlay_geometry: &str) -> String {
     let cluster = |window: &str| {
         (
             format!(
-                "c AS (SELECT aid, aa, ag, {window} OVER () AS cid FROM a, n),
+                "c AS (SELECT aid, aa, ag, {window} AS cid FROM a, n),
                  f AS (SELECT *, MIN(aid COLLATE \"C\") OVER (PARTITION BY cid) AS first_id FROM c),"
             ),
             "SELECT aid, NULL::text AS bid, aa, NULL::jsonb AS ba,
@@ -1550,9 +1550,12 @@ pub fn analysis_sql(tool: AlgorithmId, overlay_geometry: &str) -> String {
              FROM b CROSS JOIN am"
                 .to_owned(),
         ),
-        A::Dbscan => cluster("ST_ClusterDBSCAN(ag, eps := $6, minpoints := $7::int)"),
-        // PostGIS lowers k to the number of points; the mobile executor does the same.
-        A::Kmeans => cluster("ST_ClusterKMeans(ag, LEAST($6::int, n.n))"),
+        A::Dbscan => cluster("ST_ClusterDBSCAN(ag, eps := $6, minpoints := $7::int) OVER ()"),
+        // PostGIS errors when k exceeds the points, so k is lowered (the mobile port does the
+        // same). Its deterministic start depends on input order, so feed points by feature id.
+        A::Kmeans => {
+            cluster("ST_ClusterKMeans(ag, LEAST($6::int, n.n)) OVER (ORDER BY aid COLLATE \"C\")")
+        }
         // Cells clipped to the extent grown by $6 % of its larger side; each point gets the cell
         // that contains it (coincident points share one), as the geo executor does.
         A::Voronoi => (

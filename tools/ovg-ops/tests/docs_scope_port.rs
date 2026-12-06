@@ -137,14 +137,23 @@ fn three_d_adapter_does_not_grant_renderer_access_to_coordinator() {
 fn map_scale_selector_audit_data_does_not_grant_renderer_access() {
     let dir = scratch("scope-css-selectors");
     let audit = dir.join("packages/design-tokens/workbench-color-exceptions.json");
-    write(&audit, r#"[{"selector": ".maplibregl-ctrl-scale"}, {"selector": ".qgis-map-region .maplibregl-ctrl-scale"}]"#);
+    write(
+        &audit,
+        r#"[{"selector": ".maplibregl-ctrl-scale"}, {"selector": ".qgis-map-region .maplibregl-ctrl-scale"}]"#,
+    );
     assert!(scope(&dir).is_empty());
 
-    write(&audit, r#"[{"selector": ".maplibregl-ctrl-scale"}, {"engine": "maplibre-gl"}]"#);
+    write(
+        &audit,
+        r#"[{"selector": ".maplibregl-ctrl-scale"}, {"engine": "maplibre-gl"}]"#,
+    );
     assert_eq!(scope(&dir).len(), 1);
 
     write(&audit, r#"[{"selector": ".maplibregl-ctrl-scale"}]"#);
-    write(&dir.join("packages/spatial-workspace/src/space-pan.ts"), "import { Map } from \"maplibre-gl\";");
+    write(
+        &dir.join("packages/spatial-workspace/src/space-pan.ts"),
+        "import { Map } from \"maplibre-gl\";",
+    );
     let violations = scope(&dir);
     assert_eq!(violations.len(), 1);
     assert!(violations[0].contains("outside an accepted renderer owner"));
