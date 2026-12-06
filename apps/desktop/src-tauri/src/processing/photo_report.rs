@@ -5,6 +5,14 @@ use super::*;
 use ovg_processing::photogrammetry::{ortho, preview, report_model as rm, report_pdf};
 use sha2::{Digest, Sha256};
 
+/// SPEC 100: a product joins a report only from the report's own georeference:
+/// the same GCP alignment, or the same run whose georef.json digest still matches.
+fn same_source(p: &DenseReceipt, alignment_id: Option<Uuid>, run: Option<(Uuid, &str)>) -> bool {
+    p.alignment_id == alignment_id
+        && p.optimized_id == run.map(|r| r.0)
+        && run.is_none_or(|r| p.georef_sha256.as_deref() == Some(r.1))
+}
+
 fn grid(g: &DenseGrid) -> ortho::Grid {
     ortho::Grid {
         origin_x: g.origin_x,
@@ -34,11 +42,11 @@ pub async fn desktop_photo_report(
         let guard = acquire(handle, id, JobKind::Report)?;
         let cancel = &guard.0.cancel;
         let stopped = || cancel.load(Ordering::Acquire) || h.generation(handle).is_err();
-        // SPEC 100: one report states one georeference.
-        if optimized_id.is_some() && (alignment_id.is_some() || product_id.is_some()) {
+        // SPEC 100: one report states one georeference; a product must come from it.
+        if optimized_id.is_some() && alignment_id.is_some() {
             return Err("PHOTO_REPORT_SOURCE_CONFLICT");
         }
-        if product_id.is_some() && alignment_id.is_none() {
+        if product_id.is_some() && alignment_id.is_none() && optimized_id.is_none() {
             return Err("PHOTO_ALIGNMENT_REQUIRED");
         }
         let sparse = sparse_receipt(&project, sparse_id)?;
@@ -136,7 +144,7 @@ pub async fn desktop_photo_report(
             });
             m.parameters = rm::alignment_parameters(&gcp_policy(&q));
         }
-        if let Some((oid, q, r)) = optimized {
+        if let Some((oid, q, r)) = &optimized {
             // The run's geoid grid converts GCP heights only when the CRS differs.
             let geoid = match q.report.geoid_sha256.as_deref() {
                 Some(sha) if r.settings.gcp_crs != q.report.output_crs => {
@@ -158,7 +166,16 @@ pub async fn desktop_photo_report(
         let (mut dsm, mut overview) = (None, None);
         if let Some(pid) = product_id {
             let (proot, p) = product(&project, pid)?;
-            if p.alignment_id != alignment_id || p.model_sha256 != sparse.model_sha256 {
+            let run = match &optimized {
+                Some((oid, q, _)) => Some((*oid, georef::georef_sha256(&project, q)?)),
+                None => None,
+            };
+            if !same_source(
+                &p,
+                alignment_id,
+                run.as_ref().map(|(i, s)| (*i, s.as_str())),
+            ) || p.model_sha256 != sparse.model_sha256
+            {
                 return Err("PHOTO_MODEL_MISMATCH");
             }
             let g = grid(&p.grid);
@@ -249,4 +266,33 @@ pub async fn desktop_photo_report(
         Ok(Some(m))
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_product_joins_only_its_own_georeference() {
+        let (a, r) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let p = |alignment: Option<Uuid>, run: Option<Uuid>, sha: Option<&str>| -> DenseReceipt {
+            serde_json::from_value(serde_json::json!({
+                "job_id": Uuid::from_u128(3), "alignment_id": alignment, "optimized_id": run,
+                "georef_sha256": sha, "model_sha256": "m", "epsg": 32648,
+                "vertical_datum": "WGS84 ellipsoidal", "cloud_sha256": "c", "cloud_bytes": 1,
+                "points": 1, "dsm_sha256": "d",
+                "grid": {"origin_x": 0., "origin_y": 0., "gsd": 1., "width": 1, "height": 1, "min_coverage": 0.5}
+            }))
+            .unwrap()
+        };
+        let gcp = p(Some(a), None, None);
+        let opt = p(None, Some(r), Some("s"));
+        assert!(same_source(&gcp, Some(a), None));
+        assert!(!same_source(&gcp, Some(r), None));
+        assert!(!same_source(&gcp, None, Some((r, "s"))));
+        assert!(same_source(&opt, None, Some((r, "s"))));
+        // Another run, an edited georef.json, or a GCP report all refuse it.
+        assert!(!same_source(&opt, None, Some((a, "s"))));
+        assert!(!same_source(&opt, None, Some((r, "t"))));
+        assert!(!same_source(&opt, Some(a), None));
+    }
 }

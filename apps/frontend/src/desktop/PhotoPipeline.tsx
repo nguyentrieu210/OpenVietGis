@@ -8,7 +8,8 @@ import PhotoTerrainPanel from "./PhotoTerrainPanel";
 import PhotoModelPanel from "./PhotoModelPanel";
 import PhotoProductsPanel,{PRODUCT_STAGE,PRODUCT_PHASES,PRODUCT_REASONS} from "./PhotoProductsPanel";
 import PhotoGeorefPanel from "./photo/PhotoGeorefPanel";
-import {desktop,type Capabilities,type PhotoSparseReceipt,type PhotoAlignmentReceipt,type PhotoProduct,type PhotoSparseProgress,type PhotoRenderReceipt} from "../platform/desktop";
+import {productSource,runLabel} from "./photo/georef-source";
+import {desktop,photoGeoref,type GeorefReceipt,type Capabilities,type PhotoSparseReceipt,type PhotoAlignmentReceipt,type PhotoProduct,type PhotoSparseProgress,type PhotoRenderReceipt} from "../platform/desktop";
 import type {StudioDocumentLifecycle} from "./StudioShell";
 const defaultGrid={origin_x:"",origin_y:"",gsd:"0.05",width:"1000",height:"1000",min_coverage:"0.5"};
 type PhotoCapabilities=Capabilities&{photo_sparse_reason?:string|null;photo_dense_reason?:string|null};
@@ -38,6 +39,12 @@ const REASONS:Record<string,string>={
  PHOTO_RECONSTRUCTION_LIMIT:"Đã đạt giới hạn kết quả được lưu trong dự án",
  PHOTO_JOB_BUSY:"Đang có tác vụ ảnh khác chạy",
  PHOTO_REPORT_FAILED:"Không lập được báo cáo xử lý",
+ PHOTO_DENSE_SOURCE_CONFLICT:"Chọn đúng một nguồn tham chiếu: căn chỉnh GCP hoặc kết quả tối ưu camera",
+ PHOTO_DENSE_REQUIRES_UTM:"Kết quả tối ưu camera phải xuất ra WGS 84 / UTM mới dựng dense được",
+ PHOTO_OPTIMIZED_DISTORTION_UNSUPPORTED:"Kết quả tối ưu camera có giải méo ống kính (k/p) chưa dựng dense được; tối ưu lại không giải méo",
+ GEOREF_GEOID_MISSING:"Thiếu hoặc sai lưới geoid mà kết quả tối ưu camera đã ghi",
+ PHOTO_CLOUD_EXTENT_LIMIT:"Đám mây điểm trải rộng quá 8 km, vượt giới hạn lưu tọa độ",
+ PHOTO_MODEL_MISMATCH:"Dữ liệu không còn khớp biên nhận xử lý (bộ ảnh, mô hình, nguồn tham chiếu hoặc sản phẩm)",
  DESTINATION_UNAVAILABLE:"Tệp đích đã tồn tại hoặc không ghi được, hãy chọn tên tệp khác",
  CANCELLED:"Đã hủy xử lý",
  ...PRODUCT_REASONS,
@@ -55,12 +62,16 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  const [cancelling,setCancelling]=useState(false);
  const [caps,setCaps]=useState<PhotoCapabilities>(),[sparse,setSparse]=useState<PhotoSparseReceipt[]>([]),[alignments,setAlignments]=useState<PhotoAlignmentReceipt[]>([]),[products,setProducts]=useState<PhotoProduct[]>([]);
  const [sparseId,setSparseId]=useState(""),[alignmentId,setAlignmentId]=useState(""),[productId,setProductId]=useState("");
+ // SPEC 100: the dense source is the selected GCP alignment ("") or a "Tối ưu camera" run.
+ const [runs,setRuns]=useState<GeorefReceipt[]>([]),[denseSource,setDenseSource]=useState("");
  const [ordered,setOrdered]=useState(true),[stage,setStage]=useState(""),[progress,setProgress]=useState<PhotoSparseProgress|null>(null),[grid,setGrid]=useState(defaultGrid);
  const [view,setView]=useState<"none"|"cloud"|"terrain">("none"),[dtm,setDtm]=useState(false),[tiles,setTiles]=useState(false),[notice,setNotice]=useState(""),[error,setError]=useState("");
  const request=useRef<string|null>(null),alive=useRef(true);
  // The model and camera-optimization panels run their own jobs; any source keeps this pipeline and the workspace blocked.
  const [modelBusy,setModelBusy]=useState(false),[georefBusy,setGeorefBusy]=useState(false);
  useEffect(()=>onBusy(!!stage||modelBusy||georefBusy),[stage,modelBusy,georefBusy,onBusy]);
+ // Runs are made by the camera-optimization panel; reread them whenever it goes idle.
+ useEffect(()=>{if(georefBusy)return;let live=true;void photoGeoref.list(handle).then(r=>{if(live)setRuns(r)},()=>{if(live){setRuns([]);setNotice("Không đọc được danh sách kết quả tối ưu camera.")}});return()=>{live=false}},[handle,georefBusy]);
  const viewer=useRef<HTMLDialogElement>(null);
  const markReview=useRef<PhotoMarkReview>(null);
 
@@ -79,6 +90,9 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  const currentSparse=sparse.find(r=>r.job_id===sparseId);
  const matchingAlignments=alignments.filter(r=>r.sparse_id===currentSparse?.job_id&&r.model_sha256===currentSparse.model_sha256);
  const currentAlignment=matchingAlignments.find(r=>r.job_id===alignmentId)??matchingAlignments[0];
+ const matchingRuns=runs.filter(r=>r.sparse_id===currentSparse?.job_id&&r.model_sha256===currentSparse.model_sha256);
+ const denseRun=matchingRuns.find(r=>r.job_id===denseSource);
+ const currentProduct=products.find(r=>r.job_id===productId);
  return <div className="studio-photo-steps">
  <nav className="studio-photo-ribbon" aria-label="Các bước xử lý"><button onClick={()=>document.getElementById(stagePrefix+"-align")?.scrollIntoView({block:"nearest"})}>Căn chỉnh ảnh</button><button onClick={()=>document.getElementById(stagePrefix+"-gcp")?.scrollIntoView({block:"nearest"})}>Điểm khống chế</button><button onClick={()=>document.getElementById(stagePrefix+"-dense")?.scrollIntoView({block:"nearest"})}>Tạo bề mặt</button><button onClick={()=>document.getElementById(stagePrefix+"-products")?.scrollIntoView({block:"nearest"})}>Sản phẩm</button></nav>
  <section id={stagePrefix+"-align"}><h3>Căn chỉnh ảnh</h3><p>Ghép các ảnh chồng phủ để xác định vị trí camera và dựng mô hình điểm thưa.</p>
@@ -100,13 +114,18 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
   reviewMark={(id,role)=>markReview.current?.openMark(id,role)??"Trình xem ảnh đang tải."}/>}
  {currentSparse&&<PhotoGeorefPanel key={sparseId} handle={handle} sparse={currentSparse} blocked={busy||draftDirty} onBusy={setGeorefBusy}/>}
  {currentSparse&&<PhotoProcessingReport key={currentSparse.job_id} handle={handle} sparse={currentSparse} alignment={currentAlignment} busy={busy} run={run}
-  product={products.find(p=>p.job_id===productId&&p.alignment_id===currentAlignment?.job_id)}/>}
+  product={currentProduct}/>}
  </section>
- <section id={stagePrefix+"-dense"}><h3>Đám mây điểm, DSM và bình đồ ảnh</h3><p>Linux với CUDA provider được cấu hình và xác nhận. Nhập lưới theo CRS của kết quả GCP.</p>{!caps?.photo_dense&&<p>{caps?.photo_dense_reason?"GPU dense chưa khả dụng: "+explain(caps.photo_dense_reason):"GPU dense chưa khả dụng trên host này."}</p>}
+ <section id={stagePrefix+"-dense"}><h3>Đám mây điểm, DSM và bình đồ ảnh</h3><p>Linux với CUDA provider được cấu hình và xác nhận. Nhập lưới theo CRS của nguồn tham chiếu đã chọn.</p>{!caps?.photo_dense&&<p>{caps?.photo_dense_reason?"GPU dense chưa khả dụng: "+explain(caps.photo_dense_reason):"GPU dense chưa khả dụng trên host này."}</p>}
  <div className="studio-photo-grid">{(["origin_x","origin_y","gsd","width","height","min_coverage"] as const).map(k=><label key={k}>{{origin_x:"Gốc X",origin_y:"Gốc Y",gsd:"GSD (m)",width:"Rộng (px)",height:"Cao (px)",min_coverage:"Độ phủ tối thiểu"}[k]}<input type="number" step="any" value={grid[k]} disabled={busy} onChange={e=>setGrid(v=>({...v,[k]:e.target.value}))}/></label>)}</div>
- <Button disabled={busy||!currentAlignment||!caps?.photo_dense} onClick={()=>void run(DENSE_STAGE,async id=>{const r=await desktop.photoDense(handle,id,currentAlignment!.job_id,parseGrid(grid));if(alive.current)onPreview(r)},id=>desktop.photoDenseStatus(handle,id))}>Tạo sản phẩm</Button>
+ {matchingRuns.length>0&&<label>Nguồn tham chiếu <select value={denseRun?.job_id??""} disabled={busy} onChange={e=>setDenseSource(e.target.value)}>
+  <option value="" disabled={!currentAlignment}>{currentAlignment?"Căn chỉnh GCP đang chọn · EPSG:"+currentAlignment.epsg:"Căn chỉnh GCP (chưa có)"}</option>
+  {matchingRuns.map(r=><option key={r.job_id} value={r.job_id}>{runLabel(r)}</option>)}
+ </select></label>}
+ <Button disabled={busy||!(denseRun||currentAlignment)||!caps?.photo_dense} onClick={()=>void run(DENSE_STAGE,async id=>{const r=await desktop.photoDense(handle,id,denseRun?null:currentAlignment!.job_id,denseRun?.job_id??null,parseGrid(grid));if(alive.current){setProductId(r.job_id);onPreview(r)}},id=>desktop.photoDenseStatus(handle,id))}>Tạo sản phẩm</Button>
  </section>
- <section id={stagePrefix+"-products"}><h3>Xem và xuất sản phẩm</h3><label>Sản phẩm <select value={productId} onChange={e=>{setProductId(e.target.value);setView("none")}} disabled={busy}>{products.map((r,i)=><option key={r.job_id} value={r.job_id}>Sản phẩm {i+1} · EPSG:{r.epsg} · {r.points.toLocaleString("vi-VN")} điểm</option>)}</select></label>
+ <section id={stagePrefix+"-products"}><h3>Xem và xuất sản phẩm</h3><label>Sản phẩm <select value={productId} onChange={e=>{setProductId(e.target.value);setView("none")}} disabled={busy}>{products.map((r,i)=><option key={r.job_id} value={r.job_id}>Sản phẩm {i+1} · EPSG:{r.epsg} · {r.points.toLocaleString("vi-VN")} điểm{r.optimized_id?" · Tối ưu camera":""}</option>)}</select></label>
+ {currentProduct&&<p>Tham chiếu: {productSource(currentProduct)}</p>}
  <Button disabled={!productId} aria-pressed={view==="cloud"} onClick={()=>{setView("cloud");viewer.current?.showModal()}}>Đám mây điểm</Button><Button disabled={!productId} aria-pressed={view==="terrain"} onClick={()=>{setView("terrain");viewer.current?.showModal()}}>Địa hình 3D</Button>
  <dialog ref={viewer} className="studio-survey-dialog studio-product-dialog" aria-label="Xem sản phẩm Flycam" onClose={()=>setView("none")}>
  <header className="studio-survey-header"><strong>{view==="cloud"?"Đám mây điểm":"Địa hình 3D"}</strong><span>EPSG:{products.find(r=>r.job_id===productId)?.epsg??"—"}</span><button onClick={()=>viewer.current?.close()}>Đóng</button></header>
@@ -116,7 +135,8 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  <Button disabled={busy||!productId} onClick={()=>void run("Xuất DSM/DTM",async id=>{const r=await desktop.photoExportProducts(handle,id,productId,dtm,tiles);if(r)setNotice("Đã xuất "+r)})}>Xuất GeoTIFF / sản phẩm</Button><p>Xuất nhanh DSM/DTM GeoTIFF như trước; sản phẩm đo đạc COG, LAS/LAZ và đường đồng mức ở phần dưới. Mesh có texture chưa có export.</p>
  <PhotoProductsPanel handle={handle} productId={productId} busy={busy} run={run}/>
  </section>
- {productId&&<PhotoModelPanel handle={handle} productId={productId} blocked={busy} onBusy={setModelBusy}/>}
+ {productId&&(currentProduct?.optimized_id?<p>Mô hình 3D có texture hiện chỉ dựng từ sản phẩm của căn chỉnh GCP.</p>
+  :<PhotoModelPanel handle={handle} productId={productId} blocked={busy} onBusy={setModelBusy}/>)}
  {stage&&<div role="status">{stage} · {progress?<>{phases[progress.phase]??"Đang xử lý"}{progress.total>0&&<> <progress aria-label="Tiến độ xử lý" max={progress.total} value={progress.completed}/> {phases===SPARSE_PHASES&&progress.phase===1?`${(progress.completed/1024**2).toFixed(1)}/${(progress.total/1024**2).toFixed(1)} MiB`:`${progress.completed}/${progress.total}`}</>}</>:"Đang xử lý…"}<Button disabled={cancelling} onClick={()=>{if(request.current){setCancelling(true);void desktop.photoCancel(handle,request.current).catch(e=>{setCancelling(false);setError(explain(String(e)))})}}}>{cancelling?"Đang hủy…":"Hủy xử lý"}</Button></div>}
  {notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}
  </div>;
