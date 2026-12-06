@@ -2,6 +2,7 @@ import {WorkbenchAppearanceFields} from "@openvietgis/ui-react/preferences/appea
 import {WorkbenchAccountPopover} from "@openvietgis/ui-react/workbench/account";
 import {useUITheme} from "@openvietgis/ui-react/preferences/theme";
 import React,{useEffect,useRef,useState} from "react";
+import {uiConfirm} from "./ui-dialog";
 import {ApiClient,ApiError,loadCsrfToken,listIdentityLinks,type IdentityLink,type CurrentUser,type MyOrganization,type Project} from "@openvietgis/client-sdk";
 type Props={initialOpen?:boolean;client:ApiClient;user:CurrentUser;org?:MyOrganization;project?:Project;team:()=>void;developer?:()=>void;createOrg:()=>void;createProject:()=>void;deleteProject?:(()=>void)|undefined;deleteOrg?:(()=>void)|undefined;logout:()=>void;logoutEverywhere?:(()=>Promise<void>)|undefined;};
 const roles:Record<string,string>={owner:"Chủ sở hữu",admin:"Quản trị viên",member:"Thành viên",guest:"Khách"};
@@ -25,7 +26,7 @@ export function AccountMenu({initialOpen=false,client,user,org,project,team,deve
  useEffect(()=>{const click=(e:PointerEvent)=>{if(!ref.current?.contains(e.target as Node)){setOpen(false);setDetail(false)}};const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){setOpen(false);setDetail(false)}};document.addEventListener("pointerdown",click);document.addEventListener("keydown",key);return()=>{document.removeEventListener("pointerdown",click);document.removeEventListener("keydown",key)}},[]);
  const [everywhereError,setEverywhereError]=useState(""),[everywhereBusy,setEverywhereBusy]=useState(false);
  // The menu stays open until the server confirms, so a refusal is never silent.
- const signOutEverywhere=async()=>{if(!logoutEverywhere||!window.confirm("Đăng xuất khỏi mọi thiết bị? Mọi phiên OpenVietGIS của bạn sẽ bị thu hồi. Phiên tại nhà cung cấp danh tính không bị kết thúc."))return;setEverywhereBusy(true);setEverywhereError("");try{await logoutEverywhere()}catch(e){setEverywhereError(e instanceof ApiError&&e.status===404?"Máy chủ này chưa hỗ trợ đăng xuất mọi thiết bị.":"Chưa đăng xuất được mọi thiết bị. Vui lòng thử lại.")}finally{setEverywhereBusy(false)}};
+ const signOutEverywhere=async()=>{if(!logoutEverywhere||!(await uiConfirm("Đăng xuất khỏi mọi thiết bị? Mọi phiên OpenVietGIS của bạn sẽ bị thu hồi. Phiên tại nhà cung cấp danh tính không bị kết thúc.",{title:"Đăng xuất mọi thiết bị",okLabel:"Đăng xuất",danger:true})))return;setEverywhereBusy(true);setEverywhereError("");try{await logoutEverywhere()}catch(e){setEverywhereError(e instanceof ApiError&&e.status===404?"Máy chủ này chưa hỗ trợ đăng xuất mọi thiết bị.":"Chưa đăng xuất được mọi thiết bị. Vui lòng thử lại.")}finally{setEverywhereBusy(false)}};
  const theme=useUITheme(user.id);
  const avatarKey="ovg-avatar:v1:"+user.id, fileInput=useRef<HTMLInputElement>(null);const [avatar,setAvatar]=useState(()=>{try{const v=localStorage.getItem(avatarKey);return v?.startsWith("data:image/jpeg;base64,")?v:""}catch{return ""}}),[avatarMessage,setAvatarMessage]=useState(""),[avatarSynced,setAvatarSynced]=useState(false),[avatarBusy,setAvatarBusy]=useState(false);
  useEffect(()=>{let alive=true;client.request<{data_url:string|null}>("/me/avatar").then(r=>{if(!alive)return;if(r.data_url){setAvatar(r.data_url);setAvatarSynced(true);try{localStorage.removeItem(avatarKey)}catch{}}}).catch(()=>{});return()=>{alive=false}},[avatarKey,client]);

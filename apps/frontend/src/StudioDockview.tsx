@@ -1,6 +1,7 @@
 import {Checkbox} from "@openvietgis/ui-react/arco";
 import type {DockLayout} from "@openvietgis/ui-react/workbench/chrome-preferences";
 import {useEffect,useRef,useState,type ReactNode,type ComponentProps} from "react";
+import {uiConfirm} from "./ui-dialog";
 import {Workbench,layoutKey,saveLayout,persistableLayout,readLayout,restoreVisibleLayout,portableLayout,resetPresetInPlace,type PanelSpec,type Scope} from "@openvietgis/ui-react/workbench";
 import {WorkbenchSlots,useWorkbenchSlot,visiblePanelIds,registerPanelContributions} from "@openvietgis/ui-react/workbench/panel-slots";
 import {Button,Input,Select} from "@openvietgis/ui-react/arco";
@@ -89,9 +90,9 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
   else if(copy)try{localStorage.removeItem(target)}catch{/* storage unavailable */}
  };
  const rename=()=>{if(locked)return;const next=renameWorkspace(catalog,catalog.active,name);if(!next){setNotice("Tên không hợp lệ hoặc bị trùng.");return}if(commitCatalog(next))setName("")};
- const remove=()=>{
+ const remove=async()=>{
   if(locked||catalog.active===scope.workspace)return;
-  if(!window.confirm("Xóa bố cục đã lưu này? Dữ liệu dự án không bị xóa."))return;
+  if(!(await uiConfirm("Xóa bố cục đã lưu này? Dữ liệu dự án không bị xóa.",{title:"Xóa bố cục",okLabel:"Xóa",danger:true})))return;
   const next=deleteWorkspace(catalog,scope,catalog.active);
   if(next&&commitCatalog(next,true)){try{localStorage.removeItem(layoutKey(activeScope))}catch{/* orphaned presentation only */}}
  };
@@ -129,7 +130,7 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
    if(push){
     const raw=portableLayout(JSON.stringify({version:1,layout:persistableLayout(api)}),corePanels);
     if(!raw){setNotice("Chỉ đồng bộ bố cục Core, không chứa panel plugin.");return}
-    if(remote.revision>0&&!window.confirm("Thay thế bố cục đã lưu trên máy chủ?"))return;
+    if(remote.revision>0&&!(await uiConfirm("Thay thế bố cục đã lưu trên máy chủ?",{title:"Đồng bộ bố cục",okLabel:"Thay thế"})))return;
     await loadCsrfToken(apiClient);
     if(epoch!==operationEpoch.current||guard.current)return;
     await apiClient.request(path,{method:"PUT",body:JSON.stringify({revision:remote.revision,layout:JSON.parse(raw)})});

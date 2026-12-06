@@ -8,6 +8,7 @@ import {commitVerifiedEdit} from "../platform/web";
 import {serverReasons} from "../api-error-message";
 import {draftError,validXY,parseSketchPoints} from "@openvietgis/spatial-workspace/digitizing";
 import React,{useEffect,useRef,useState} from "react";
+import {uiConfirm} from "../ui-dialog";
 import * as ml from "../map-surface";
 import type {Geometry,Feature} from "geojson";
 import {ApiClient,ApiError,loadCsrfToken,type SpatialLayer} from "@openvietgis/client-sdk";
@@ -84,7 +85,7 @@ export function useAdvancedEditor(h:Host){
  const body:EditBody=pendingEdit.current?.operation_id===operation?pendingEdit.current:{operation_id:operation,base_content_revision:layer.source.content_revision,base_schema_revision:layer.source.schema_revision,summary,operations:structuredClone(operations),...(preventOverlap?{prevent_overlap:true}:{})};h.journal?.begin(layer.source_id,body.operation_id,body.base_content_revision,body.operations.length);pendingEdit.current=body;setLocked(true);const csrf=await loadCsrfToken(h.client);await commitVerifiedEdit(h.client,h.org,h.pid,layer.source_id,body,csrf);h.journal?.finish(layer.source_id,body.operation_id);pendingEdit.current=null;setLocked(false);geometryEdit.reset(null,null);bladeEdit.reset([],null);h.select("");h.refresh();h.notify("Đã lưu "+body.operations.length+" thay đổi qua changeset")}catch(e){if(e instanceof ApiError&&definitiveFirstRejection(e.status,locked)){h.journal?.finish(layer.source_id,operation);pendingEdit.current=null;setLocked(false);setOperation(uid())}report(e);throw e}})}
  function computePreview(){if(!layer)return;void h.action(async()=>{setFailure("");setPreview(null);try{const r=await h.client.request<{source_id:string;content_revision:string;geometries:Geometry[]}>(path+"/"+encodeURIComponent(layer.id)+"/geometry-preview",{method:"POST",body:JSON.stringify({action:mode,content_revision:layer.source.content_revision,schema_revision:layer.source.schema_revision,feature_ids:chosen.map(r=>r.feature.feature_id),blade:mode==="split"?blade:[]})});if(r.source_id!==layer.source_id||r.content_revision!==layer.source.content_revision||!Array.isArray(r.geometries)||(mode==="split"?r.geometries.length<2||r.geometries.length>16:r.geometries.length!==1)||r.geometries.some(g=>g.type!==layer.source.schema?.geometry_family||!!draftError(g)))throw Error("Phản hồi xem trước không khớp");setPreview(r.geometries);setConfirmed(false)}catch(e){report(e);throw e}})}
  const planned=useRef<Op[]|null>(null);useEffect(()=>{planned.current=null},[operation]);
- function saveSharedVertex(){
+ async function saveSharedVertex(){
   if(!layer||!draft||!chosen[0]||h.busy)return;
   const summary=sharedKind==="node"?"Chèn nút cạnh chung GIS":"Di chuyển đỉnh chung GIS";
   if(locked&&planned.current){submitOps(planned.current,summary);return}
@@ -97,7 +98,7 @@ export function useAdvancedEditor(h:Host){
    if(sharedKind==="node"&&!b)throw Error("Chọn đỉnh có cạnh kế tiếp.");
    const changes=sharedKind==="node"?sharedEdgeNodeChanges(features,chosen[0].feature.feature_id,a,b!):sharedVertexChanges(features,chosen[0].feature.feature_id,a,numericPoint);
    const ops=changes.map(x=>({op_type:"update" as const,feature_id:x.id,geometry:geom(x.geometry)}));
-   if(!window.confirm("Cập nhật "+ops.length+" đối tượng trong một changeset? "+(sharedKind==="node"?"Chèn trung điểm các cạnh trùng hai đầu, không tự cắt giao điểm.":"Di chuyển các đỉnh trùng chính xác.")))return;
+   if(!(await uiConfirm("Cập nhật "+ops.length+" đối tượng trong một changeset? "+(sharedKind==="node"?"Chèn trung điểm các cạnh trùng hai đầu, không tự cắt giao điểm.":"Di chuyển các đỉnh trùng chính xác."))))return;
    planned.current=ops;submitOps(ops,summary);
   }catch(e){report(e)}
  }
