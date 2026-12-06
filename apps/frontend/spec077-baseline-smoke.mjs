@@ -201,13 +201,10 @@ try{
  await d.getByRole("button",{name:"Tạo layer",exact:true}).click();await d.waitFor({state:"detached"});
  assert.equal(manual.geometry_family,"LineString");assert.deepEqual(errors,[]);
  console.log("PASS modal keyboard focus, Escape, reopen, create layer submit");
- if(await page.getByTestId("studio-dockview").count()){
-  const classicUrl=new URL(page.url());
-  classicUrl.searchParams.set("dockview","0");
-  await page.goto(classicUrl.href,{waitUntil:"domcontentloaded"});
-  await page.getByRole("button",{name:"Mở Workbench",exact:true}).waitFor();
-  await page.getByText(/200 đang hiển thị/).waitFor({timeout:30000});
-  assert.equal(await page.getByTestId("studio-dockview").count(),0);
-  console.log("PASS rollback to classic layout");
- }
+ // 2cf9370e removed the classic layout: an old ?dockview=0 link must still open the one Dockview Workbench.
+ const legacyUrl=new URL(page.url());legacyUrl.searchParams.set("dockview","0");
+ await page.goto(legacyUrl.href,{waitUntil:"domcontentloaded"});
+ await page.getByText(/200 đang hiển thị/).waitFor({timeout:30000});
+ await page.getByTestId("studio-dockview").waitFor();
+ console.log("PASS legacy dockview=0 link opens the Dockview Workbench");
 }finally{await browser.close()}
