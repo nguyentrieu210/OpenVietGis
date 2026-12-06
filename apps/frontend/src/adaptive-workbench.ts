@@ -14,11 +14,11 @@ export const workAreas:readonly {id:WorkArea;label:string;caption:string}[]=[
  {id:"ai",label:"AI",caption:"AI Copilot"},
 ];
 const groups:Record<Exclude<MapArea,"gis">,readonly string[]>={
- flycam:["OPEN","ADD","IMPORT","GEOREF","RASTER","RGB","RASTERCALC","RASTERCLIP","MOSAIC","RESAMPLE","NDVI","NDWI","NDBI","CHANGE","SENTINEL","TERRAIN","SLOPE","ASPECT","HILLSHADE","CONTOUR","ZONAL","TOOLBOX","JOBS","EXPORT"],
- data:["OPEN","SAVE","ADD","NEWLAYER","LA","LAYER","ATTR","ATTR_EDIT","ATTR_FORM","QUERY","SCHEMA","CALC","JOIN","SPATIALJOIN","STATS","BULK","IMPORT","EXPORT","CRS","WMS","HISTORY","RELOAD"],
- layout:["OPEN","SAVE","VIEW","LAYOUT","PRINTCLASSIC","EXPORT","STYLE","LABEL","CRS"],
- plugin:["OPEN","PLUGIN","OPS","REVIEW","FIELD"],
- ai:["OPEN","WORKSPACE","TOOLBOX","QUERY","MODELER","JOBS"],
+ flycam:["OPEN","LAYERS","ADD","IMPORT","GEOREF","RASTER","RGB","RASTERCALC","RASTERCLIP","MOSAIC","RESAMPLE","NDVI","NDWI","NDBI","CHANGE","SENTINEL","TERRAIN","SLOPE","ASPECT","HILLSHADE","CONTOUR","ZONAL","TOOLBOX","ATTR","JOBS","EXPORT"],
+ data:["OPEN","LAYERS","SAVE","ADD","NEWLAYER","LA","LAYER","ATTR","ATTR_EDIT","ATTR_FORM","QUERY","SCHEMA","CALC","JOIN","SPATIALJOIN","STATS","BULK","IMPORT","EXPORT","CRS","WMS","HISTORY","RELOAD","TOOLBOX"],
+ layout:["OPEN","LAYERS","SAVE","VIEW","LAYOUT","PRINTCLASSIC","EXPORT","STYLE","LABEL","CRS"],
+ plugin:["OPEN","LAYERS","PLUGIN","OPS","REVIEW","FIELD"],
+ ai:["OPEN","LAYERS","WORKSPACE","TOOLBOX","ATTR","QUERY","MODELER","JOBS"],
 };
 export function areaHasCommand(area:MapArea,command:{alias:string;pluginMenu?:unknown}){
  return area==="gis"||groups[area].includes(command.alias)||(area==="plugin"&&!!command.pluginMenu);

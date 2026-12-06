@@ -48,8 +48,8 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
  const dynamic=studioDockPanels(contribution);
  // Wave 20: one registry, sized for the work area; each area keeps its own saved layout.
  const panels=areaPanels([...corePanels,...dynamic.map(p=>p.spec)],area);
- const areaRef=useRef(area);areaRef.current=area;
- const areaKey=(id:string)=>layoutKey({...scope,workspace:areaWorkspace(id,areaRef.current)});
+ const shownArea=useRef(area);
+ const areaKey=(id:string,a=shownArea.current)=>layoutKey({...scope,workspace:areaWorkspace(id,a)});
  const panelsRef=useRef(panels);panelsRef.current=panels;
  const content=new Map<string,ReactNode>(Object.entries(slots));
  for(const p of dynamic)content.set(p.spec.id,p.content);
@@ -63,18 +63,18 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
  useEffect(()=>()=>{operationEpoch.current++},[]);
  const applyWorkspace=(id:string,a=api)=>{
   if(!a)return false;layoutApplying.current=true;
-  try{const layout=readLayout(localStorage,areaKey(id),panelsRef.current);if(layout)restoreVisibleLayout(a,layout,visible);else{resetPresetInPlace(a,panelsRef.current,"map",visible);const open=AREA_LAYOUTS[areaRef.current??"gis"]?.open;if(open?.length)onAreaDefaults?.(open)}return true}
+  try{const layout=readLayout(localStorage,areaKey(id),panelsRef.current);if(layout)restoreVisibleLayout(a,layout,visible);else{resetPresetInPlace(a,panelsRef.current,"map",visible);a.fromJSON(a.toJSON(),{reuseExistingPanels:true});const open=AREA_LAYOUTS[shownArea.current??"gis"]?.open;if(open?.length)onAreaDefaults?.(open)}return true}
   catch{resetPresetInPlace(a,panelsRef.current,"map",visible);setNotice("Bố cục cũ không tương thích; đã khôi phục bố cục an toàn.");return false}
   finally{queueMicrotask(()=>{layoutApplying.current=false})}
  };
- const readyApi=(a:Api)=>{setApi(a);if(catalog.active!==scope.workspace||areaWorkspace(catalog.active,area)!==catalog.active)applyWorkspace(catalog.active,a)};
+ const readyApi=(a:Api)=>{setApi(a);shownArea.current=area;if(catalog.active!==scope.workspace||areaWorkspace(catalog.active,area)!==catalog.active)applyWorkspace(catalog.active,a)};
  // Switching work area swaps to that area's layout (or its default) without remounting map, scene or drafts.
- const shownArea=useRef(area);
  useEffect(()=>{
   if(!api||locked||shownArea.current===area)return;
+  if(api.getPopouts().length||api.groups.some(g=>!g.api.isVisible)){setNotice("Hiện tất cả nhóm và gắn lại cửa sổ trước khi đổi khu làm việc; bố cục khu hiện tại được giữ nguyên.");return}
   // Keep the area being left exactly as the user arranged it before showing the next one.
-  if(!api.getPopouts().length&&!api.groups.some(g=>!g.api.isVisible))try{saveLayout(localStorage,layoutKey({...scope,workspace:areaWorkspace(catalog.active,shownArea.current)}),persistableLayout(api),panelsRef.current)}catch{/* optional presentation storage */}
-  shownArea.current=area;applyWorkspace(catalog.active);
+  try{saveLayout(localStorage,areaKey(catalog.active),persistableLayout(api),panelsRef.current)}catch{/* optional presentation storage */}
+  shownArea.current=area;setNotice("");applyWorkspace(catalog.active);
  },[api,area,locked]);
  const saveSettledLayout=(a:Api)=>{if(layoutApplying.current||a.getPopouts().length||a.groups.some(g=>!g.api.isVisible))return;try{saveLayout(localStorage,areaKey(catalog.active),persistableLayout(a),panelsRef.current)}catch{/* optional presentation storage */}};
  const commitCatalog=(next:WorkspaceCatalog,apply=false)=>{
@@ -95,7 +95,7 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
   const next=addWorkspace(catalog,id,name);
   if(!next){setNotice("Tên không hợp lệ, bị trùng hoặc đã đủ 20 bố cục.");return}
   if(!flush()){setNotice("Không lưu được bố cục hiện tại.");return}
-  const target=layoutKey({...scope,workspace:id});
+  const target=areaKey(id);
   if(copy&&!saveLayout(localStorage,target,persistableLayout(api!),panels)){setNotice("Không sao chép được bố cục.");return}
   if(commitCatalog(next,true))setName("");
   else if(copy)try{localStorage.removeItem(target)}catch{/* storage unavailable */}
@@ -105,7 +105,7 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
   if(locked||catalog.active===scope.workspace)return;
   if(!(await uiConfirm("Xóa bố cục đã lưu này? Dữ liệu dự án không bị xóa.",{title:"Xóa bố cục",okLabel:"Xóa",danger:true})))return;
   const next=deleteWorkspace(catalog,scope,catalog.active);
-  if(next&&commitCatalog(next,true)){try{localStorage.removeItem(layoutKey(activeScope))}catch{/* orphaned presentation only */}}
+  if(next&&commitCatalog(next,true)){try{for(const a of [undefined,...Object.keys(AREA_LAYOUTS)] as (MapArea|undefined)[])localStorage.removeItem(areaKey(activeScope.workspace,a))}catch{/* orphaned presentation only */}}
  };
  const exportFile=()=>{
   if(locked||!api||!flush())return;
@@ -124,7 +124,7 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
    const id="ws-"+crypto.randomUUID().replaceAll("-","");
    const next=addWorkspace(catalog,id,name.trim()||"Bố cục nhập "+(catalog.entries.length+1));
    if(!next||!flush()){setNotice("Không thể tạo bố cục nhập. Kiểm tra tên và bộ nhớ.");return}
-   const target=layoutKey({...scope,workspace:id});
+   const target=areaKey(id);
    localStorage.setItem(target,raw);
    if(!commitCatalog(next,true))localStorage.removeItem(target);
   }catch{setNotice("Không đọc hoặc lưu được tệp bố cục.")}
@@ -153,7 +153,7 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
     const id="ws-"+crypto.randomUUID().replaceAll("-","");
     const next=addWorkspace(catalog,id,name.trim()||"Bố cục máy chủ "+(catalog.entries.length+1));
     if(!next||!flush()){setNotice("Không thể tạo bản sao cục bộ.");return}
-    const target=layoutKey({...scope,workspace:id});
+    const target=areaKey(id);
     localStorage.setItem(target,raw);
     if(!commitCatalog(next,true))localStorage.removeItem(target);
    }

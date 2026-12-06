@@ -19,7 +19,7 @@ export default function UnifiedDockview({locked,focusPanel,...slots}:Slots&{lock
  // A stable device-local presentation scope keeps the authoritative renderer
  // mounted while the parent opens and closes project handles.
  const [api,setApi]=useState<Parameters<NonNullable<ComponentProps<typeof Workbench>["onReady"]>>[0]>();
- useEffect(()=>{if(!api||!focusPanel)return;api.getPanel(focusPanel)?.api.setActive();const added=api.onDidAddPanel(p=>{if(p.id===focusPanel)p.api.setActive()});return ()=>added.dispose()},[api,focusPanel]);
+ useEffect(()=>{if(!api)return;const focus=focusPanel??"map";api.getPanel(focus)?.api.setActive();const added=api.onDidAddPanel(p=>{if(p.id===focus)p.api.setActive()});return ()=>added.dispose()},[api,focusPanel]);
  const content=new Map<string,ReactNode>(Object.entries(slots)),visible=visiblePanelIds(panels,content);
  return <WorkbenchSlots content={content}><div className="ovg-desktop-dockview" data-testid="unified-dockview"><Workbench scope={{account:"local-device",project:"unified",workspace:"desktop-acid"}} panels={panels} preset="map" locale="vi" managed onReady={setApi} locked={locked} visiblePanels={visible}><DesktopDisplayControl locked={locked}/></Workbench></div></WorkbenchSlots>
 }
