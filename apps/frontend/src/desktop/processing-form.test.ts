@@ -54,6 +54,19 @@ describe("SPEC 088 GeoPackage processing through the shared registry", () => {
     }
     expect(validateProcessingRequest(processingRequest("reproject", refs(1), refs(1, "m"), "R", ""), gpkg("reproject"))).toContain("không nhận");
   });
+  it("SPEC 101 Reproject: a target CRS and one layer, whole or selected", () => {
+    const whole = processingRequest("reproject", refs(3), [], "Lớp mặc định (EPSG:5897)", "", "", {target_srid: "5897"}, "root");
+    expect(whole).toEqual({operation: "reproject", left: [], right: [], distance: null, name: "Lớp mặc định (EPSG:5897)", parameters: {target_srid: 5897}, layer: "root"});
+    expect(validateProcessingRequest(whole, gpkg("reproject"))).toBeNull();
+    // UTM 48N/49N are Desktop layer CRSs; a CRS outside the exchange set is not.
+    expect(validateProcessingRequest(processingRequest("reproject", refs(2), [], "R", "", "", {target_srid: "32648"}), gpkg("reproject"))).toBeNull();
+    expect(validateProcessingRequest(processingRequest("reproject", refs(2), [], "R", "", "", {target_srid: "2154"}), gpkg("reproject"))).toBe("Chọn CRS đích.");
+    expect(validateProcessingRequest(processingRequest("reproject", refs(2), [], "R", ""), gpkg("reproject"))).toBe("Chọn CRS đích.");
+    expect(validateProcessingRequest(processingRequest("reproject", [...refs(1), ...refs(1, "other")], [], "R", "", "", {target_srid: "5897"}), gpkg("reproject"))).toContain("một lớp");
+    // Whole layers are not bound by the 128-feature set and belong to Reproject only.
+    expect(validateProcessingRequest({...whole, left: refs(129)}, gpkg("reproject"))).toContain("Chỉ Reproject");
+    expect(validateProcessingRequest({...processingRequest("buffer", [], [], "R", "5"), layer: "root"}, gpkg("buffer"))).toContain("Chỉ Reproject");
+  });
   it("sends a dissolve field only to hosts that advertise it", () => {
     const withField = processingRequest("dissolve", refs(2), [], "R", "", " zone ");
     expect(withField.field).toBe("zone");

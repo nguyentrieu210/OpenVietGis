@@ -253,13 +253,14 @@ async fn desktop_export(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,for
     let app=window.app_handle().clone();
     run(window,host.inner().clone(),move|h|{
         h.generation(handle)?;
-        let (label,ext)=match format.as_str(){"gpkg"=>("GeoPackage snapshot","gpkg"),"gpkg_layer"=>("GeoPackage feature layer","gpkg"),"geojson"=>("GeoJSON","geojson"),_=>return Err("UNSUPPORTED_FORMAT")};
+        let (label,ext)=match format.as_str(){"gpkg"=>("GeoPackage snapshot","gpkg"),"gpkg_layer"=>("GeoPackage feature layer","gpkg"),"geojson"=>("GeoJSON","geojson"),"shp"=>("Shapefile (ZIP)","zip"),_=>return Err("UNSUPPORTED_FORMAT")};
         let Some(file)=app.dialog().file().add_filter(label,&[ext]).set_file_name(format!("workspace.{ext}")).blocking_save_file() else{return Ok(false)};
         let path=file.into_path().map_err(|_|"INVALID_STORAGE")?;
         if path.extension().and_then(|x|x.to_str())!=Some(ext){return Err("UNSUPPORTED_FORMAT")}
         match format.as_str(){
             "gpkg_layer"=>h.export_feature_layer(handle,&path)?,
             "gpkg"=>h.snapshot(handle,&path)?,
+            "shp"=>h.export_shapefile(handle,&path)?,
             _=>h.export_geojson(handle,&path)?,
         }
         Ok(true)
@@ -545,6 +546,12 @@ fn desktop_processing_registry(window:WebviewWindow)->Reply<Value>{
 async fn desktop_process(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,request:local_processing::Request,publish:bool,request_id:Uuid)->Reply<Value>{
     trusted(&window)?;
     let read=ReadPermit::acquire(request_id)?;
+    if request.operation==ovg_mobile_engine::AlgorithmId::Reproject{
+        // SPEC 101 FR-009: whole layers stream page by page; progress is keyed by the request id.
+        let w=window.clone();
+        let progress=move|done:u64,total:u64|{let _=w.emit("desktop-processing-progress",serde_json::json!({"request_id":request_id,"done":done,"total":total}));};
+        return run(window,host.inner().clone(),move|h|Ok(h.reproject(handle,&request,publish,&read.token.flag,&progress))).await?;
+    }
     run(window,host.inner().clone(),move|h|h.process(handle,request,publish,&read.token.flag)).await
 }
 fn main(){

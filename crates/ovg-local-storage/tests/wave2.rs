@@ -35,7 +35,7 @@ fn csv_vn2000_zone_rows_store_national_epsg_6960_wgs84(){
  for (name,lon,lat) in [("namdinh",106.17187428093455,20.419008019951377),("danang",108.20182126886334,16.0489763454226)]{
   let f=out["features"].as_array().unwrap().iter().find(|f|f["properties"]["name"]==name).unwrap();
   let c=&f["geometry"]["coordinates"];
-  let metres=((c[0].as_f64().unwrap()-lon)*111_320.0*lat.to_radians().cos()).hypot((c[1].as_f64().unwrap()-lat)*110_574.0);
+  let metres=((c[0].as_f64().unwrap()-lon)*111_320.0*f64::to_radians(lat).cos()).hypot((c[1].as_f64().unwrap()-lat)*110_574.0);
   assert!(metres<=0.01,"{name}: {metres}");
  }
  drop(db);std::fs::remove_dir_all(dir).unwrap();

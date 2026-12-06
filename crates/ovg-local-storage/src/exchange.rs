@@ -196,11 +196,16 @@ impl LocalStore {
             tx.pragma_update(None, "application_id", APP_ID)?;
             tx.pragma_update(None, "user_version", VERSION)?;
             tx.execute_batch(GPKG_CORE)?;
+            // Geometry blobs, bounds and SRS stay in the layer CRS (SPEC 101 FR-010).
+            crate::register_srs(&tx, self.srid)?;
             tx.execute_batch(&format!("CREATE TABLE features({})", definitions.join(",")))?;
-            tx.execute("INSERT INTO gpkg_contents(table_name,data_type,srs_id) VALUES ('features','features',4326)", [])?;
             tx.execute(
-                "INSERT INTO gpkg_geometry_columns VALUES ('features',?1,'GEOMETRY',4326,0,0)",
-                [&geom],
+                "INSERT INTO gpkg_contents(table_name,data_type,srs_id) VALUES ('features','features',?1)",
+                [self.srid],
+            )?;
+            tx.execute(
+                "INSERT INTO gpkg_geometry_columns VALUES ('features',?1,'GEOMETRY',?2,0,0)",
+                rusqlite::params![&geom, self.srid],
             )?;
             let placeholders = vec!["?"; definitions.len()].join(",");
             {

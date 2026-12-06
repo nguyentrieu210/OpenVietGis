@@ -10,7 +10,7 @@ permissions:
 jobs:
   native:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
@@ -39,6 +39,24 @@ jobs:
           done
           cp "crates/${{ matrix.crate }}/Cargo.lock" "$RUNNER_TEMP/w1/"
           git rev-parse HEAD > "$RUNNER_TEMP/w1/commit.txt"
+      # SPEC 101 SC-009 / FR-012: the release before SPEC 101 itself opens a VN-2000 layer file
+      # written by this build and must refuse it without changing it.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.crate == 'ovg-local-storage'
+        with:
+          ref: 53b6f4218a64703caa8a80327200f84941a0834a
+          path: pre101
+          persist-credentials: false
+      - name: SPEC 101 SC-009 previous release refuses a VN-2000 layer file
+        if: matrix.crate == 'ovg-local-storage'
+        env:
+          OVG_SC009_FIXTURE: ${{ runner.temp }}/sc009/vn2000.gpkg
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/sc009"
+          cargo +1.100.1 test --manifest-path crates/ovg-local-storage/Cargo.toml --test crs write_vn2000_fixture -- --ignored --exact
+          cp crates/ovg-local-storage/tests/pre101/sc009.rs pre101/crates/ovg-local-storage/tests/sc009.rs
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/crates/ovg-local-storage/target" cargo +1.100.1 test --manifest-path pre101/crates/ovg-local-storage/Cargo.toml --test sc009
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

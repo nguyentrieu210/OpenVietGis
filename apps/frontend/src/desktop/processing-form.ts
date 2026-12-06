@@ -1,5 +1,6 @@
 import type {ProcessingCapability, ProcessingRef, ProcessingRequest, ProcessingOp} from "../platform/desktop";
 import {analysisParameters, analysisTool, paramHint, type AnalysisAlgorithm} from "../workbenches/features/platform/processing-request";
+import {EXCHANGE_CRS} from "../crs-display";
 
 const requiresRight = new Set<ProcessingOp>(["clip", "intersect", "intersection", "difference", "union", "spatial_join"]);
 const forbidsRight = new Set<ProcessingOp>(["buffer", "dissolve", "reproject"]);
@@ -20,7 +21,14 @@ export function processingRequest(
   distance: string,
   field = "",
   values: Record<string, string> = {},
+  wholeLayer?: string,
 ): ProcessingRequest {
+  if (operation === "reproject") {
+    // SPEC 101: target_srid only; a whole layer replaces set A.
+    const target = values.target_srid?.trim();
+    return {operation, left: wholeLayer ? [] : left, right, distance: null, name: name.trim(),
+      ...(target ? {parameters: {target_srid: Number(target)}} : {}), ...(wholeLayer ? {layer: wholeLayer} : {})};
+  }
   const tool = analysisTool(operation);
   // Same conversion as the Web workbench: text values are exact, numbers and field ids trimmed.
   const parameters = tool && Object.fromEntries(tool.params.flatMap(p => {
@@ -60,7 +68,10 @@ export function validateProcessingRequest(request: ProcessingRequest, capability
     return "Tên lớp kết quả phải có từ 1 đến 256 ký tự.";
   }
   const max = maxProcessingFeatures(capability);
-  if (!request.left.length || request.left.length > max || request.right.length > max) {
+  if (request.layer !== undefined && (request.operation !== "reproject" || request.left.length || !request.layer)) {
+    return "Chỉ Reproject nhận cả lớp làm tập A.";
+  }
+  if ((!request.left.length && !request.layer) || request.left.length > max || request.right.length > max) {
     return `Chọn từ 1 đến ${max} đối tượng A và tối đa ${max} đối tượng B.`;
   }
   if (hasRepeatedFeatures(request.left) || hasRepeatedFeatures(request.right)) {
@@ -82,6 +93,11 @@ export function validateProcessingRequest(request: ProcessingRequest, capability
   }
   if (request.field !== undefined && !supportsGroupField(capability)) {
     return "Thuật toán này không nhận trường nhóm.";
+  }
+  if (request.operation === "reproject") {
+    if (new Set(request.left.map(row => row.layer)).size > 1) return "Reproject nhận đối tượng của một lớp.";
+    const target = request.parameters?.target_srid;
+    return Object.keys(request.parameters ?? {}).length === 1 && EXCHANGE_CRS.some(c => c.code === target) ? null : "Chọn CRS đích.";
   }
   if (!tool) {
     return request.parameters === undefined ? null : "Thuật toán này không nhận tham số phân tích.";
