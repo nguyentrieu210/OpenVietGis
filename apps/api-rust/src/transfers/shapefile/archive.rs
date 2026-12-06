@@ -13,15 +13,13 @@ pub(crate) const PROFILE: ovg_formats::Limits = ovg_formats::Limits {
 
 impl From<ovg_formats::Error> for InputError {
     fn from(e: ovg_formats::Error) -> Self {
-        let error = if e.limit {
+        let mut error = if e.limit {
             Self::limit(e.code, e.message)
         } else {
             Self::invalid(e.code, e.message)
         };
-        Self {
-            record: e.record,
-            ..error
-        }
+        error.record = e.record;
+        error
     }
 }
 
