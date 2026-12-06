@@ -1,14 +1,20 @@
-import type {ReactNode,Ref,ButtonHTMLAttributes} from "react";
+import {useState,type ReactNode,type Ref,type ButtonHTMLAttributes,type KeyboardEvent} from "react";
+import {IconMore} from "../arco-icons";
 import "./frame.css";
 import "./chrome-theme.css";
 export type WorkbenchFrameProps={
  as?:"div"|"main";className:string;brand:ReactNode;project:ReactNode;tools?:ReactNode;
  storage:ReactNode;actions?:ReactNode;children:ReactNode;adaptive?:boolean;compactHeader?:boolean;
- rail?:ReactNode;railFallback?:ReactNode;railHostRef?:Ref<HTMLDivElement>;
+ rail?:ReactNode;railFallback?:ReactNode;railHostRef?:Ref<HTMLDivElement>;toolsLabel?:string;
 };
 /** Shared shell; no GIS state, router, API or renderer ownership. */
-export function WorkbenchFrame({as:Root="div",className,brand,project,tools,storage,actions,children,adaptive=false,compactHeader=false,rail,railFallback,railHostRef}:WorkbenchFrameProps){
- const header=<header className="top ovg-project-header" data-header-layout={compactHeader?"compact":undefined}>{brand}{project}{storage}<div id="ovg-workspace-topbar">{tools}</div><div className="top-right">{!adaptive&&actions}</div></header>;
+export function WorkbenchFrame({as:Root="div",className,brand,project,tools,storage,actions,children,adaptive=false,compactHeader=false,rail,railFallback,railHostRef,toolsLabel="Công cụ"}:WorkbenchFrameProps){
+ const [toolsOpen,setToolsOpen]=useState(false);
+ // Phone width (CSS-gated): the same tool nodes open under a disclosure instead of wrapping the header; nothing is duplicated or remounted.
+ const collapsible=adaptive&&compactHeader&&tools!=null;
+ const toggle=collapsible?<WorkbenchHeaderAction className="ovg-header-tools-toggle" label={toolsLabel} icon={<IconMore/>} aria-expanded={toolsOpen} aria-controls="ovg-workspace-topbar" onClick={()=>setToolsOpen(v=>!v)}/>:null;
+ const closeTools=collapsible?(e:KeyboardEvent<HTMLDivElement>)=>{if(e.key!=="Escape"||!toolsOpen||e.defaultPrevented)return;setToolsOpen(false);e.currentTarget.parentElement?.querySelector<HTMLElement>(".ovg-header-tools-toggle")?.focus()}:undefined;
+ const header=<header className="top ovg-project-header" data-header-layout={compactHeader?"compact":undefined}>{brand}{project}{storage}{toggle}<div id="ovg-workspace-topbar" data-open={collapsible&&toolsOpen?"":undefined} onKeyDown={closeTools}>{tools}</div><div className="top-right">{!adaptive&&actions}</div></header>;
  if(!adaptive)return <Root className={className+" ovg-workbench-frame"}>{header}{children}</Root>;
  return <Root className={className+" ovg-workbench-frame ovg-adaptive-frame"}>
   <aside className="ovg-activity-host">

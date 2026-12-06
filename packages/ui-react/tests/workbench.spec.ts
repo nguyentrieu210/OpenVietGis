@@ -280,3 +280,20 @@ test('preferred tool tabs keep the map usable without remounting the renderer',a
  await expect(map).toHaveAttribute('data-mount',mount!);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 });
+
+test('phone-width header stays one row and opens the same tools under a disclosure',async({page})=>{
+ await page.setViewportSize({width:390,height:800});await page.goto('/?frame');
+ const header=page.locator('header.ovg-project-header'),toggle=page.getByRole('button',{name:'Công cụ',exact:true}),tool=page.getByRole('button',{name:'Công việc 3',exact:true});
+ await expect(toggle).toHaveAttribute('aria-expanded','false');await expect(tool).toBeHidden();
+ const closed=(await header.boundingBox())!.height;expect(closed).toBeLessThan(60);
+ await toggle.click();await expect(toggle).toHaveAttribute('aria-expanded','true');
+ await tool.click();await expect(page.getByTestId('frame-event')).toHaveText('tool 3');
+ expect((await header.boundingBox())!.height).toBe(closed);
+ await page.getByRole('button',{name:'Phím tắt'}).click();
+ const inline=page.getByRole('button',{name:'Tắt phím tắt'});
+ expect(await inline.evaluate(e=>{const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return e===hit||e.contains(hit)})).toBe(true);
+ await tool.focus();await page.keyboard.press('Escape');
+ await expect(toggle).toHaveAttribute('aria-expanded','false');await expect(toggle).toBeFocused();await expect(tool).toBeHidden();
+ await page.setViewportSize({width:1280,height:800});
+ await expect(toggle).toBeHidden();await expect(tool).toBeVisible();
+});
