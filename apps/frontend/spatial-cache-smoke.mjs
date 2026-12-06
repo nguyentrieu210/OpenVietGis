@@ -49,7 +49,8 @@ try{
  assert.equal(fullReads,cold,"F5 with matching revisions must not read features");
  await page.getByRole("button",{name:"Xem hiệu năng GIS"}).click();
  await page.getByText("Hiệu năng GIS · phiên hiện tại",{exact:true}).waitFor();
- await page.getByText(/0 trang API · 2 cache hit/).waitFor();
+ // 1862bc9f (spec 066 T024) shows cache hits/total instead of "N cache hit".
+ await page.getByText(/0 trang API · cache 2\/2 /).waitFor();
  await page.getByRole("button",{name:"Đóng",exact:true}).last().click();
 
  updated=true;
