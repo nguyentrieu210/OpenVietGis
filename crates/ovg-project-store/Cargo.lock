@@ -735,6 +735,7 @@ dependencies = [
  "miniz_oxide",
  "ovg-core",
  "ovg-spatial",
+ "ovg-terrain",
  "rayon",
  "serde",
  "serde_json",
@@ -787,6 +788,10 @@ dependencies = [
  "tokio",
  "uuid",
 ]
+
+[[package]]
+name = "ovg-terrain"
+version = "0.2.0"
 
 [[package]]
 name = "pin-project-lite"
