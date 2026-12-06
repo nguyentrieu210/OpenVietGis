@@ -39,7 +39,7 @@ export function PointCloudTools({analysis,hasPoints}:{analysis:Scene3dAnalysis;h
  const ends=(a:GeoPoint,b:GeoPoint):[GeoPoint,GeoPoint]=>[{...a,height:a.height+Number(observer)},{...b,height:b.height+Number(target)}];
  useEffect(()=>{
   const lines:SketchLine[]=[];
-  if(tool==="sight"&&sight&&picks.length===2){const [a,b]=ends(picks[0]!,picks[1]!),o=sight.obstruction;lines.push(...(o?[{points:[a,o],color:"#16a34a"},{points:[o,b],color:"#dc2626"}]:[{points:[a,b],color:"#16a34a"}]))}
+  if(tool==="sight"&&sight&&picks.length===2){const [a,b]=ends(picks[0]!,picks[1]!),o=sight.obstruction;lines.push(...(o?[{points:[a,o],color:"#16a34a"},{points:[o,b],color:"#dc2626"}]:[{points:[a,b],color:sight.visible?"#16a34a":"#9ca3af"}]))}
   else if(tool&&picks.length)lines.push({points:picks,color:"#f59e0b",closed:tool==="area"&&picks.length>2});
   try{analysis.showSketch(lines)}catch(e){setMessage(errorText(e))}
  },[analysis,tool,picks,sight]);
@@ -94,7 +94,7 @@ export function PointCloudTools({analysis,hasPoints}:{analysis:Scene3dAnalysis;h
      <button type="button" disabled={!section.rows.length} onClick={download}>Tải CSV</button><button type="button" disabled={!section.rows.length} onClick={()=>void copy()}>Sao chép CSV</button></>}</>}
    {tool==="sight"&&<><label>Chiều cao người quan sát (m)<input type="number" min={0} max={500} step={0.1} value={observer} onChange={e=>{setObserver(e.target.value);setSight(null)}}/></label><label>Chiều cao mục tiêu (m)<input type="number" min={0} max={500} step={0.1} value={target} onChange={e=>{setTarget(e.target.value);setSight(null)}}/></label>
     <button type="button" disabled={picks.length!==2} onClick={runSight}>Kiểm tra tầm nhìn</button>
-    {sight&&<p role="status">{sight.visible?"Nhìn thấy":"Bị che tại "+metres(sight.distance*(sight.fraction??0))+" từ A"} · {metres(sight.distance)} · {sight.samples} mẫu. Xét địa hình, mô hình và 3D Tiles đang tải; không xét đám mây điểm.</p>}</>}
+    {sight&&<p role="status">{sight.visible===null?"Không xác định được":sight.visible?"Nhìn thấy":"Bị che tại "+metres(sight.distance*(sight.fraction??0))+" từ A"} · {metres(sight.distance)} · {sight.samples} mẫu{sight.unknown?`, ${sight.unknown} mẫu không lấy được độ cao (cảnh chưa tải xong hoặc không hỗ trợ lấy mẫu độ cao)`:""}. Xét địa hình, mô hình và 3D Tiles đang tải; không xét đám mây điểm.</p>}</>}
   </details>
   <details><summary>Mặt trời và bóng đổ</summary>
    <label>Thời điểm (giờ máy)<input type="datetime-local" value={sunTime} onChange={e=>{setSunTime(e.target.value);if(sunOn&&e.target.value)try{analysis.setSun(new Date(e.target.value))}catch{setMessage("Thời điểm không hợp lệ.")}}}/></label>

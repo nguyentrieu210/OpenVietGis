@@ -8,7 +8,7 @@ import type {SelectableTileEngine} from "./tiles3d";
 import type {PlacedModel} from "./mesh-layer";
 import {checkSceneBudget} from "./mesh-picking";
 import {geographic3857,terrainTriangles,type TerrainGrid} from "./terrain";
-import {asprsClass,filterPoints,validateDisplay,type GeoPoint,type PointColorMode,type PointDisplay,type Scene3dAnalysis} from "./point-analysis";
+import {asprsClass,filterPoints,sunSwitch,validateDisplay,type GeoPoint,type PointColorMode,type PointDisplay,type Scene3dAnalysis} from "./point-analysis";
 
 type C=typeof Cesium;
 type Pick={kind:"footprint"|"model"|"terrain";id:string};
@@ -86,6 +86,8 @@ function createAnalysis(c:C,widget:Cesium.CesiumWidget,cloud:CloudHooks=noCloud)
  const sketch:Cesium.Entity[]=[],T=c.ScreenSpaceEventType.LEFT_CLICK;
  let picking:((p:GeoPoint)=>void)|null=null,previous:unknown;
  const live=()=>!widget.isDestroyed();
+ const sun=sunSwitch(()=>({shadows:widget.scene.shadowMap.enabled,lighting:widget.scene.globe.enableLighting,time:widget.clock.currentTime.clone()}),
+  s=>{widget.scene.shadowMap.enabled=s.shadows;widget.scene.globe.enableLighting=s.lighting;widget.clock.currentTime=s.time});
  const geo=(p:Cesium.Cartesian3|undefined):GeoPoint|undefined=>{const g=p&&c.Cartographic.fromCartesian(p);return g?{longitude:c.Math.toDegrees(g.longitude),latitude:c.Math.toDegrees(g.latitude),height:g.height}:undefined};
  // Real point position first, then the depth buffer, then the ellipsoid.
  const pick=(at:Cesium.Cartesian2)=>{
@@ -123,8 +125,9 @@ function createAnalysis(c:C,widget:Cesium.CesiumWidget,cloud:CloudHooks=noCloud)
   setSun(date){
    if(!live())return;const scene=widget.scene;
    if(date&&!Number.isFinite(date.getTime()))throw Error("Invalid sun time");
-   if(date)widget.clock.currentTime=c.JulianDate.fromDate(date);
-   scene.shadowMap.enabled=!!date;scene.globe.enableLighting=!!date;scene.requestRender();
+   if(!sun(!!date))return;
+   if(date){widget.clock.currentTime=c.JulianDate.fromDate(date);scene.shadowMap.enabled=true;scene.globe.enableLighting=true}
+   scene.requestRender();
   },
  };
 }
