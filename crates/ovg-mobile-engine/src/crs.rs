@@ -30,6 +30,8 @@ pub fn transform_wkb(wkb:&[u8],source:u32,target:u32)->Result<Vec<u8>,Error>{
 fn parse(wkb:&[u8])->Result<geo::Geometry<f64>,Error>{
  Ok(ovg_spatial::parse_xy_wkb(wkb,&ovg_spatial::ValidationLimits::default()).map_err(|_|Error::InvalidBatch)?.geometry)
 }
+/// `g` from `source` to `target` on the national route, vertex by vertex.
+pub fn transform_geometry(g:&geo::Geometry<f64>,source:u32,target:u32)->Result<geo::Geometry<f64>,Error>{national(g,source,target)}
 fn national(g:&geo::Geometry<f64>,source:u32,target:u32)->Result<geo::Geometry<f64>,Error>{
  use geo::MapCoords;
  g.try_map_coords(|c|ovg_spatial::transform_national(source,target,Coord2D::new(c.x,c.y)).map(|p|geo::Coord{x:p.x,y:p.y}).map_err(|e|Error::Spatial(e.code().to_owned())))

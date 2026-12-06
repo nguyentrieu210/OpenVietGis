@@ -285,7 +285,14 @@ impl LocalStore {
                 let blob:Vec<u8>=row.get(3)?;let attr:String=row.get(4)?;
                 if bytes+blob.len()+attr.len()>4*1024*1024 {if out.is_empty(){return Err(Error::Limit);}return Ok(out);}
                 let (wkb,b)=if self.srid==4326{let wkb=unpack(4326,&blob)?.to_vec();let b=parse_geometry(4326,&wkb)?.1;(wkb,b)}
-                    else{let wkb=to_wgs84(self.srid,unpack(self.srid,&blob)?)?;let b=wkb_bbox(&wkb)?;(wkb,b)};
+                    else{
+                        // One parse per row: the WGS 84 image's checks and bbox come from the same geometry.
+                        let limits=ValidationLimits::default();
+                        let native=parse_xy_wkb(unpack(self.srid,&blob)?,&limits).map_err(|_|Error::Invalid)?.geometry;
+                        let image=ovg_mobile_engine::crs::transform_geometry(&native,self.srid,4326).map_err(|_|Error::Invalid)?;
+                        let b=validate_geometry(&image,&limits).map_err(|_|Error::Invalid)?.bbox;
+                        (encode_wkb(&image,None).map_err(|_|Error::Invalid)?,b)
+                    };
                 if b.max_x<minx||b.min_x>maxx||b.max_y<miny||b.min_y>maxy{continue;}
                 bytes+=blob.len()+attr.len();
                 out.push((cursor,Feature{feature_id:Uuid::parse_str(&row.get::<_,String>(1)?).map_err(|_|Error::Invalid)?,revision:row.get(2)?,wkb,attributes:serde_json::from_str(&attr).map_err(|_|Error::Invalid)?}));
