@@ -13,6 +13,10 @@ export function visibleModal(exclude?:HTMLElement|null){
  }
  return null;
 }
+// Where focus came from last: a field with autoFocus is focused during React's commit, before the dialog's
+// layout effect can record the opener, so the opener is the element that focus left.
+let focusOrigin:HTMLElement|null=null;
+if(typeof document!=="undefined")document.addEventListener("focusin",e=>{if(e.relatedTarget instanceof HTMLElement)focusOrigin=e.relatedTarget},true);
 const focusable='button:not([disabled]),a[href],input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 export function useHostedDialog(ref:React.RefObject<HTMLElement|null>,close:()=>void,enabled=true,escapeBlocked?:()=>boolean){
  const latest=useRef(close);latest.current=close;const blocked=useRef(escapeBlocked);blocked.current=escapeBlocked;
@@ -21,6 +25,7 @@ export function useHostedDialog(ref:React.RefObject<HTMLElement|null>,close:()=>
   const el=ref.current;if(!enabled||!el)return;
   const pending=pendingRestore.current;
   let previous=document.activeElement instanceof HTMLElement?document.activeElement:null;
+  if(previous&&el.contains(previous))previous=focusOrigin&&!el.contains(focusOrigin)?focusOrigin:null;
   if(pending){
    cancelAnimationFrame(pending.frame);
    // Strict Mode reattaches the same modal before the scheduled restoration.

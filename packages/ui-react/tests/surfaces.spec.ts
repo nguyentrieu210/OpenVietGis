@@ -68,6 +68,14 @@ test('a window slot that turns modal leaves the floating band, and a modeless ed
  await page.mouse.click(1270,790);await expect(page.getByRole('dialog',{name:'Tính trường'})).toBeHidden();
 });
 
+test('a modal whose field takes autofocus still returns focus to its opener',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?windows');
+ const open=page.getByRole('button',{name:'Hệ tọa độ'});await open.click();
+ await expect(page.getByRole('searchbox',{name:'Lọc hệ tọa độ'})).toBeFocused();
+ await page.keyboard.press('Escape');await expect(page.getByRole('dialog',{name:'Chọn hệ tọa độ'})).toBeHidden();
+ await expect(open).toBeFocused();
+});
+
 test('on a phone, a modeless window is a bottom sheet and a confirmation a bottom sheet decision',async({page})=>{
  await page.setViewportSize({width:390,height:844});await page.goto('/?windows');
  await page.getByRole('button',{name:'Mở thuộc tính'}).click();
