@@ -12,7 +12,7 @@ import type {StudioDockContribution} from "./studio-contract";
 import "@openvietgis/ui-react/workbench/styles/studio-dockview.css";
 import type {MapArea} from "./adaptive-workbench";
 import {projectMapPanels} from "@openvietgis/ui-react/workbench/project-panels";
-type PanelId="map"|"layers"|"inspector"|"attributes"|"comparison"|"comparison2"|"comparison3"|"temporal"|"processing"|"modeler"|"ai"|"scene"|"overview";
+type PanelId="map"|"layers"|"inspector"|"tools"|"attributes"|"comparison"|"comparison2"|"comparison3"|"temporal"|"processing"|"modeler"|"ai"|"scene"|"overview";
 type Api=Parameters<NonNullable<ComponentProps<typeof Workbench>["onReady"]>>[0];
 type PanelProps=Parameters<PanelSpec["render"]>[0];
 type Slots=Record<Exclude<PanelId,'overview'>,ReactNode>;
@@ -26,6 +26,8 @@ const corePanels:PanelSpec[]=[
  {id:"comparison3",document:true,title:"Bản đồ so sánh 3",render:Slot,placement:"within",referencePanel:"comparison2"},
  {id:"temporal",document:true,title:"Bản đồ thời gian",render:Slot,placement:"right",initialWidth:460},
  {id:"processing",title:"Hộp công cụ xử lý",render:Slot,placement:"right",initialWidth:340},
+ // Core GIS tools (catalog/CRS, import/export, editing, analysis…) dock beside the map instead of floating over it.
+ {id:"tools",title:"Công cụ GIS",render:Slot,placement:"right",initialWidth:480},
  {id:"modeler",title:"Processing Modeler",render:Slot,placement:"below",initialHeight:460},
  {id:"ai",title:"AI Copilot",render:Slot,placement:"right",initialWidth:440},
  {id:"scene",title:"Các lớp 3D",render:Slot,placement:"right",initialWidth:300},
