@@ -73,6 +73,18 @@ impl EditScope<'_> {
                     format!("trường '{}' không có trong schema hiện tại", request.field),
                 )
             })?;
+        // The commit would overwrite every calculated value with the rule's, so the preview and
+        // count would not be what is stored.
+        let rules = self.source_rules(source_id, &fields).await?;
+        if let Some(rule) = rules.as_ref().and_then(|r| r.calculated_by(&request.field)) {
+            return Err(EditError::validation(
+                "FIELD_CALCULATED_BY_RULE",
+                format!(
+                    "trường '{}' do quy tắc tính toán '{rule}' tự tính mỗi khi lưu; sửa hoặc bỏ quy tắc đó thay vì tính trường",
+                    request.field
+                ),
+            ));
+        }
         let names: Vec<String> = fields.iter().map(|f| f.field_id.clone()).collect();
         let ast = expr::parse(&request.expression, Some(&names))
             .map_err(|e| EditError::validation("INVALID_EXPRESSION", e.0))?;

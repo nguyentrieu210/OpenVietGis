@@ -1307,7 +1307,7 @@ fn render_supported(
         .is_some_and(ovg_core::crs::is_extended_native_vn2000)
     {
         // Technical rendering support only; every WGS84 read verifies the regional
-        // chain or the national EPSG:6960 area for the whole layer, or fails closed.
+        // chain or checks each feature read against the national EPSG:6960 area, or fails closed.
         return matches!(kind, "derived_processing" | "imported_file")
             && matches!(geometry_family, "Point" | "LineString" | "Polygon")
             && dimensions == "XY"

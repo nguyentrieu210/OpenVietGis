@@ -19,12 +19,12 @@ SPEC 003 (archived) allowed the EPSG:6960 datum shift only inside rectangles tha
 ## Functional requirements
 - **FR-001** Supported exchange CRS: 4326, 3857, 4756, every VN-2000 zone in `NATIVE_VN2000_ZONES` (3405, 3406, 5896-5899, 9205-9218) and WGS 84 UTM 32648/32649. Storage CRS: the same set without 32648/32649.
 - **FR-002** One route builder in `ovg-core` composes inverse projection, datum operation and forward projection from fixed PROJ strings. No caller-supplied pipeline text.
-- **FR-003** Datum changes use EPSG:6960 (Decision 05/2007 parameters, coordinate-frame convention) anywhere inside the EPSG:6960 area of use (102.14–109.53 E, 8.33–23.40 N). Every vertex is checked at each geographic node.
+- **FR-003** Datum changes use EPSG:6960 (Decision 05/2007 parameters, coordinate-frame convention) anywhere inside the EPSG:6960 area of use (102.14–109.53 E, 8.33–23.40 N). Every vertex is checked at each geographic node. WGS 84 UTM 32648/32649 <-> 4326/3857/UTM changes no datum: a projection only, recorded as `wgs84-utm-transverse-mercator`, inside 99–117 E, 0–84 N (both UTM zones widened by half a zone).
 - **FR-004** Import transforms every vertex to the storage CRS in PostGIS and records source CRS, stored CRS, operation id, method, accuracy and evidence in the job result.
 - **FR-005** Unsupported codes are rejected with a message that lists the supported codes.
 - **FR-006** `.prj` detection recognises EPSG authorities and ESRI/MapInfo VN-2000 and WGS 84 UTM definitions by datum, central meridian and scale factor.
 - **FR-007** Export writes `.prj`/`gpkg_spatial_ref_sys` definitions for every exchange CRS and discloses the operation and its accuracy.
-- **FR-008** Map and feature reads of a VN-2000 layer use the regional evidence profile when the source is a verified fixture chain, otherwise the national profile.
+- **FR-008** Map and feature reads of a VN-2000 layer use the regional evidence profile when the source is a verified fixture chain, otherwise the national profile, which checks each feature read rather than scanning the whole layer. A claimed fixture chain that fails verification (tampered data, failing independent controls) is refused with `TRANSFORMATION_UNAVAILABLE` and never falls back to the national profile.
 - **FR-009** The portable kernel in `ovg-spatial` offers the same national routes; Desktop CSV, GeoPackage import and coordinate conversion use it.
 - **FR-010** Web map editing accepts layers stored in VN-2000; sketches are converted to the layer CRS through the native VN-2000 edit path.
 - **FR-011** Import and export pickers list VN-2000 zones with their provinces.
@@ -32,7 +32,7 @@ SPEC 003 (archived) allowed the EPSG:6960 datum shift only inside rectangles tha
 ## Acceptance criteria
 - **SC-001** Portable national transform matches recorded PostGIS 3.7 / PROJ 9.9 EPSG:6960 output within 1 cm at all 39 reference points (20 zones, north to south), both directions.
 - **SC-002** EPSG:5899 matches the published Quang Ninh EIA projected/WGS 84 control pairs within 1 m.
-- **SC-003** A route outside Vietnam, an unknown code, or a NaN coordinate is rejected.
+- **SC-003** A VN-2000 route outside the EPSG:6960 area, a WGS 84 UTM route outside 99–117 E / 0–84 N, an unknown code, or a NaN coordinate is rejected; a WGS 84 UTM route records no VN-2000 operation.
 - **SC-004** Import inspection accepts each FR-001 code as source and target and rejects 32648/32649 as storage target; the error lists supported codes.
 - **SC-005** VN-2000 ESRI `.prj` files for TM-3 and UTM zones and WGS 84 UTM are detected to the right EPSG code.
 - **SC-006** Export plans exist for every pair of exchange CRS; GeoJSON stays WGS 84 only.

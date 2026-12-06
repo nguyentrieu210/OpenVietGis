@@ -549,7 +549,8 @@ pub fn validate_algorithm_parameters(
 
 /// Flat registry schema check without coercion: unknown keys, wrong JSON types, values (string
 /// lengths) outside `min..=max` or `enum`, and missing values without `default` are rejected.
-/// A `nullable` rule turns a missing or null value into null.
+/// An explicit `null` counts as missing, so a cleared optional field takes its default; a
+/// `nullable` rule turns a missing or null value into null.
 fn validate_schema(schema: &Value, parameters: &Map<String, Value>) -> Result<Value, AppError> {
     let invalid = |message: String| AppError::validation("INVALID_PARAMETERS", message);
     let rules = schema
@@ -560,7 +561,10 @@ fn validate_schema(schema: &Value, parameters: &Map<String, Value>) -> Result<Va
     }
     let mut clean = Map::new();
     for (key, rule) in rules {
-        let value = parameters.get(key).or_else(|| rule.get("default"));
+        let value = parameters
+            .get(key)
+            .filter(|value| !value.is_null())
+            .or_else(|| rule.get("default"));
         if rule["nullable"] == true && value.is_none_or(Value::is_null) {
             clean.insert(key.clone(), Value::Null);
             continue;
@@ -954,6 +958,19 @@ mod tests {
             validate(AlgorithmId::Dbscan, json!({"eps": 1.5})).unwrap(),
             json!({"eps": 1.5, "min_points": 5})
         );
+        // The Modeler saves a cleared optional field as null; it takes the default.
+        assert_eq!(
+            validate(AlgorithmId::Dbscan, json!({"eps": 1.5, "min_points": null})).unwrap(),
+            json!({"eps": 1.5, "min_points": 5})
+        );
+        assert_eq!(
+            validate(AlgorithmId::Kmeans, json!({"clusters": null})).unwrap(),
+            json!({"clusters": 5})
+        );
+        assert_eq!(
+            validate(AlgorithmId::Smooth, json!({"iterations": null})).unwrap(),
+            json!({"iterations": 1})
+        );
         let cases = [
             (
                 AlgorithmId::Centroids,
@@ -982,9 +999,9 @@ mod tests {
                 "iterations must be an integer between 1 and 5",
             ),
             (
-                AlgorithmId::Kmeans,
-                json!({"clusters": null}),
-                "clusters must be an integer between 1 and 100",
+                AlgorithmId::Simplify,
+                json!({"tolerance": null}),
+                "tolerance is required",
             ),
         ];
         for (algorithm, parameters, message) in cases {

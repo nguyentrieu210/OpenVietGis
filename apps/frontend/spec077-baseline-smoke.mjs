@@ -89,9 +89,11 @@ try{
    await controls.waitFor();
   };
   const layoutButton=name=>controls.getByRole("button",{name,exact:true});
-  const layoutAction=async(name)=>{await openLayout();await layoutButton(name).click()};
+  // Escape starts an exit animation: a still-visible toolbar can detach mid-click, so reopen and retry (a detached click did nothing).
+  const retryLayout=async(act)=>{for(let i=0;;i++){await openLayout();try{return await act()}catch(e){if(i>=2)throw e}}};
+  const layoutAction=name=>retryLayout(()=>layoutButton(name).click({timeout:4000}));
   const panel=controls.getByLabel("Khung làm việc",{exact:true});
-  const selectPanel=async(id)=>{await openLayout();await panel.selectOption(id)};
+  const selectPanel=id=>retryLayout(()=>panel.selectOption(id,{timeout:4000}));
   const workspaceSettings=controls.getByText("Không gian làm việc",{exact:true});
   const savedLayout=controls.locator("label").filter({has:page.getByLabel("Bố cục đã lưu",{exact:true})});
   await selectPanel("layers");await layoutAction("Gom tab");
