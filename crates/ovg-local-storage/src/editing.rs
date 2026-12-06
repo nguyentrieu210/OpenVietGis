@@ -102,7 +102,10 @@ impl LocalStore{
         let own=read(&tx,self.srid,e.feature_id)?.1;
         let near=self.neighbours(&tx,w)?;
         let stored:Vec<&[u8]>=own.iter().map(|i|i.wkb.as_slice()).chain(near.iter().map(Vec::as_slice)).collect();
-        let wkb=ovg_mobile_engine::crs::edit_to_layer_crs(w,self.srid,&stored).map_err(|_|Error::Invalid)?;
+        let wkb=ovg_mobile_engine::crs::edit_to_layer_crs(w,self.srid,&stored).map_err(|e|match e{
+          ovg_mobile_engine::Error::Spatial(c) if c=="TRANSFORMATION_OUT_OF_AREA"=>Error::OutOfArea,
+          _=>Error::Invalid,
+        })?;
         Ok(Edit{wkb:Some(wkb),..e.clone()})
       }).collect::<Result<Vec<_>,_>>()?;
       self.commit_in(&tx,command,&native)?;

@@ -37,7 +37,7 @@ import {measureLength,measureArea,formatDistance,formatArea} from "../measure";
 const lineVertices=(g:unknown)=>{const x=g as {type?:unknown;coordinates?:unknown}|null;return x?.type==="LineString"&&Array.isArray(x.coordinates)?x.coordinates.length:0};
 import type {AttributeUpdate} from "./local-attribute-tools";
 // shortcut: the style document colors the GeoJSON viewport only; MVT tiles and overlays carry no attributes and stay single-symbol, upgrade when tiles encode style fields.
-import {EXCHANGE_CRS} from "../crs-display";
+import {EXCHANGE_CRS,displayInEpsg} from "../crs-display";
 type Kind="point"|"line"|"polygon";
 const empty=():GeoJSON.FeatureCollection=>({type:"FeatureCollection",features:[]});
 type Overlay={id:string;handle:string;name:string;style:LayerStyle};
@@ -55,7 +55,7 @@ function acquireLocalProtocol(){
  return ()=>{if(--localProtocolUsers===0)maplibregl.removeProtocol("ovg")};
 }
 
-export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc định",overlays=[],layerOrder=[],initialView,onView,layerStyle,photoPreview,attributeHost,toolbarHost,onActivity,onLifecycle,onStatus,onSelect,preview,symbology,jumpTo}:{projectId:string;handle:string;symbology?:{layer:SpatialLayer;view:LayerView};jumpTo?:ViewState;onSelect?:(id:string|undefined)=>void;preview?:GeoJSON.FeatureCollection;activeName?:string;toolbarHost?:HTMLDivElement|null;attributeHost?:HTMLDivElement|null;onActivity?:(state:StudioDocumentActivity)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void;onStatus?:(status:StudioMapStatus)=>void;photoPreview?:{handle:string;id:string};overlays?:Overlay[];layerOrder?:string[];initialView?:ViewState;onView?:(v:ViewState)=>void;layerStyle?:LayerStyle}){
+export default function LocalWorkbench({projectId,handle,layerCrs=4326,activeName="Lớp mặc định",overlays=[],layerOrder=[],initialView,onView,layerStyle,photoPreview,attributeHost,toolbarHost,onActivity,onLifecycle,onStatus,onSelect,preview,symbology,jumpTo}:{projectId:string;handle:string;layerCrs?:number;symbology?:{layer:SpatialLayer;view:LayerView};jumpTo?:ViewState;onSelect?:(id:string|undefined)=>void;preview?:GeoJSON.FeatureCollection;activeName?:string;toolbarHost?:HTMLDivElement|null;attributeHost?:HTMLDivElement|null;onActivity?:(state:StudioDocumentActivity)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void;onStatus?:(status:StudioMapStatus)=>void;photoPreview?:{handle:string;id:string};overlays?:Overlay[];layerOrder?:string[];initialView?:ViewState;onView?:(v:ViewState)=>void;layerStyle?:LayerStyle}){
   const viewAtStart=useRef(initialView);const viewCallback=useRef(onView);viewCallback.current=onView;
   const statusCallback=useRef(onStatus);statusCallback.current=onStatus;const statusRef=useRef<StudioMapStatus>({crs:"EPSG:4326",selection:0,snap:"Tắt"});
   const emitStatus=(partial:Partial<StudioMapStatus>)=>{statusRef.current={...statusRef.current,...partial};statusCallback.current?.({...statusRef.current})};
@@ -197,7 +197,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     displayedGenerations.current.set(handle,rev);
     applyLayerOrder(m);setNotice("MVT · Tile theo revision "+rev);
   };
-  const [measuring,setMeasuring]=useState<"distance"|"area"|null>(null);const measureRef=useRef(measuring);measureRef.current=measuring;const measurePoints=useRef<[number,number][]>([]);
+  const [measuring,setMeasuring]=useState<"distance"|"area"|null>(null);const measureRef=useRef(measuring);measureRef.current=measuring;const measurePoints=useRef<[number,number][]>([]);const crsRef=useRef(layerCrs);crsRef.current=layerCrs;
   const toggleMeasure=(next:"distance"|"area")=>{const on=measureRef.current===next?null:next;measurePoints.current=[];draftSource()?.setData(empty());setMeasuring(on);setNotice(on?"Nhấp bản đồ để đo; nhấp lại nút đo để kết thúc.":"")};
   const [splitIndex,setSplitIndex]=useState("1"),[mergePin,setMergePin]=useState<{id:string;revision:string}>();
   useEffect(()=>setSplitIndex("1"),[selected?.id,selected?.revision]);
@@ -232,7 +232,10 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
           const pts=[...measurePoints.current,[e.lngLat.lng,e.lngLat.lat] as [number,number]].slice(-1000),area=measureRef.current==="area";measurePoints.current=pts;
           const shape:GeoJSON.Geometry|null=area&&pts.length>=3?{type:"Polygon",coordinates:[[...pts,pts[0]!]]}:pts.length>=2?{type:"LineString",coordinates:pts}:null;
           draftSource()?.setData({type:"FeatureCollection",features:[...pts.map(p=>({type:"Feature" as const,properties:{},geometry:{type:"Point" as const,coordinates:p}})),...(shape?[{type:"Feature" as const,properties:{},geometry:shape}]:[])]});
-          setNotice(area?"Diện tích: "+formatArea(measureArea(pts)):"Khoảng cách: "+formatDistance(measureLength(pts)));
+          // SPEC 101: on a layer stored in another CRS, also show the clicked point in that CRS.
+          const crs=crsRef.current,at=crs!==4326?displayInEpsg(e.lngLat.lng,e.lngLat.lat,crs):undefined,deg=crs===4756;
+          const where=at?" · điểm vừa chọn EPSG:"+crs+": "+at.map(n=>n.toFixed(deg?8:2)).join(", ")+(deg?"°":" m"):"";
+          setNotice((area?"Diện tích: "+formatArea(measureArea(pts)):"Khoảng cách: "+formatDistance(measureLength(pts)))+where);
           return;
         }
         const k=mode.current;

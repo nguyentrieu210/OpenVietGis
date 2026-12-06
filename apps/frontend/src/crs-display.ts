@@ -61,6 +61,12 @@ export function projectForDisplay(lon: number, lat: number, crs: DisplayCrs): [n
   return tm(l, p, crs.lon0!, crs.k0!);
 }
 export const findCrs = (id: string | null | undefined) => DISPLAY_CRS.find(c => c.id === id) ?? DISPLAY_CRS[0]!;
+/** WGS 84 lon/lat in an exchange CRS for display (SPEC 101: measure in the layer CRS); undefined for other codes. */
+export function displayInEpsg(lon: number, lat: number, epsg: number): [number, number] | undefined {
+  if (epsg === 4756) return toVn2000(lon, lat);
+  const crs = DISPLAY_CRS.find(c => c.epsg === epsg);
+  return crs && projectForDisplay(lon, lat, crs);
+}
 
 /** Conservative display domain, not an EPSG area-of-use polygon or survey certification. */
 export function displayCrsWarning(lon:number,lat:number,crs:DisplayCrs):string|null{

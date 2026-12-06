@@ -211,13 +211,26 @@ fn map_edits_keep_untouched_vertices_and_undo_exactly() {
     let snapped = s.page_native(0, 10).unwrap().into_iter().find(|(_, f)| f.feature_id == next).unwrap();
     let c = coords(&snapped.1.wkb);
     assert_eq!((c[0], c[1]), (after[0], after[3]));
-    // A sketch outside the route area is refused.
+    // A sketch outside the route area is refused with the route's error code.
     let mut far = f["geometry"]["coordinates"][0].clone();
     far[2][0] = json!(120.0);
-    assert!(s
+    let refused = s
         .replace_geometry_json(id, 5, &json!({"type":"Polygon","coordinates":[far]}))
-        .is_err());
+        .unwrap_err();
+    assert!(matches!(refused, Error::OutOfArea), "{refused}");
+    assert_eq!(refused.to_string(), "TRANSFORMATION_OUT_OF_AREA");
     std::fs::remove_dir_all(d).unwrap();
+}
+
+/// SC-009: writes the VN-2000 layer file that the release before SPEC 101 must refuse.
+/// Run by CI with `--ignored` and OVG_SC009_FIXTURE set; see tests/pre101/sc009.rs.
+#[test]
+#[ignore]
+fn write_vn2000_fixture() {
+    let p = PathBuf::from(std::env::var("OVG_SC009_FIXTURE").unwrap());
+    let s = LocalStore::create(&p, QUOTA, 5897).unwrap();
+    insert(&s, polygon(&PARCEL.iter().map(|&p| to(5897, p)).collect::<Vec<_>>())).unwrap();
+    s.checkpoint().unwrap();
 }
 
 #[test]

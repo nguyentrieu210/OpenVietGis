@@ -21,6 +21,8 @@ pub enum Error {
     #[error("UNSUPPORTED_DATABASE")] Unsupported,
     #[error("STORAGE_LIMIT")] Limit,
     #[error("STORAGE_UNAVAILABLE")] Unavailable,
+    /// A vertex outside the area of use of the national route to the store CRS (SPEC 101).
+    #[error("TRANSFORMATION_OUT_OF_AREA")] OutOfArea,
     #[error("DATABASE_ERROR")] Db(#[from] rusqlite::Error),
     #[error("IO_ERROR")] Io(#[from] std::io::Error),
 }

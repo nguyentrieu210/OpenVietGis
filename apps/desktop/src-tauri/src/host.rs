@@ -66,7 +66,7 @@ fn layer_store<'a>(s:&'a State,project:Uuid,layer:&str)->Result<&'a LocalStore>{
 fn store_err(e:StoreError)->&'static str {
     match e {StoreError::Conflict=>"REVISION_CONFLICT",StoreError::Reused=>"OPERATION_ID_REUSED",
       StoreError::Invalid=>"INVALID_LOCAL_DATA",StoreError::Limit=>"RESOURCE_LIMIT",
-      StoreError::Unsupported=>"UNSUPPORTED_DATABASE",_=>"STORAGE_UNAVAILABLE"}
+      StoreError::Unsupported=>"UNSUPPORTED_DATABASE",StoreError::OutOfArea=>"TRANSFORMATION_OUT_OF_AREA",_=>"STORAGE_UNAVAILABLE"}
 }
 const MAX_IMPORT:u64=16*1024*1024;
 const MAX_READ:usize=2*1024*1024;
@@ -1239,6 +1239,19 @@ mod tests{
         // Layer files written before SPEC 101 carry no CRS: WGS 84.
         let old:LayerInfo=serde_json::from_value(json!({"id":Uuid::new_v4(),"name":"cũ","source_epsg":null,"source_table":null})).unwrap();
         assert_eq!((old.crs,old.provenance.is_none()),(4326,true));
+        // A geometry header in another SRID fails the integrity CRS check (temporary test file).
+        let o=h.open_layer(w.handle,vn).unwrap();
+        {
+            let c=rusqlite::Connection::open(h.layer_path(p.id,vn)).unwrap();
+            // The index triggers call these; the index row is irrelevant to this check.
+            for f in ["ST_MinX","ST_MaxX","ST_MinY","ST_MaxY"]{c.create_scalar_function(f,1,rusqlite::functions::FunctionFlags::SQLITE_UTF8,|_|Ok(0.0)).unwrap();}
+            let mut g:Vec<u8>=c.query_row("SELECT geom FROM features",[],|r|r.get(0)).unwrap();
+            g[4..8].copy_from_slice(&4326u32.to_le_bytes());
+            assert_eq!(c.execute("UPDATE features SET geom=?1",[g]).unwrap(),1);
+        }
+        let bad=h.integrity_report(o.handle).unwrap();
+        assert_eq!((bad["ok"].as_bool(),bad["crs_ok"].as_bool(),bad["foreign_srid"].as_i64()),(Some(false),Some(false),Some(1)));
+        h.close(o.handle).unwrap();
         // A layer file whose CRS no longer matches its layer.json is not backed up.
         let mut info=h.layer_info(p.id,vn).unwrap();info.crs=4326;
         fs::write(h.layers_dir(p.id).join(vn.to_string()).join("layer.json"),serde_json::to_vec(&info).unwrap()).unwrap();
