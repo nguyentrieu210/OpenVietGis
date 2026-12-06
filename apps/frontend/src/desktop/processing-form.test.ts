@@ -69,3 +69,30 @@ describe("SPEC 088 GeoPackage processing through the shared registry", () => {
     expect(addProcessingRefs(next, refs(1, "other"), 4)).toHaveLength(4);
   });
 });
+
+describe("GeoPackage analysis tools through the shared Web parameter table", () => {
+  const gpkg = (id: string) => ({id, enabled: true, max_features: 128});
+  const refs = (n: number, layer = "root") => Array.from({length: n}, (_, i) => ({layer, feature: "f" + i}));
+  it("sends typed registry parameters only for analysis tools", () => {
+    const simplify = processingRequest("simplify", refs(1), [], "R", "", "", {tolerance: " 0.0001 "});
+    expect(simplify.parameters).toEqual({tolerance: 0.0001});
+    expect(validateProcessingRequest(simplify, gpkg("simplify"))).toBeNull();
+    expect(processingRequest("centroids", refs(1), [], "R", "").parameters).toEqual({});
+    expect(processingRequest("clip", refs(1), refs(1, "m"), "R", "", "", {tolerance: "1"})).not.toHaveProperty("parameters");
+    // Split values are matched exactly, so they are not trimmed.
+    expect(processingRequest("split_by_attribute", refs(1), [], "R", "", "", {field: " k ", value: " x "}).parameters).toEqual({field: "k", value: " x "});
+  });
+  it("rejects missing, out-of-range or foreign parameters with the registry hint", () => {
+    expect(validateProcessingRequest(processingRequest("simplify", refs(1), [], "R", ""), gpkg("simplify"))).toContain("Dung sai");
+    expect(validateProcessingRequest(processingRequest("simplify", refs(1), [], "R", "", "", {tolerance: "0"}), gpkg("simplify"))).toContain("Dung sai");
+    expect(validateProcessingRequest(processingRequest("smooth", refs(1), [], "R", "", "", {iterations: "1.5"}), gpkg("smooth"))).toContain("số nguyên");
+    expect(validateProcessingRequest(processingRequest("hotspot", refs(3), [], "R", "", "", {field: "v"}), gpkg("hotspot"))).not.toBeNull();
+    expect(validateProcessingRequest(processingRequest("hotspot", refs(3), [], "R", "", "", {field: "v", weights: "k_nearest"}), gpkg("hotspot"))).toBeNull();
+    expect(validateProcessingRequest({...processingRequest("clip", refs(1), refs(1, "m"), "R", ""), parameters: {x: 1}}, gpkg("clip"))).toContain("tham số");
+  });
+  it("derives set B rules from the tool overlay", () => {
+    expect(validateProcessingRequest(processingRequest("count_points_in_polygon", refs(1), [], "R", ""), gpkg("count_points_in_polygon"))).toContain("đối tượng B");
+    expect(validateProcessingRequest(processingRequest("count_points_in_polygon", refs(1), refs(2, "pts"), "R", ""), gpkg("count_points_in_polygon"))).toBeNull();
+    expect(validateProcessingRequest(processingRequest("centroids", refs(1), refs(1, "m"), "R", ""), gpkg("centroids"))).toContain("không nhận");
+  });
+});

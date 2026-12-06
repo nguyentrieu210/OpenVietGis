@@ -3,6 +3,10 @@
 //! `--identity-migration plan <mapping.json>` read-only dry run with counts.
 //! `--identity-migration apply <mapping.json> <operator-user-id> <plan-digest>`
 //! `--identity-migration rollback <receipt.json> <operator-user-id>`
+//! `--identity-migration retire-sessions <receipt.json> <operator-user-id> [--apply]`
+//!   cutover only: previews (or with `--apply` revokes) every browser/native
+//!   session and unused native grant of the receipt's source issuer. `--apply` is
+//!   refused unless OPENVIETGIS_OIDC_PROVIDERS has the target issuer and not the source.
 //! Uses the API's database variable (`OPENVIETGIS_DATABASE_URL`, then
 //! `DATABASE_URL`) with the runtime role; prints JSON on stdout.
 
@@ -76,18 +80,42 @@ fn explain(error: MigrationError) -> Box<dyn std::error::Error> {
     }
 }
 
+/// Retirement is a cutover step: the deployment configuration this tool runs with
+/// must already sign in through the target issuer and no longer trust the source.
+fn cutover_configured(receipt: &migration::MigrationReceipt) -> CliResult<()> {
+    let providers: std::collections::HashMap<String, crate::config::OidcProvider> =
+        serde_json::from_str(&std::env::var("OPENVIETGIS_OIDC_PROVIDERS").map_err(|_| {
+            "OPENVIETGIS_OIDC_PROVIDERS (the deployment's provider configuration) is required"
+        })?)?;
+    let configured = |issuer: &str| providers.values().any(|p| p.issuer == issuer);
+    if !configured(&receipt.target_issuer) || configured(&receipt.source_issuer) {
+        return Err(
+            "refused: remove the source issuer and configure the target issuer first".into(),
+        );
+    }
+    Ok(())
+}
+
 pub fn identity_migration_cli(mut args: impl Iterator<Item = OsString>) -> CliResult<()> {
-    let action = arg_str(args.next(), "action (plan|apply|rollback)")?;
+    let action = arg_str(args.next(), "action (plan|apply|rollback|retire-sessions)")?;
     let file = args.next().ok_or("missing input file")?;
     let operator = match action.as_str() {
         "plan" => None,
-        "apply" | "rollback" => Some(arg_str(args.next(), "operator user id")?.parse::<Uuid>()?),
-        _ => return Err("action must be plan, apply or rollback".into()),
+        "apply" | "rollback" | "retire-sessions" => {
+            Some(arg_str(args.next(), "operator user id")?.parse::<Uuid>()?)
+        }
+        _ => return Err("action must be plan, apply, rollback or retire-sessions".into()),
     };
-    let digest = if action == "apply" {
-        Some(arg_str(args.next(), "plan digest")?)
-    } else {
-        None
+    let digest = match action.as_str() {
+        "apply" => Some(arg_str(args.next(), "plan digest")?),
+        "retire-sessions" => args
+            .next()
+            .map(|flag| match flag.to_str() {
+                Some("--apply") => Ok("--apply".to_owned()),
+                _ => Err("retire-sessions accepts only --apply"),
+            })
+            .transpose()?,
+        _ => None,
     };
     if args.next().is_some() {
         return Err("unexpected argument".into());
@@ -129,6 +157,24 @@ pub fn identity_migration_cli(mut args: impl Iterator<Item = OsString>) -> CliRe
                             .into(),
                     )
                 }
+            }
+            ("retire-sessions", Some(operator), apply) => {
+                let (receipt, sha) = read_json::<migration::MigrationReceipt>(&file)?;
+                // The preview may run before the cutover to size it; only revocation needs it done.
+                if apply.is_some() {
+                    cutover_configured(&receipt)?;
+                }
+                let context = execution("--identity-migration", "retire-sessions", Some(&sha));
+                let report = migration::retire_source_sessions(
+                    &pool,
+                    &receipt,
+                    operator,
+                    &context,
+                    apply.is_some(),
+                )
+                .await
+                .map_err(explain)?;
+                print(&report)
             }
             _ => Err("invalid arguments".into()),
         }

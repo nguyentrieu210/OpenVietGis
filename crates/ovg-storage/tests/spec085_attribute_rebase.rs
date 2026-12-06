@@ -1,6 +1,8 @@
 //! Real PostGIS qualification of the opt-in attribute rebase profile.
 //! Requires a disposable migrated E03 edit_4326 fixture (not a live project)
 //! with the standard code/ward/metric_val/active schema and two editors.
+mod common;
+
 use ovg_storage::editing::{CommitRequest, EditError, EditScope, Guard};
 use ovg_storage::{DbPool, DbPoolConfig};
 use serde_json::{json, Value};
@@ -153,6 +155,25 @@ async fn atomic_attribute_rebase_two_drafts_and_tenant_denial() {
         }
     }
     println!("PASS distinct foreign tenant denied");
+    run_rebase_cases(&fixture).await;
+}
+
+/// Self-seeding variant (see common::seed): needs only the disposable runtime URL.
+#[tokio::test]
+#[ignore = "requires a disposable migrated PostGIS database (OVG085_TEST_ISOLATED=1, OVG085_TEST_RUNTIME_URL)"]
+async fn atomic_attribute_rebase_seeded_two_editors_and_tenant_denial() {
+    let s = common::seed().await;
+    let fixture = Fixture {
+        pool: s.pool,
+        org: s.org,
+        project: s.project,
+        source: s.source,
+        actor_a: s.a.0,
+        session_a: s.a.1,
+        actor_b: s.b.0,
+        session_b: s.b.1,
+        schema: s.schema,
+    };
     run_rebase_cases(&fixture).await;
 }
 

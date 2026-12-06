@@ -89,7 +89,18 @@ fn config(state: &AppState) -> Result<(native::Client, String, String), Identity
     }
     let issuer = url.origin().ascii_serialization();
     let redirect = format!("{issuer}/desktop/callback");
-    let client = native::Client::reviewed(&issuer, CLIENT_ID, &redirect).map_err(map_error)?;
+    // Only browser sessions from a currently configured sign-in issuer may hold native credentials.
+    let client = native::Client::reviewed(&issuer, CLIENT_ID, &redirect)
+        .and_then(|client| {
+            client.trusting(
+                state
+                    .config
+                    .oidc_providers
+                    .values()
+                    .map(|p| p.issuer.clone()),
+            )
+        })
+        .map_err(|_| unavailable())?;
     Ok((client, issuer, redirect))
 }
 fn require_native(headers: &HeaderMap, bearer: bool) -> Result<(), IdentityError> {
@@ -261,13 +272,27 @@ async fn auth_session(
         "session_id":actor.session_id,"device_id":actor.device_id
     })))
 }
+/// Bearer access token, or (no Authorization header) a `Refresh` body, so a
+/// client can still end its server session after the access token expired.
 async fn revoke(
     State(state): State<AppState>,
     headers: HeaderMap,
+    body: axum::body::Bytes,
 ) -> Result<PrivateJson<Value>, IdentityError> {
-    let raw = access(&headers)?;
     let (client, _, _) = config(&state)?;
     let pool = database(&state)?;
+    if !headers.contains_key(header::AUTHORIZATION) {
+        require_native(&headers, false)?;
+        let input: Refresh = serde_json::from_slice(&body).map_err(|_| invalid())?;
+        if input.client_id != CLIENT_ID {
+            return Err(invalid());
+        }
+        native::revoke_refresh(pool, &client, &input.refresh_token)
+            .await
+            .map_err(map_error)?;
+        return Ok(no_store(json!({"revoked":true})));
+    }
+    let raw = access(&headers)?;
     let actor = native::authenticate(pool, &client, raw)
         .await
         .map_err(map_error)?;

@@ -101,6 +101,31 @@ impl AlgorithmId {
             }
     }
 
+    /// Unary shape tools keep source feature ids and attributes (1:1, single part in and out).
+    #[must_use]
+    pub const fn keeps_source(self) -> bool {
+        matches!(
+            self,
+            Self::Centroids
+                | Self::ConvexHull
+                | Self::Simplify
+                | Self::Smooth
+                | Self::Densify
+                | Self::Voronoi
+                | Self::SplitByAttribute
+        )
+    }
+
+    /// Tools whose rows stand for one input feature publish its fields with an `input_` prefix;
+    /// triangles and grid cells aggregate several features and do not.
+    #[must_use]
+    pub const fn publishes_input_fields(self) -> bool {
+        !matches!(
+            self,
+            Self::Delaunay | Self::KdeHeatmap | Self::Idw | Self::Kriging
+        )
+    }
+
     /// Output family; `None` keeps the input family.
     #[must_use]
     pub const fn output_family(self) -> Option<&'static str> {
