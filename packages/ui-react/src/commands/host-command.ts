@@ -15,7 +15,7 @@ export function bindCatalogCommands<T extends CoreCommand>(commands:readonly T[]
   const semanticId=Object.hasOwn(mapping,c.alias)?mapping[c.alias]:undefined;
   if(!semanticId)return c;
   const spec=commandSpec(semanticId);
-  return {...c,semanticId,shortcut:spec.shortcut,capability:spec.capability,permission:spec.permission,hint:c.hint??semanticId};
+  return {...c,semanticId,shortcut:spec.shortcut,capability:spec.capability,permission:spec.permission,hint:c.hint};
  });
 }
 

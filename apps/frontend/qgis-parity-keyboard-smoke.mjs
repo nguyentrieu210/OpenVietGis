@@ -674,7 +674,7 @@ try{
   const compactHeader=page.locator('.ovg-project-header[data-header-layout="compact"]');
   await expect(compactHeader).toBeVisible();
   const headerSearch=compactHeader.getByRole("button",{name:"Tìm công cụ",exact:true});
-  const headerActions=["Kết nối phần mềm","Công việc","Nhắc việc","Chat","AI Copilot","Browser / Layers","Bảng","Toolbox","Tập trung bản đồ","Chợ ứng dụng"];
+  const headerActions=["Kết nối phần mềm","Công việc","Nhắc việc","Chat","AI Copilot","Trình duyệt / Lớp","Bảng","Hộp công cụ","Tập trung bản đồ","Chợ ứng dụng"];
   for(const name of headerActions)await expect(compactHeader.getByRole("button",{name,exact:true})).toBeVisible();
   await expect(headerSearch).toBeVisible();
   const headerGeometry=async()=>compactHeader.evaluate(el=>{const rect=el.getBoundingClientRect(),top=el.querySelector('#ovg-workspace-topbar'),picker=el.querySelector('.ovg-workspace-picker'),search=el.querySelector('.ovg-workbench-search-button');const nodes=[...top.querySelectorAll('.ovg-header-icon-action')].filter(n=>n.getClientRects().length);return {height:rect.height,width:rect.width,pickerY:picker.getBoundingClientRect().y,searchY:search.getBoundingClientRect().y,overflow:nodes.filter(n=>{const r=n.getBoundingClientRect();return r.left<rect.left-1||r.right>rect.right+1}).length,rows:[...new Set(nodes.map(n=>Math.round(n.getBoundingClientRect().y)))],topWidth:top.getBoundingClientRect().width};});

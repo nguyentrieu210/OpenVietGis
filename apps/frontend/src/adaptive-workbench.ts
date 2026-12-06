@@ -16,7 +16,7 @@ export const workAreas:readonly {id:WorkArea;label:string;caption:string}[]=[
 const groups:Record<Exclude<MapArea,"gis">,readonly string[]>={
  flycam:["OPEN","ADD","IMPORT","GEOREF","RASTER","RGB","RASTERCALC","RASTERCLIP","MOSAIC","RESAMPLE","NDVI","NDWI","NDBI","CHANGE","SENTINEL","TERRAIN","SLOPE","ASPECT","HILLSHADE","CONTOUR","ZONAL","TOOLBOX","JOBS","EXPORT"],
  data:["OPEN","SAVE","ADD","NEWLAYER","LA","LAYER","ATTR","ATTR_EDIT","ATTR_FORM","QUERY","SCHEMA","CALC","JOIN","SPATIALJOIN","STATS","BULK","IMPORT","EXPORT","CRS","WMS","HISTORY","RELOAD"],
- layout:["OPEN","SAVE","VIEW","LAYOUT","PRINTCLASSIC","PLOT","EXPORT","STYLE","LABEL","CRS"],
+ layout:["OPEN","SAVE","VIEW","LAYOUT","PRINTCLASSIC","EXPORT","STYLE","LABEL","CRS"],
  plugin:["OPEN","PLUGIN","OPS","REVIEW","FIELD"],
  ai:["OPEN","WORKSPACE","TOOLBOX","QUERY","MODELER","JOBS"],
 };

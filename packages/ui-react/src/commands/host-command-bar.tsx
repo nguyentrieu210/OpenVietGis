@@ -89,7 +89,7 @@ export function CoreCommandBar(host:Host){
   // Keys aimed at a modeless window, drawer or popup belong to it (Escape closes that window); only the
   // command palette shortcut stays global.
   if(shortcutTargetsSurface(t)&&!((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==="k"))return;
-  if(e.key==="Escape"){if(modal||otherForm||document.querySelector(".qgis-context,.dock-menu-pop"))return;e.preventDefault();latest.current.escape();return}
+  if(e.key==="Escape"){if(modal||otherForm||document.querySelector(".qgis-context,.dock-menu-pop,[data-surface=popover]:not(details:not([open])),[data-surface=context-menu]"))return;e.preventDefault();latest.current.escape();return}
   if(e.altKey)return;
   if(otherForm)return;
   if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==="k"){if(visibleModal(host.adaptivePalette?closingPalette.current:null))return;e.preventDefault();e.stopPropagation();if(host.adaptivePalette)openPalette();else latest.current.focus();return}

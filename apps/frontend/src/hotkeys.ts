@@ -4,7 +4,7 @@ export type Hotkey = { combo: string; label: string; action: string };
 export const HOTKEYS: Hotkey[] = [
   { combo: "A", label: "Bàn tay ↔ con trỏ chọn", action: "@PAN_TOGGLE" },
   { combo: "Ctrl+S", label: "Lưu bản đồ", action: "SAVE" },
-  { combo: "Ctrl+L", label: "Quản lý nguồn dữ liệu", action: "@DSM" },
+  { combo: "Ctrl+L", label: "Thêm dữ liệu · quản lý nguồn", action: "ADD" },
   { combo: "F6", label: "Bảng thuộc tính", action: "ATTR" },
   { combo: "F7", label: "Thuộc tính / ký hiệu lớp", action: "LAYER" },
   { combo: "Ctrl+1", label: "Ẩn / hiện khung Lớp", action: "LAYERS" },
@@ -18,7 +18,7 @@ export const HOTKEYS: Hotkey[] = [
   { combo: "Ctrl+Shift+J", label: "Đo diện tích", action: "AREA" },
   { combo: "Delete", label: "Xóa đối tượng đang chọn", action: "@DELETE" },
   { combo: "Shift+?", label: "Bảng phím tắt", action: "@HELP" },
-  { combo: "/", label: "Chat nhanh trên bản đồ (hiện cạnh con trỏ)", action: "@CHAT" },
+  { combo: "C", label: "Chat nhanh trên bản đồ (hiện cạnh con trỏ)", action: "@CHAT" },
 ];
 export const FIXED_KEYS: Hotkey[] = [
   { combo: "Giữ Space", label: "Giữ Space và rê chuột để di chuyển bản đồ", action: "" },
