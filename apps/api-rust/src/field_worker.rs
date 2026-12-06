@@ -64,6 +64,27 @@ fn static_code(raw: &str) -> &'static str {
         "UNSUPPORTED_DIMENSIONS" => "UNSUPPORTED_DIMENSIONS",
         "UNSUPPORTED_GEOMETRY" => "UNSUPPORTED_GEOMETRY",
         "UNSUPPORTED_CRS" => "UNSUPPORTED_CRS",
+        // Vector conversion (ovg-formats readers, `convert_vector_request`).
+        "FEATURE_LIMIT" => "FEATURE_LIMIT",
+        "FIELD_LIMIT" => "FIELD_LIMIT",
+        "FILE_TOO_LARGE" => "FILE_TOO_LARGE",
+        "FILE_UNREADABLE" => "FILE_UNREADABLE",
+        "INVALID_COORDINATE" => "INVALID_COORDINATE",
+        "INVALID_CSV" => "INVALID_CSV",
+        "INVALID_FILE" => "INVALID_FILE",
+        "INVALID_FLATGEOBUF" => "INVALID_FLATGEOBUF",
+        "INVALID_KML" => "INVALID_KML",
+        "INVALID_KMZ" => "INVALID_KMZ",
+        "INVALID_PARQUET" => "INVALID_PARQUET",
+        "INVALID_SHAPEFILE" => "INVALID_SHAPEFILE",
+        "INVALID_UTF8" => "INVALID_UTF8",
+        "INVALID_WKT" => "INVALID_WKT",
+        "MULTIPLE_SHAPEFILES" => "MULTIPLE_SHAPEFILES",
+        "NOT_GEOPARQUET" => "NOT_GEOPARQUET",
+        "UNSUPPORTED_COMPRESSION" => "UNSUPPORTED_COMPRESSION",
+        "UNSUPPORTED_ENCODING" => "UNSUPPORTED_ENCODING",
+        "UNSUPPORTED_FORMAT" => "UNSUPPORTED_FORMAT",
+        "UPLOAD_SIZE_EXCEEDED" => "UPLOAD_SIZE_EXCEEDED",
         _ => "VALIDATION_ERROR",
     }
 }
@@ -605,5 +626,18 @@ mod tests {
         .err()
         .expect("out-of-AOI point rejected");
         assert_eq!(err.code, "OUTSIDE_PACKAGE_SCOPE");
+    }
+
+    #[test]
+    fn conversion_codes_reach_the_client() {
+        for code in [
+            "INVALID_KML",
+            "INVALID_WKT",
+            "NOT_GEOPARQUET",
+            "UPLOAD_SIZE_EXCEEDED",
+        ] {
+            assert_eq!(static_code(code), code);
+        }
+        assert_eq!(static_code("anything else"), "VALIDATION_ERROR");
     }
 }
