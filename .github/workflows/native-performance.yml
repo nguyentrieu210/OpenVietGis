@@ -60,3 +60,20 @@ jobs:
           path: dist/perf
           if-no-files-found: warn
           retention-days: 30
+  mlt-toolchain:
+    # Server MLT tiles need mlt-core (edition 2024, Rust >= 1.98); the workspace pins 1.89.
+    # This proves the candidate builds and its map tests pass on the native 1.100.1 toolchain.
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "-C debuginfo=0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo +1.100.1 test --locked -p openvietgis-api-rust --features mlt-tiles-candidate --lib map_render
+      - run: cargo +1.100.1 test --locked --manifest-path crates/ovg-native-providers/advanced/Cargo.toml --features mlt-candidate mlt::
