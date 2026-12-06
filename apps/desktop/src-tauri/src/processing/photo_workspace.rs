@@ -750,7 +750,7 @@ pub async fn desktop_photo_export_products(window:WebviewWindow,host:State<'_,Ho
  let Some(folder)=app.dialog().file().blocking_pick_folder()else{return Ok(None);};
  let parent=folder.into_path().map_err(|_|"INVALID_EXPORT")?.canonicalize().map_err(|_|"INVALID_EXPORT")?;
  let dest=parent.join(format!("OpenVietGIS-{}",product_id));
- if dest.exists()||parent.starts_with(&project){return Err("INVALID_EXPORT");}
+ if dest.exists()||parent.starts_with(project.canonicalize().map_err(|_|"INVALID_EXPORT")?){return Err("INVALID_EXPORT");}
  let stage=tempfile::Builder::new().prefix(".photo-export-").tempdir_in(&parent).map_err(|_|"STORAGE_UNAVAILABLE")?;
  let stop=||job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err();
  let g=ortho::Grid{origin_x:p.grid.origin_x,origin_y:p.grid.origin_y,gsd:p.grid.gsd,width:p.grid.width,height:p.grid.height};

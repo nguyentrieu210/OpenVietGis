@@ -142,6 +142,137 @@ fn read_run(project: &Path, id: Uuid) -> Result<(PathBuf, ProductRun), &'static 
     Ok((root, run))
 }
 
+/// Completed runs (UUID-named, published by the final rename); a damaged run
+/// is not listed. With `sweep`, `.products-*` staging left by a crash or a
+/// delete is removed: only call it holding the photo job lock.
+// shortcut: the job lock is per process; a second app instance building in the same project would lose its staging. Needs a project file lock.
+fn runs(project: &Path, sweep: bool) -> Result<Vec<ProductRun>, &'static str> {
+    let base = project.join(RUNS);
+    match fs::symlink_metadata(&base) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Ok(m) if m.file_type().is_dir() => {}
+        _ => return Err("INVALID_PHOTO_ROOT"),
+    }
+    let mut out = Vec::new();
+    for e in fs::read_dir(&base).map_err(|_| "STORAGE_UNAVAILABLE")? {
+        let e = e.map_err(|_| "STORAGE_UNAVAILABLE")?;
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if sweep && name.starts_with(".products-") {
+            let _ = fs::remove_dir_all(e.path());
+        } else if let Ok(id) = Uuid::parse_str(&name) {
+            if let Ok((_, run)) = read_run(project, id) {
+                out.push(run);
+            }
+        }
+    }
+    out.sort_by_key(|r| r.job_id);
+    Ok(out)
+}
+
+/// One rename takes the run out of the list; what a failed removal leaves is
+/// staging that the next build sweeps.
+fn delete_run(project: &Path, id: Uuid) -> Result<(), &'static str> {
+    let (root, _) = read_run(project, id)?;
+    let trash = tempfile::Builder::new()
+        .prefix(".products-")
+        .tempdir_in(project.join(RUNS))
+        .map_err(|_| "STORAGE_UNAVAILABLE")?;
+    fs::rename(&root, trash.path().join("run")).map_err(|_| "STORAGE_UNAVAILABLE")?;
+    Ok(())
+}
+
+/// The picked folder, canonical, refused inside the project. Both sides are
+/// canonicalized: on Windows the picked one becomes `\\?\C:\…`.
+fn export_parent(project: &Path, picked: &Path) -> Result<PathBuf, &'static str> {
+    let parent = picked.canonicalize().map_err(|_| "INVALID_EXPORT")?;
+    if parent.starts_with(project.canonicalize().map_err(|_| "INVALID_EXPORT")?) {
+        return Err("INVALID_EXPORT");
+    }
+    Ok(parent)
+}
+
+/// Copy every file of a run into `to`. Each listed product must be present
+/// and its copy must match the recorded size and SHA-256.
+fn copy_run(
+    root: &Path,
+    run: &ProductRun,
+    to: &Path,
+    stopped: impl Fn() -> bool,
+    progress: impl Fn(u64, u64),
+) -> Result<(), &'static str> {
+    let files = fs::read_dir(root)
+        .map_err(|_| "STORAGE_UNAVAILABLE")?
+        .take(65)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "STORAGE_UNAVAILABLE")?;
+    if files.len() > 64 {
+        return Err("RESOURCE_LIMIT");
+    }
+    progress(0, files.len() as u64);
+    let mut listed = 0;
+    for (i, e) in files.iter().enumerate() {
+        if stopped() {
+            return Err("CANCELLED");
+        }
+        if !fs::symlink_metadata(e.path())
+            .map_err(|_| "STORAGE_UNAVAILABLE")?
+            .file_type()
+            .is_file()
+        {
+            return Err("INVALID_PHOTO_ROOT");
+        }
+        let copy = to.join(e.file_name());
+        fs::copy(e.path(), &copy).map_err(|_| "STORAGE_UNAVAILABLE")?;
+        if let Some(p) = run
+            .manifest
+            .products
+            .iter()
+            .find(|p| e.file_name().to_str() == Some(p.file.as_str()))
+        {
+            let (bytes, sha) = sha256(&copy)?;
+            if bytes != p.bytes || sha != p.sha256 {
+                return Err("INVALID_PHOTO_RECEIPT");
+            }
+            listed += 1;
+        }
+        progress(i as u64 + 1, files.len() as u64);
+    }
+    if listed != run.manifest.products.len() {
+        return Err("INVALID_PHOTO_RECEIPT");
+    }
+    Ok(())
+}
+
+/// New layer filled from a GeoJSON file. On failure the closed, empty layer
+/// is removed so a retry does not leave another one behind.
+fn add_layer(
+    h: &Host,
+    handle: Uuid,
+    project: &Path,
+    name: String,
+    geojson: &Path,
+) -> Result<LayerInfo, &'static str> {
+    let layer = h.create_layer(handle, name, None)?;
+    let opened = h.open_layer(handle, layer.id);
+    let imported = match &opened {
+        Ok(o) => h.import_geojson(o.handle, geojson).map(|_| ()),
+        Err(e) => Err(*e),
+    };
+    let closed = opened.map_or(Ok(()), |o| h.close(o.handle));
+    if imported.is_err() && closed.is_ok() {
+        // `layers/<id>` as in Host::layers_dir; renamed first so a partial removal is never listed as a layer.
+        let layers = project.join("layers");
+        let gone = layers.join(format!(".removed-{}", layer.id));
+        if fs::rename(layers.join(layer.id.to_string()), &gone).is_ok() {
+            let _ = fs::remove_dir_all(gone);
+        }
+    }
+    imported?;
+    closed?;
+    Ok(layer)
+}
+
 #[tauri::command]
 pub fn desktop_photo_products_status(
     window: WebviewWindow,
@@ -206,12 +337,7 @@ pub async fn desktop_photo_build_products(
         {
             return Err("INVALID_PHOTO_ROOT");
         }
-        if fs::read_dir(&base)
-            .map_err(|_| "STORAGE_UNAVAILABLE")?
-            .take(MAX_RUNS)
-            .count()
-            >= MAX_RUNS
-        {
+        if runs(&project, true)?.len() >= MAX_RUNS {
             return Err("PHOTO_RECONSTRUCTION_LIMIT");
         }
         let dest = base.join(id.to_string());
@@ -322,29 +448,24 @@ pub async fn desktop_photo_product_runs(
     handle: Uuid,
 ) -> Reply<Vec<ProductRun>> {
     crate::run(window, host.inner().clone(), move |h| {
+        runs(&h.photo_project_dir(handle)?, false)
+    })
+    .await
+}
+
+/// Delete one run and its files, so the user can get below `MAX_RUNS`.
+#[tauri::command]
+pub async fn desktop_photo_delete_run(
+    window: WebviewWindow,
+    host: State<'_, Host>,
+    handle: Uuid,
+    id: Uuid,
+    run_id: Uuid,
+) -> Reply<()> {
+    crate::run(window, host.inner().clone(), move |h| {
         let project = h.photo_project_dir(handle)?;
-        let base = project.join(RUNS);
-        match fs::symlink_metadata(&base) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
-            Ok(m) if m.file_type().is_dir() => {}
-            _ => return Err("INVALID_PHOTO_ROOT"),
-        }
-        let mut out = Vec::new();
-        for e in fs::read_dir(base)
-            .map_err(|_| "STORAGE_UNAVAILABLE")?
-            .take(MAX_RUNS + 4)
-        {
-            let e = e.map_err(|_| "STORAGE_UNAVAILABLE")?;
-            // Staging directories are not UUID-named; a damaged run is not listed.
-            let Some(id) = e.file_name().to_str().and_then(|n| Uuid::parse_str(n).ok()) else {
-                continue;
-            };
-            if let Ok((_, run)) = read_run(&project, id) {
-                out.push(run);
-            }
-        }
-        out.sort_by_key(|r| r.job_id);
-        Ok(out)
+        let _guard = acquire(handle, id, JobKind::Product)?;
+        delete_run(&project, run_id)
     })
     .await
 }
@@ -367,51 +488,25 @@ pub async fn desktop_photo_export_run(
         let Some(folder) = app.dialog().file().blocking_pick_folder() else {
             return Ok(None);
         };
-        let parent = folder
-            .into_path()
-            .map_err(|_| "INVALID_EXPORT")?
-            .canonicalize()
-            .map_err(|_| "INVALID_EXPORT")?;
+        let parent = export_parent(&project, &folder.into_path().map_err(|_| "INVALID_EXPORT")?)?;
         let dest = parent.join(format!("OpenVietGIS-products-{run_id}"));
-        if dest.exists() || parent.starts_with(&project) {
+        if dest.exists() {
             return Err("INVALID_EXPORT");
         }
         let stage = tempfile::Builder::new()
             .prefix(".photo-export-")
             .tempdir_in(&parent)
             .map_err(|_| "STORAGE_UNAVAILABLE")?;
-        let files = fs::read_dir(&root)
-            .map_err(|_| "STORAGE_UNAVAILABLE")?
-            .take(65)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| "STORAGE_UNAVAILABLE")?;
-        if files.len() > 64 {
-            return Err("RESOURCE_LIMIT");
-        }
-        job.total_files.store(files.len() as u64, Ordering::Release);
-        for (i, e) in files.iter().enumerate() {
-            if job.cancel.load(Ordering::Acquire) || h.generation(handle).is_err() {
-                return Err("CANCELLED");
-            }
-            if !fs::symlink_metadata(e.path())
-                .map_err(|_| "STORAGE_UNAVAILABLE")?
-                .file_type()
-                .is_file()
-            {
-                return Err("INVALID_PHOTO_ROOT");
-            }
-            let copied = fs::copy(e.path(), stage.path().join(e.file_name()))
-                .map_err(|_| "STORAGE_UNAVAILABLE")?;
-            let listed = run
-                .manifest
-                .products
-                .iter()
-                .find(|p| e.file_name().to_str() == Some(p.file.as_str()));
-            if listed.is_some_and(|p| p.bytes != copied) {
-                return Err("INVALID_PHOTO_RECEIPT");
-            }
-            job.completed.store(i as u64 + 1, Ordering::Release);
-        }
+        copy_run(
+            &root,
+            &run,
+            stage.path(),
+            || job.cancel.load(Ordering::Acquire) || h.generation(handle).is_err(),
+            |n, total| {
+                job.total_files.store(total, Ordering::Release);
+                job.completed.store(n, Ordering::Release);
+            },
+        )?;
         if dest.exists() {
             return Err("INVALID_EXPORT");
         }
@@ -444,17 +539,13 @@ pub async fn desktop_photo_add_contours(
             .filter(|_| run.manifest.contours_geojson)
             .ok_or("CONTOURS_NOT_AVAILABLE")?;
         let short = run_id.to_string();
-        let layer = h.create_layer(
+        add_layer(
+            &h,
             handle,
+            &project,
             format!("Đường đồng mức {interval} m · {}", &short[..8]),
-            None,
-        )?;
-        let opened = h.open_layer(handle, layer.id)?;
-        let imported = h.import_geojson(opened.handle, &root.join("Contours.geojson"));
-        let closed = h.close(opened.handle);
-        imported?;
-        closed?;
-        Ok(layer)
+            &root.join("Contours.geojson"),
+        )
     })
     .await
 }
@@ -514,5 +605,141 @@ mod tests {
         assert_eq!(last.classification, las::point::Classification::Ground);
         let cancelled = compress(&las_path, &dir.path().join("b.laz"), &AtomicBool::new(true));
         assert_eq!(cancelled.err(), Some("CANCELLED"));
+    }
+
+    fn sample(job_id: Uuid, products: Vec<products::Product>) -> ProductRun {
+        ProductRun {
+            job_id,
+            product_id: Uuid::nil(),
+            manifest: products::Manifest {
+                version: 1,
+                epsg: 32648,
+                vertical_datum: "WGS84 ellipsoidal".into(),
+                crs_wkt: String::new(),
+                options: products::Options {
+                    dsm_gsd: 0.1,
+                    ortho_gsd: None,
+                    dtm: false,
+                    contour_interval_m: None,
+                    las: false,
+                    ply: false,
+                },
+                products,
+                contours_geojson: false,
+            },
+        }
+    }
+
+    #[test]
+    fn export_parent_refuses_the_project_in_any_spelling() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("p");
+        fs::create_dir_all(project.join(RUNS)).unwrap();
+        fs::create_dir(dir.path().join("out")).unwrap();
+        // Not canonical, like Host's root on Windows next to the dialog's `\\?\` path.
+        let spelled = project.join("..").join("p");
+        for p in [&project, &spelled] {
+            assert_eq!(
+                export_parent(p, &project.join(RUNS)).err(),
+                Some("INVALID_EXPORT")
+            );
+            assert_eq!(export_parent(p, p).err(), Some("INVALID_EXPORT"));
+        }
+        assert_eq!(
+            export_parent(&spelled, &dir.path().join("out")).unwrap(),
+            dir.path().join("out").canonicalize().unwrap()
+        );
+    }
+
+    #[test]
+    fn only_completed_runs_count_and_staging_is_swept() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path();
+        let base = project.join(RUNS);
+        assert!(runs(project, true).unwrap().is_empty());
+        let id = Uuid::new_v4();
+        fs::create_dir_all(base.join(id.to_string())).unwrap();
+        fs::write(
+            base.join(id.to_string()).join("run.json"),
+            serde_json::to_vec(&sample(id, vec![])).unwrap(),
+        )
+        .unwrap();
+        fs::create_dir_all(base.join(".products-crashed").join("scratch")).unwrap();
+        fs::create_dir(base.join(Uuid::new_v4().to_string())).unwrap(); // no run.json
+        let listed = runs(project, false).unwrap();
+        assert_eq!(listed.iter().map(|r| r.job_id).collect::<Vec<_>>(), [id]);
+        assert!(base.join(".products-crashed").exists());
+        assert_eq!(runs(project, true).unwrap().len(), 1);
+        assert!(!base.join(".products-crashed").exists());
+        delete_run(project, id).unwrap();
+        assert!(runs(project, false).unwrap().is_empty());
+        assert!(!base.join(id.to_string()).exists());
+        assert_eq!(delete_run(project, id), Err("INVALID_PHOTO_ROOT"));
+        assert_eq!(fs::read_dir(&base).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn export_copy_checks_size_sha256_and_presence() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, to) = (dir.path().join("run"), dir.path().join("out"));
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("DSM.tif"), b"dsm").unwrap();
+        fs::write(root.join("Contours.prj"), b"wkt").unwrap();
+        let (bytes, sha256) = super::sha256(&root.join("DSM.tif")).unwrap();
+        let dsm = products::Product {
+            kind: "dsm".into(),
+            file: "DSM.tif".into(),
+            bytes,
+            sha256,
+            gsd: None,
+            width: None,
+            height: None,
+            extent: [0.; 4],
+            coverage: None,
+            points: None,
+            features: None,
+        };
+        let copy = |run: &ProductRun| {
+            let _ = fs::remove_dir_all(&to);
+            fs::create_dir(&to).unwrap();
+            copy_run(&root, run, &to, || false, |_, _| {})
+        };
+        let mut run = sample(Uuid::nil(), vec![dsm.clone()]);
+        assert_eq!(copy(&run), Ok(()));
+        assert_eq!(fs::read(to.join("Contours.prj")).unwrap(), b"wkt");
+        // Same size, different bytes.
+        fs::write(root.join("DSM.tif"), b"dsM").unwrap();
+        assert_eq!(copy(&run), Err("INVALID_PHOTO_RECEIPT"));
+        fs::write(root.join("DSM.tif"), b"dsm").unwrap();
+        run.manifest.products.push(products::Product {
+            file: "DTM.tif".into(),
+            ..dsm
+        });
+        assert_eq!(copy(&run), Err("INVALID_PHOTO_RECEIPT"));
+        let stopped = copy_run(&root, &sample(Uuid::nil(), vec![]), &to, || true, |_, _| {});
+        assert_eq!(stopped, Err("CANCELLED"));
+    }
+
+    #[test]
+    fn failed_contour_import_leaves_no_layer() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = Host::new(dir.path().join("root")).unwrap();
+        let w = h.open(h.create().unwrap().id).unwrap();
+        let project = h.photo_project_dir(w.handle).unwrap();
+        let (bad, good) = (
+            dir.path().join("bad.geojson"),
+            dir.path().join("good.geojson"),
+        );
+        fs::write(&bad, br#"{"type":"FeatureCollection","features":[]}"#).unwrap();
+        fs::write(&good, br#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[106.7,11.0]},"properties":{"ELEV":1}}]}"#).unwrap();
+        for _ in 0..2 {
+            assert!(add_layer(&h, w.handle, &project, "c".into(), &bad).is_err());
+        }
+        assert!(h.list_layers(w.handle).unwrap().is_empty());
+        assert_eq!(fs::read_dir(project.join("layers")).unwrap().count(), 0);
+        let layer = add_layer(&h, w.handle, &project, "c".into(), &good).unwrap();
+        let listed = h.list_layers(w.handle).unwrap();
+        assert_eq!(listed.iter().map(|l| l.id).collect::<Vec<_>>(), [layer.id]);
+        h.close(w.handle).unwrap();
     }
 }

@@ -204,6 +204,7 @@ export const desktop={
   photoProductRuns:(handle:string)=>host().core.invoke<PhotoProductRun[]>("desktop_photo_product_runs",{handle}),
   photoExportRun:(handle:string,id:string,runId:string)=>host().core.invoke<string|null>("desktop_photo_export_run",{handle,id,runId}),
   photoAddContours:(handle:string,runId:string)=>host().core.invoke<LayerInfo>("desktop_photo_add_contours",{handle,runId}),
+  photoDeleteRun:(handle:string,id:string,runId:string)=>host().core.invoke<void>("desktop_photo_delete_run",{handle,id,runId}),
 };
 
 export type UnifiedFilter={op:"exists";field:string}|{op:"eq";field:string;value:unknown}|{op:"contains";field:string;text:string}|{op:"number_range";field:string;min:number;max:number};
