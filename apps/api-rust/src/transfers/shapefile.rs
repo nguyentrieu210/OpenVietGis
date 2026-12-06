@@ -1,6 +1,6 @@
 use super::codec::{
-    extent_value, is_feature_id, normalize_encoding, Field, Finding, MAX_TRANSFER_FEATURES,
-    SUPPORTED_CRS,
+    extent_value, is_feature_id, normalize_encoding, supported_crs, Field, Finding,
+    MAX_TRANSFER_FEATURES,
 };
 use super::inspection_file::{Error, InputError, Request};
 use serde_json::{json, Map, Value};
@@ -14,7 +14,51 @@ pub(crate) use geometry::{header as shape_header, next_record};
 #[cfg(test)]
 mod tests;
 
-fn projection(raw: &[u8]) -> Option<i32> {
+/// Numeric value of `PARAMETER["name",value]` in upper-cased, space-free WKT1.
+fn parameter(flat: &str, name: &str) -> Option<f64> {
+    let marker = format!("PARAMETER[\"{name}\",");
+    let rest = &flat[flat.find(&marker)? + marker.len()..];
+    rest[..rest.find(']')?].parse().ok()
+}
+
+/// Transverse Mercator `.prj` without an EPSG authority (ESRI, MapInfo or a QGIS
+/// custom CRS): match datum, central meridian and scale to a supported zone.
+fn transverse_mercator_code(flat: &str) -> Option<i32> {
+    let vn2000 = [
+        "VIETNAM_2000",
+        "VN_2000",
+        "VN-2000",
+        "VN2000",
+        "TOWGS84[-191.904",
+    ]
+    .iter()
+    .any(|s| flat.contains(s));
+    let wgs84 = ["DATUM[\"WGS_1984\"", "DATUM[\"D_WGS_1984\""]
+        .iter()
+        .any(|s| flat.contains(s));
+    let tm = flat.contains("TRANSVERSE_MERCATOR") || flat.contains("GAUSS_KRUGER");
+    let zero = |name| parameter(flat, name).unwrap_or(0.0).abs() < 1e-9;
+    if !tm
+        || vn2000 == wgs84
+        || (parameter(flat, "FALSE_EASTING")? - 500_000.0).abs() > 1e-6
+        || !zero("FALSE_NORTHING")
+        || !zero("LATITUDE_OF_ORIGIN")
+    {
+        return None;
+    }
+    let meridian = parameter(flat, "CENTRAL_MERIDIAN")?;
+    let scale = parameter(flat, "SCALE_FACTOR")?;
+    ovg_core::crs::exchange_crs_codes()
+        .into_iter()
+        .filter(|code| ovg_core::crs::is_native_vn2000(*code) == vn2000)
+        .find(|code| {
+            ovg_core::crs::transverse_mercator(*code)
+                .is_some_and(|(m, k)| (m - meridian).abs() < 1e-7 && (k - scale).abs() < 1e-9)
+        })
+        .and_then(|code| i32::try_from(code).ok())
+}
+
+pub(super) fn projection(raw: &[u8]) -> Option<i32> {
     let decoded = String::from_utf8_lossy(raw);
     let text = decoded.trim();
     if let Some(t) = text
@@ -38,7 +82,7 @@ fn projection(raw: &[u8]) -> Option<i32> {
             if let Some(code) =
                 code.filter(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()))
             {
-                return code.parse().ok().filter(|n| SUPPORTED_CRS.contains(n));
+                return code.parse().ok().filter(|n: &i32| supported_crs(*n));
             }
         }
     }
@@ -51,7 +95,7 @@ fn projection(raw: &[u8]) -> Option<i32> {
         {
             return Some(4326);
         }
-        if upper.contains("VIETNAM_2000") {
+        if upper.contains("VIETNAM_2000") || upper.replace(' ', "").contains("TOWGS84[-191.904") {
             return Some(4756);
         }
     }
@@ -59,18 +103,7 @@ fn projection(raw: &[u8]) -> Option<i32> {
         if upper.contains("PSEUDO-MERCATOR") || upper.contains("MERCATOR_AUXILIARY_SPHERE") {
             return Some(3857);
         }
-        let flat = upper.replace(' ', "");
-        if [
-            "VIETNAM_2000",
-            "PARAMETER[\"CENTRAL_MERIDIAN\",107.75]",
-            "PARAMETER[\"SCALE_FACTOR\",0.9999]",
-            "PARAMETER[\"FALSE_EASTING\",500000]",
-        ]
-        .iter()
-        .all(|s| flat.contains(s))
-        {
-            return Some(5899);
-        }
+        return transverse_mercator_code(&upper.replace(' ', ""));
     }
     None
 }

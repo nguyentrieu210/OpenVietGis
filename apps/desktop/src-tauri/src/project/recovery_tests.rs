@@ -92,7 +92,7 @@ fn verify_qgis_geopackage(print: bool) {
     if print {
         let fixture = json!({
             "root":root, "opened":reopened, "layer":layer,
-            "viewport":host.viewport(reopened.handle,[100.,5.,110.,16.]).unwrap(),
+            "viewport":host.viewport(reopened.handle,[100.,5.,110.,16.],&[]).unwrap(),
             "attributes":host.attributes(reopened.handle,"0".into(),100,"".into()).unwrap()
         });
         std::fs::write(dir.path().join("print-source.json"), fixture.to_string()).unwrap();
@@ -321,8 +321,8 @@ fn multi_table_catalog_imports_only_selected_layer_and_reprojects(){
  let layer=h.create_layer(w.handle,"B".into(),Some((grant,"b".into(),false))).unwrap();
  assert_eq!(layer.source_epsg,Some(3857));
  let child=h.open_layer(w.handle,layer.id).unwrap();
- let v=h.viewport(child.handle,[0.9,-0.1,1.1,0.1]).unwrap();assert_eq!(v.data["features"].as_array().unwrap().len(),1);
- assert!(h.viewport(w.handle,[0.9,-0.1,1.1,0.1]).unwrap().data["features"].as_array().unwrap().is_empty());
+ let v=h.viewport(child.handle,[0.9,-0.1,1.1,0.1],&[]).unwrap();assert_eq!(v.data["features"].as_array().unwrap().len(),1);
+ assert!(h.viewport(w.handle,[0.9,-0.1,1.1,0.1],&[]).unwrap().data["features"].as_array().unwrap().is_empty());
  h.close(w.handle).unwrap();
 }
 
@@ -399,6 +399,6 @@ fn csv_import_and_compact_copy_preserve_authoritative_data(){
  assert!(h.compact_layer_copy(w.handle,&out).is_err());
  let copy=LocalStore::open(&out,32*1024*1024).unwrap();
  assert_eq!(copy.query([105.,10.,108.,13.],0,10).unwrap().len(),2);
- assert_eq!(h.viewport(w.handle,[105.,10.,108.,13.]).unwrap().data["features"].as_array().unwrap().len(),2);
+ assert_eq!(h.viewport(w.handle,[105.,10.,108.,13.],&[]).unwrap().data["features"].as_array().unwrap().len(),2);
  h.close(w.handle).unwrap();
 }

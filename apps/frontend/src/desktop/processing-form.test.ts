@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {processingRequest, processingSignature, validProcessingDistance, validateProcessingRequest} from "./processing-form";
+import {addProcessingRefs, maxProcessingFeatures, processingRequest, processingSignature, supportsGroupField, validProcessingDistance, validateProcessingRequest} from "./processing-form";
 
 const cap = (id: string) => ({id, enabled: true});
 
@@ -35,5 +35,37 @@ describe("SPEC 081 standalone processing form", () => {
     expect(processingSignature("two","10",a)).not.toBe(processingSignature("one","10",a));
     expect(processingSignature("one","11",a)).not.toBe(processingSignature("one","10",a));
     expect(processingSignature("one","10",processingRequest("buffer",left,[],"Result","20"))).not.toBe(processingSignature("one","10",a));
+  });
+});
+
+describe("SPEC 088 GeoPackage processing through the shared registry", () => {
+  const gpkg = (id: string, extra: Record<string, unknown> = {}) => ({id, enabled: true, max_features: 128, ...extra});
+  const refs = (n: number, layer = "root") => Array.from({length: n}, (_, i) => ({layer, feature: "f" + i}));
+  it("uses the host bound instead of the old 16 feature cap", () => {
+    expect(validateProcessingRequest(processingRequest("dissolve", refs(100), [], "R", ""), gpkg("dissolve"))).toBeNull();
+    expect(validateProcessingRequest(processingRequest("dissolve", refs(129), [], "R", ""), gpkg("dissolve"))).toContain("128");
+    expect(maxProcessingFeatures({id: "x", enabled: true})).toBe(16);
+    expect(maxProcessingFeatures({id: "x", enabled: true, max_features: -1})).toBe(16);
+  });
+  it("applies overlay rules to the registry ids", () => {
+    for (const op of ["difference", "intersection"] as const) {
+      expect(validateProcessingRequest(processingRequest(op, refs(1), [], "R", ""), gpkg(op))).toContain("đối tượng B");
+      expect(validateProcessingRequest(processingRequest(op, refs(1), refs(1, "mask"), "R", ""), gpkg(op))).toBeNull();
+    }
+    expect(validateProcessingRequest(processingRequest("reproject", refs(1), refs(1, "m"), "R", ""), gpkg("reproject"))).toContain("không nhận");
+  });
+  it("sends a dissolve field only to hosts that advertise it", () => {
+    const withField = processingRequest("dissolve", refs(2), [], "R", "", " zone ");
+    expect(withField.field).toBe("zone");
+    expect(processingRequest("buffer", refs(1), [], "R", "5", "zone")).not.toHaveProperty("field");
+    expect(validateProcessingRequest(withField, gpkg("dissolve", {parameters_schema: {group_by_field: {}}}))).toBeNull();
+    expect(supportsGroupField({id: "dissolve", enabled: true})).toBe(false);
+    expect(validateProcessingRequest(withField, gpkg("dissolve"))).toContain("trường nhóm");
+  });
+  it("adds whole-layer rows without duplicates and within the bound", () => {
+    const current = refs(2);
+    const next = addProcessingRefs(current, refs(5), 4);
+    expect(next.map(r => r.feature)).toEqual(["f0", "f1", "f2", "f3"]);
+    expect(addProcessingRefs(next, refs(1, "other"), 4)).toHaveLength(4);
   });
 });

@@ -338,7 +338,10 @@ impl HumanTransport for NativeHttps {
         }
         let auth = self.authorization()?;
         let response = json_request(&self.agent, url, Some(auth), body, LIMIT)?;
-        if matches!(response.status, 300..=399 | 401 | 403 | 410) {
+        // A commit 403 is a rule refusing one intent; the coordinator rechecks the session before locking.
+        if matches!(response.status, 300..=399 | 401 | 410)
+            || response.status == 403 && !matches!(route, Route::Commit)
+        {
             self.invalidate();
         } else {
             self.check_expiry()?;

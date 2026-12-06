@@ -4,7 +4,8 @@ use super::db_error;
 use super::fixtures::{materialize_fixture, regional_controls, Provenance};
 use crate::editing::domain::sha256_py_json;
 use ovg_core::crs::{
-    reference_transformation, regional_datum_transformation, FixtureRequirement,
+    crs_route, is_native_vn2000, national_transformation, reference_transformation,
+    regional_datum_transformation, CoordinateBounds, FixtureRequirement, PipelineStep,
     TransformationProfile,
 };
 use ovg_core::AppError;
@@ -93,8 +94,11 @@ async fn check_independent_controls(
 }
 // Geometry expression is an internal SQL alias, and every operation is static.
 pub(crate) fn profile_expression(profile: &TransformationProfile, geometry: &str) -> String {
+    steps_expression(profile.steps, geometry)
+}
+fn steps_expression(steps: &[PipelineStep], geometry: &str) -> String {
     let mut expr = geometry.to_owned();
-    for step in profile.steps {
+    for step in steps {
         let function = if step.inverse {
             "ST_InverseTransformPipeline"
         } else {
@@ -108,7 +112,19 @@ pub(crate) fn profile_expression(profile: &TransformationProfile, geometry: &str
     expr
 }
 fn domain_expression(profile: &TransformationProfile, geometry: &str) -> String {
-    let area = profile.geographic_bounds;
+    steps_domain(
+        profile.source_code,
+        profile.steps,
+        profile.geographic_bounds,
+        geometry,
+    )
+}
+fn steps_domain(
+    source_code: u32,
+    steps: &[PipelineStep],
+    area: CoordinateBounds,
+    geometry: &str,
+) -> String {
     let check = |expr: &str, srid: u32| {
         format!(
             "ST_CoveredBy({expr},ST_MakeEnvelope({:?},{:?},{:?},{:?},{srid}))",
@@ -117,10 +133,10 @@ fn domain_expression(profile: &TransformationProfile, geometry: &str) -> String 
     };
     let mut expr = geometry.to_owned();
     let mut conditions = Vec::new();
-    if matches!(profile.source_code, 4326 | 4756) {
-        conditions.push(check(&expr, profile.source_code))
+    if matches!(source_code, 4326 | 4756) {
+        conditions.push(check(&expr, source_code))
     }
-    for step in profile.steps {
+    for step in steps {
         let function = if step.inverse {
             "ST_InverseTransformPipeline"
         } else {
@@ -147,14 +163,34 @@ async fn check_domain(
     source: Uuid,
     profile: &TransformationProfile,
 ) -> Result<(), AppError> {
-    let predicate = domain_expression(profile, "f.geometry");
+    check_steps_domain(
+        tx,
+        org,
+        project,
+        source,
+        profile.source_code,
+        profile.steps,
+        profile.geographic_bounds,
+    )
+    .await
+}
+async fn check_steps_domain(
+    tx: &mut Transaction<'_, Postgres>,
+    org: Uuid,
+    project: Uuid,
+    source: Uuid,
+    source_code: u32,
+    steps: &[PipelineStep],
+    area: CoordinateBounds,
+) -> Result<(), AppError> {
+    let predicate = steps_domain(source_code, steps, area, "f.geometry");
     let sql = format!(
         "SELECT NOT EXISTS(SELECT 1 FROM spatial.reference_features f
       WHERE f.organization_id=$1 AND f.project_id=$2 AND f.source_id=$3 AND
       (f.geometry_state='present' AND f.geometry IS NOT NULL AND ST_SRID(f.geometry)={}
        AND ST_IsValid(f.geometry) AND NOT ST_IsEmpty(f.geometry) AND ST_Zmflag(f.geometry)=0
        AND ({predicate})) IS NOT TRUE)",
-        profile.source_code
+        source_code
     );
     let valid: bool = sqlx::query_scalar(&sql)
         .bind(org)
@@ -480,7 +516,7 @@ pub(crate) struct VerifiedDatumRead {
     pub(crate) wire: Value,
     pub(crate) bounds: ovg_core::crs::CoordinateBounds,
 }
-pub(crate) async fn verify_extended_datum_read(
+async fn regional_datum_read(
     tx: &mut Transaction<'_, Postgres>,
     org: Uuid,
     project: Uuid,
@@ -518,6 +554,41 @@ pub(crate) async fn verify_extended_datum_read(
         bounds: profile.geographic_bounds,
     })
 }
+async fn regional_source(
+    tx: &mut Transaction<'_, Postgres>,
+    org: Uuid,
+    project: Uuid,
+    source: Uuid,
+    profile: &'static TransformationProfile,
+) -> Result<&'static TransformationProfile, AppError> {
+    let verified = verify_chain(tx, org, project, source).await?;
+    if u32::try_from(verified.crs).ok() != Some(profile.source_code) {
+        return Err(outside());
+    }
+    let profile = effective_profile(verified.provenance, profile)?;
+    check_independent_controls(tx, verified.provenance, profile).await?;
+    check_domain(tx, org, project, source, profile).await?;
+    Ok(profile)
+}
+fn out_of_area(error: &AppError) -> bool {
+    error.code() == "TRANSFORMATION_OUT_OF_AREA"
+}
+/// Regional fixture evidence when the source chain proves it, else national EPSG:6960.
+pub(crate) async fn verify_extended_datum_read(
+    tx: &mut Transaction<'_, Postgres>,
+    org: Uuid,
+    project: Uuid,
+    source: Uuid,
+    native: u32,
+    geometry: &str,
+) -> Result<VerifiedDatumRead, AppError> {
+    match regional_datum_read(tx, org, project, source, native, geometry).await {
+        Err(error) if out_of_area(&error) => {
+            national_datum_read(tx, org, project, source, native, geometry).await
+        }
+        result => result,
+    }
+}
 pub(crate) async fn verify_extended_datum_source(
     tx: &mut Transaction<'_, Postgres>,
     org: Uuid,
@@ -526,23 +597,32 @@ pub(crate) async fn verify_extended_datum_source(
     native: u32,
     geometry: &str,
 ) -> Result<String, AppError> {
-    let evidence = verify_chain(tx, org, project, source).await?;
-    if !ovg_core::crs::is_extended_native_vn2000(native)
-        || u32::try_from(evidence.crs).ok() != Some(native)
-    {
-        return Err(outside());
-    }
-    datum_expression_from_native(
-        tx,
-        org,
-        project,
-        source,
-        native,
-        evidence.provenance,
-        geometry,
-    )
-    .await
+    verify_extended_datum_read(tx, org, project, source, native, geometry)
+        .await
+        .map(|read| read.expression)
 }
+/// SPEC 086: a VN-2000 layer without regional fixture evidence uses the national
+/// EPSG:6960 route (accuracy 1 m) when every feature lies inside its Vietnam area.
+async fn national_datum_read(
+    tx: &mut Transaction<'_, Postgres>,
+    org: Uuid,
+    project: Uuid,
+    source: Uuid,
+    native: u32,
+    geometry: &str,
+) -> Result<VerifiedDatumRead, AppError> {
+    let route = crs_route(native, 4326)
+        .filter(|_| is_native_vn2000(native))
+        .ok_or_else(outside)?;
+    let bounds = route.profile.geographic_bounds;
+    check_steps_domain(tx, org, project, source, native, &route.steps, bounds).await?;
+    Ok(VerifiedDatumRead {
+        expression: steps_expression(&route.steps, geometry),
+        wire: route.to_wire(),
+        bounds,
+    })
+}
+/// Regional fixture evidence when the source chain proves it, else national EPSG:6960.
 pub(crate) async fn verify_regional_source(
     tx: &mut Transaction<'_, Postgres>,
     org: Uuid,
@@ -553,14 +633,25 @@ pub(crate) async fn verify_regional_source(
     if profile.fixture_requirement == FixtureRequirement::None {
         return Ok(profile);
     }
-    let verified = verify_chain(tx, org, project, source).await?;
-    if u32::try_from(verified.crs).ok() != Some(profile.source_code) {
-        return Err(outside());
+    match regional_source(tx, org, project, source, profile).await {
+        Err(error) if out_of_area(&error) => {
+            verify_national_source(tx, org, project, source, profile).await
+        }
+        result => result,
     }
-    let profile = effective_profile(verified.provenance, profile)?;
-    check_independent_controls(tx, verified.provenance, profile).await?;
-    check_domain(tx, org, project, source, profile).await?;
-    Ok(profile)
+}
+/// National EPSG:6960 edge for the same pair; the whole layer must lie in its area.
+async fn verify_national_source(
+    tx: &mut Transaction<'_, Postgres>,
+    org: Uuid,
+    project: Uuid,
+    source: Uuid,
+    profile: &TransformationProfile,
+) -> Result<&'static TransformationProfile, AppError> {
+    let national =
+        national_transformation(profile.source_code, profile.target_code).ok_or_else(outside)?;
+    check_domain(tx, org, project, source, national).await?;
+    Ok(national)
 }
 #[cfg(test)]
 mod tests {
@@ -588,5 +679,43 @@ mod tests {
             .contains("ST_TransformPipeline(ST_InverseTransformPipeline("));
         assert!(domain_expression(p, "geometry").contains(",4756)"));
         assert!(domain_expression(p, "geometry").contains(",4326)"));
+    }
+    #[test]
+    fn national_fallback_routes_every_vn2000_zone_through_epsg_6960_with_area_checks() {
+        for code in [4756, 5899, 3405, 3406, 5897, 9205, 9212, 9218] {
+            let route = crs_route(code, 4326).unwrap();
+            let sql = steps_expression(&route.steps, "f.geometry");
+            assert!(sql.contains("f.geometry"), "{code}");
+            assert!(sql.ends_with("EPSG::6960', 4326)"), "{code}: {sql}");
+            assert_eq!(sql.contains("ST_InverseTransformPipeline"), code != 4756);
+            let domain = steps_domain(code, &route.steps, route.profile.geographic_bounds, "g");
+            assert!(
+                domain.contains("102.14,8.33,109.53,23.4,4756)"),
+                "{code}: {domain}"
+            );
+            assert!(
+                domain.contains("102.14,8.33,109.53,23.4,4326)"),
+                "{code}: {domain}"
+            );
+            assert_eq!(route.to_wire()["operation_id"], "epsg-6960-national");
+            assert_eq!(route.to_wire()["source_code"], code);
+        }
+        for (a, b) in [
+            (4756, 4326),
+            (4326, 4756),
+            (5899, 4326),
+            (4326, 5899),
+            (5899, 4756),
+        ] {
+            let regional = reference_transformation(a, b).unwrap();
+            assert_ne!(regional.fixture_requirement, FixtureRequirement::None);
+            let national = national_transformation(a, b).unwrap();
+            assert_eq!(national.fixture_requirement, FixtureRequirement::None);
+            assert_eq!(national.steps, regional.steps);
+            assert!(domain_expression(national, "g").contains("102.14,8.33,109.53,23.4"));
+        }
+        assert!(crs_route(32648, 4326)
+            .filter(|_| is_native_vn2000(32648))
+            .is_none());
     }
 }

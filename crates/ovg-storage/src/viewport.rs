@@ -1404,4 +1404,24 @@ mod encoder_measurement {
             });
         }
     }
+
+    #[test]
+    fn national_vn2000_display_keeps_the_per_feature_vietnam_area_check() {
+        let envelope = "ST_MakeEnvelope(102.14, 8.33, 109.53, 23.4, 4326)";
+        let edge = ovg_core::crs::national_transformation(5899, 4326).unwrap();
+        let sql = display_ctes(Some(edge), None);
+        assert!(
+            sql.contains(envelope) && sql.contains("EPSG::6960"),
+            "{sql}"
+        );
+        let route = ovg_core::crs::crs_route(9212, 4326).unwrap();
+        let read = crate::catalog::regional_crs::VerifiedDatumRead {
+            expression:
+                "ST_TransformPipeline(geometry, 'urn:ogc:def:coordinateOperation:EPSG::6960', 4326)"
+                    .into(),
+            wire: route.to_wire(),
+            bounds: route.profile.geographic_bounds,
+        };
+        assert!(display_ctes(None, Some(&read)).contains(envelope));
+    }
 }
