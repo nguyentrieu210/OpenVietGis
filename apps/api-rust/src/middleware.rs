@@ -55,7 +55,7 @@ pub async fn request_id_and_metrics(
     response
 }
 
-/// Query keys that carry credentials (`access_token` is accepted by the OGC services).
+/// Query keys that carry credentials (the OGC services refuse `access_token`; clients may still send it).
 const SECRET_QUERY_KEYS: [&str; 1] = ["access_token"];
 
 /// The request URI for logs and spans, with credential query values replaced by `REDACTED`.

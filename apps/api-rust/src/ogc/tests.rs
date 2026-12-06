@@ -268,7 +268,7 @@ fn features_items_query_bounds() {
             "{query}"
         );
     }
-    assert!(ItemsQuery::parse(&params("f=json&access_token=t&bbox-crs=CRS:84"), &l).is_ok());
+    assert!(ItemsQuery::parse(&params("f=json&bbox-crs=CRS:84"), &l).is_ok());
 }
 
 #[test]
@@ -388,7 +388,7 @@ fn kvp_service_version_and_request_checks() {
 #[test]
 fn wfs_capabilities_are_well_formed_and_escape_titles() {
     let l = layer(9210, HOSTILE);
-    let text = wfs::capabilities("https://gis.example/ogc/wfs?access_token=a&b&", &[l]);
+    let text = wfs::capabilities("https://gis.example/ogc/wfs?a=1&b&", &[l]);
     let doc = Document::parse(&text).expect("well-formed capabilities");
     let root = doc.root_element();
     assert!(root.has_tag_name((WFS_NS, "WFS_Capabilities")));
@@ -414,7 +414,7 @@ fn wfs_capabilities_are_well_formed_and_escape_titles() {
     let get = find(&doc, OWS_NS, "Get");
     assert_eq!(
         get.attribute((XLINK_NS, "href")),
-        Some("https://gis.example/ogc/wfs?access_token=a&b&")
+        Some("https://gis.example/ogc/wfs?a=1&b&")
     );
     let paging = doc
         .descendants()
@@ -472,7 +472,7 @@ fn wfs_gml_puts_latitude_first_for_epsg_4326_and_escapes_values() {
         "geometry": {"type": "Point", "coordinates": [105.5, 21.25]},
         "attributes": {"name": HOSTILE, "pop": 12},
     })];
-    let next = "https://gis.example/ogc/wfs?STARTINDEX=1&access_token=a&b";
+    let next = "https://gis.example/ogc/wfs?STARTINDEX=1&a=1&b";
     let text = wfs::feature_collection(
         &l,
         &rows,
@@ -808,12 +808,15 @@ async fn every_ogc_route_requires_a_credential_before_anything_else() {
             "{header}"
         );
         let separator = if route.contains('?') { '&' } else { '?' };
+        // A token in the URL is refused before any read, with or without a header.
         let query = format!("{base}{route}{separator}access_token=ovgsvc_x");
-        assert_eq!(
-            status("GET", &query, None).await,
-            StatusCode::SERVICE_UNAVAILABLE,
-            "{query}"
-        );
+        for bearer in [None, Some("ovgsvc_x")] {
+            assert_eq!(
+                status("GET", &query, bearer).await,
+                StatusCode::BAD_REQUEST,
+                "{query}"
+            );
+        }
     }
     let not_uuid = "/api/v1/organizations/x/projects/y/ogc/features";
     assert_eq!(
@@ -823,7 +826,7 @@ async fn every_ogc_route_requires_a_credential_before_anything_else() {
 }
 
 #[tokio::test]
-async fn a_non_bearer_authorization_header_does_not_hide_the_url_token() {
+async fn a_url_token_is_refused_whatever_the_authorization_header() {
     let base = format!(
         "/api/v1/organizations/{}/projects/{}/ogc/features",
         Uuid::from_u128(1),
@@ -839,14 +842,16 @@ async fn a_non_bearer_authorization_header_does_not_hide_the_url_token() {
     let app = crate::build_router(
         crate::AppState::new(crate::AppConfig::default(), None).expect("state"),
     );
-    // A proxy's or QGIS's Basic header: the URL token still reaches the read path (no database
-    // here), instead of the browser-session check.
-    let with_token = app
-        .clone()
-        .oneshot(basic(format!("{base}?access_token=ovgsvc_x")))
-        .await
-        .expect("response");
-    assert_eq!(with_token.status(), StatusCode::SERVICE_UNAVAILABLE);
+    // A proxy's or QGIS's Basic header: the URL token is refused (also in another case),
+    // never used as a credential.
+    for query in ["access_token=ovgsvc_x", "ACCESS_TOKEN=ovgsvc_x"] {
+        let with_token = app
+            .clone()
+            .oneshot(basic(format!("{base}?{query}")))
+            .await
+            .expect("response");
+        assert_eq!(with_token.status(), StatusCode::BAD_REQUEST, "{query}");
+    }
     let without = app.oneshot(basic(base)).await.expect("response");
     assert_eq!(without.status(), StatusCode::UNAUTHORIZED);
 }
