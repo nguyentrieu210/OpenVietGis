@@ -72,8 +72,8 @@
 .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-layout-controls-host{flex:none}
 .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] :is(.ovg-header-icon-action,.ovg-access-shortcut,.ovg-workbench-search-button):focus-visible{outline:2px solid rgb(var(--primary-6,22,93,255));outline-offset:-2px}
 @media(max-width:1199px){
- .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header.top.ovg-project-header[data-header-layout="compact"]{grid-template-columns:auto minmax(0,1fr) auto}
- .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar{grid-column:1/-1;grid-row:2;justify-content:flex-start}
+ .ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header.top.ovg-project-header[data-header-layout="compact"]{grid-template-columns:auto minmax(0,1fr) auto}
+ .ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar{grid-column:1/-1;grid-row:2;justify-content:flex-start}
 }
 @media(max-width:780px){
  .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-ws-trigger{max-width:100%}

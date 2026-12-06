@@ -110,7 +110,7 @@ try{
  console.log("PASS palette resize, automatic icon reflow, persistence, fit, dock hint only near toolbar, stable map while dragging");
 
 
- await page.locator('[data-layer-id="layer1"] .qgis-layer-name').click({button:"right"});await page.getByRole("menuitem",{name:"Phân quyền lớp"}).click();await page.getByLabel("Chọn Người khảo sát",{exact:true}).check();await page.getByLabel("Chọn tất cả layer đang hiển thị").check();await page.getByLabel("Chọn tất cả Sửa hình học",{exact:true}).check();
+ await page.locator('[data-layer-id="layer1"] .qgis-layer-name').click({button:"right"});await page.getByRole("menuitem",{name:"Phân quyền lớp"}).click();await page.getByLabel("Chọn Người khảo sát",{exact:true}).check();await page.getByLabel("Chọn tất cả lớp đang hiển thị").check();await page.getByLabel("Chọn tất cả Sửa hình học",{exact:true}).check();
  page.once("dialog",d=>d.accept());await page.getByRole("button",{name:"Cấp quyền hàng loạt (2)"}).click();await page.getByText("Đã cấp 2 quy tắc; 0 quy tắc đã có.").waitFor();assert.equal(scopeRules.length,2);assert.ok(scopeRules.every(r=>r.actions.includes("geometry")));
  await page.getByLabel("Chọn tất cả quy tắc đang hiển thị").check();page.once("dialog",d=>d.accept());await page.getByRole("button",{name:"Thu hồi đã chọn (2)"}).click();await page.waitForFunction(()=>!document.querySelector(".acl-existing-table tbody tr"));assert.equal(scopeRules.length,0);
  await page.getByRole("dialog").getByRole("button",{name:"Đóng",exact:true}).click();

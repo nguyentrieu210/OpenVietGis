@@ -21,3 +21,4 @@
 .lp-tabs>button.active{border-color:transparent;box-shadow:inset 3px 0 0 var(--ovg-ui-primary);font-weight:600}
 .lp-tabs>button.active span{color:var(--ovg-ui-primary)}
 .lp-tabs>button:focus-visible{outline:2px solid var(--ovg-ui-focus);outline-offset:-2px}
+@media(max-width:600px){.lp-tabs>button.active{box-shadow:inset 0 -2px 0 var(--ovg-ui-primary)}}
