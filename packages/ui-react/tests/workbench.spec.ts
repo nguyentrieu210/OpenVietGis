@@ -208,6 +208,35 @@ test('auto-hide moves a tool group to a persisted edge strip without remounting 
  await page.getByLabel('Panel',{exact:true}).selectOption('layers');await page.getByRole('button',{name:'Pin from edge'}).click();
  await expect(page.locator('.dv-edge-group')).toHaveCount(0);await expect(page.getByTestId('layers-panel')).toBeVisible();
 });
+test('phone width collapses side docks to edge strips, restores them when widened and never persists the derived layout',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?workbench');
+ const map=page.getByTestId('map-panel');await expect(map).toBeVisible();const mount=await map.getAttribute('data-mount');
+ await map.getByRole('button',{name:'Edit 0'}).click();
+ const key=layoutKey({account:'a',project:'p1',workspace:'gis'});
+ await expect.poll(()=>page.evaluate(k=>localStorage.getItem(k),key)).not.toBeNull();await page.waitForTimeout(400);
+ const saved=await page.evaluate(k=>localStorage.getItem(k),key);
+ await page.setViewportSize({width:390,height:800});
+ await expect(page.locator('.dv-edge-group')).toHaveCount(2);
+ await expect.poll(async()=>Math.round((await map.boundingBox())!.width)).toBeGreaterThanOrEqual(300);
+ await page.waitForTimeout(500);expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe(saved);
+ const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);expect(overflow).toBeLessThanOrEqual(1);
+ await page.locator('.dv-edge-group .dv-tab',{hasText:'Layers'}).click();await expect(page.getByTestId('layers-panel')).toBeVisible();
+ await page.setViewportSize({width:1280,height:800});
+ await expect(page.locator('.dv-edge-group')).toHaveCount(0);
+ await expect(page.getByTestId('layers-panel')).toBeVisible();await expect(page.getByTestId('inspector-panel')).toBeVisible();
+ const layers=(await page.getByTestId('layers-panel').boundingBox())!,inspector=(await page.getByTestId('inspector-panel').boundingBox())!,mapBox=(await map.boundingBox())!;
+ expect(layers.x).toBeLessThan(mapBox.x);expect(inspector.x).toBeGreaterThan(mapBox.x);
+ await expect(map).toHaveAttribute('data-mount',mount!);await expect(map.getByRole('button',{name:'Edit 1'})).toBeVisible();
+});
+test('opening directly at phone width keeps the wide layout for the next wide session',async({page})=>{
+ await page.setViewportSize({width:390,height:800});await page.goto('/?workbench');
+ await expect(page.getByTestId('map-panel')).toBeVisible();await expect(page.locator('.dv-edge-group')).toHaveCount(2);
+ await page.waitForTimeout(500);
+ const key=layoutKey({account:'a',project:'p1',workspace:'gis'});
+ expect(await page.evaluate(k=>Object.keys(JSON.parse(localStorage.getItem(k)||'{}').layout?.edgeGroups??{}).length,key)).toBe(0);
+ await page.setViewportSize({width:1280,height:800});await page.reload();
+ await expect(page.getByTestId('layers-panel')).toBeVisible();await expect(page.locator('.dv-edge-group')).toHaveCount(0);
+});
 test('holding a sash does not persist or snap the layout until release',async({page})=>{
  await page.setViewportSize({width:1280,height:800});await page.goto('/?workbench&studioPreset');const map=page.getByTestId('map-panel');await expect(map).toBeVisible();await page.waitForTimeout(400);
  await page.evaluate(()=>{const original=Storage.prototype.setItem;const writes:string[]=[];(window as any).__layoutWrites=writes;Storage.prototype.setItem=function(key,value){if(key.startsWith('ovg:workbench:')&&!key.endsWith(':locked'))writes.push(key);return original.call(this,key,value)}});

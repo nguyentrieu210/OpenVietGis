@@ -193,6 +193,42 @@ export function constrainWorkbench(api:DockviewApi,width:number,height:number,sp
  if(height<500&&map.group.height>0&&map.group.height<240&&bottom.length){const target=side[0]??map.group;for(const source of bottom.slice().reverse()){for(const panel of [...source.panels])panel.api.moveTo({group:target,position:'center'});normalized=true;if(map.group.height>=240)break}}
  if(normalized)map.api.setActive();
 }
+/** Below this body width a side dock cannot share the row with a usable map. */
+export const NARROW_WORKBENCH_WIDTH=600;
+type NarrowedDocks=Map<string,{side:'left'|'right';width:number}>;
+/** Phone-width hosts: move side tool groups into collapsed edge strips (the same
+ * Dockview edge groups as "auto-hide") so the map keeps the row. Records the
+ * original side and width per panel so the wide layout can be restored. */
+export function collapseSideDocks(api:DockviewApi,specs:readonly PanelSpec[],narrowed:NarrowedDocks){
+ const map=api.getPanel('map');if(!map||map.api.isMaximized())return;
+ const pinned=new Set(specs.filter(s=>s.document||s.persistent).map(s=>s.id));
+ const m=map.group.element.getBoundingClientRect();
+ // Classify against the current geometry first; each move re-lays out the grid.
+ const moves=api.groups.flatMap(g=>{
+  if(g===map.group||g.api.location.type!=='grid'||!g.api.isVisible||g.panels.some(p=>pinned.has(p.id)))return [];
+  const r=g.element.getBoundingClientRect();
+  const side=r.right<=m.left+1?'left' as const:r.left>=m.right-1?'right' as const:null;
+  return side?[{g,side,width:g.width}]:[];
+ });
+ for(const {g,side,width} of moves){
+  for(const p of g.panels)narrowed.set(p.id,{side,width});
+  api.revealEdgeGroupWithData(side,{groupId:g.id},{autoHide:false});
+  api.getEdgeGroup(side)?.collapse();
+ }
+}
+/** Undo collapseSideDocks. Panels the user re-docked or closed meanwhile are left alone. */
+export function restoreSideDocks(api:DockviewApi,narrowed:NarrowedDocks){
+ const map=api.getPanel('map');const targets=new Map<'left'|'right',NonNullable<ReturnType<DockviewApi['getPanel']>>['group']>();
+ for(const [id,{side,width}] of narrowed){
+  const p=api.getPanel(id);
+  if(!map||!p||p.group.api.location.type!=='edge')continue;
+  const group=targets.get(side);
+  if(group){p.api.moveTo({group,position:'center',skipSetActive:true});continue}
+  p.api.moveTo({group:map.group,position:side,skipSetActive:true});targets.set(side,p.group);
+  if(width>0)p.group.api.setSize({width});
+ }
+ narrowed.clear();
+}
 /** Preserve the user's outer column widths when a new absolute root group is
  * inserted. Dockview otherwise distributes space over all root siblings. The
  * center document, not Browser/Layers, supplies the space for the new dock. */
@@ -292,10 +328,15 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  const registryIds=panels.map(s=>s.id).sort().join('|');
  const registry=useMemo(()=>Object.fromEntries(registryIds.split('|').map(id=>[id,RegisteredPanel])),[registryIds]);
  const specs=new Map(panels.map(s=>[s.id,s]));
- const persist=(a:DockviewApi)=>{if(windowFlight.current||a.getPopouts().length||hidden.current.size)return;live.current.onSettledLayout?.(a);if(!persistLayout||fixedState.current)return;try{const saved=saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
+ // A narrow-host layout is derived from the saved wide one; never persist it.
+ const narrowed=useRef<NarrowedDocks>(new Map()),narrowMode=useRef(false);
+ const persist=(a:DockviewApi)=>{if(windowFlight.current||a.getPopouts().length||hidden.current.size||narrowMode.current)return;live.current.onSettledLayout?.(a);if(!persistLayout||fixedState.current)return;try{const saved=saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
  // Constraints and persistence run after the gesture/host resize settles, never
  // while Dockview is applying a pointer delta. A constraint cannot schedule itself.
- const settle=(a:DockviewApi)=>{clearTimeout(timer.current);timer.current=setTimeout(()=>{const host=bodyRef.current;if(!host||dragging.current||sizing.current||!host.clientWidth||!host.clientHeight)return;sizing.current=true;try{constrainWorkbench(a,host.clientWidth,host.clientHeight,live.current.panels,!!fixedState.current||fixedDockOrder)}finally{sizing.current=false}persist(a)},180)};
+ const settle=(a:DockviewApi)=>{clearTimeout(timer.current);timer.current=setTimeout(()=>{const host=bodyRef.current;if(!host||dragging.current||sizing.current||!host.clientWidth||!host.clientHeight)return;sizing.current=true;try{
+  // Only on crossing the threshold, so a dock the user re-pins on a phone stays put.
+  if(!fixedState.current&&!fixedDockOrder&&!liveLock.current){const narrow=host.clientWidth<NARROW_WORKBENCH_WIDTH;if(narrow&&!narrowMode.current){narrowMode.current=true;collapseSideDocks(a,live.current.panels,narrowed.current)}else if(!narrow&&narrowMode.current){narrowMode.current=false;restoreSideDocks(a,narrowed.current)}}
+  constrainWorkbench(a,host.clientWidth,host.clientHeight,live.current.panels,!!fixedState.current||fixedDockOrder)}finally{sizing.current=false}persist(a)},180)};
  // The map can occupy the whole group without a redundant tab strip. Restore
  // the native header as soon as another document joins that group.
  const syncMapHeader=(a:DockviewApi)=>{
