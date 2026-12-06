@@ -7,6 +7,7 @@ import type {WorkArea} from "../adaptive-workbench";
 import {CoreCommandBar,CoreRibbon,type CoreCommand} from "../CoreCommandBar";
 import {aliasBySemanticId} from "../workbench-command-aliases";
 import {ProjectOpenDialog} from "../ProjectOpenDialog";
+import {uiConfirm,uiPrompt} from "../ui-dialog";
 import {DesktopAppearance} from "./DesktopAppearance";
 import ManagedCandidateWorkbench from "./ManagedCandidateWorkbench";
 import {configureMapSurface} from "../map-surface";
@@ -152,7 +153,7 @@ export default function DesktopEntry(){
     if((next==="layout"||next==="analysis")&&!home&&mode==="gis"&&opened){
       dispatchStudio(next==="layout"?"workspace.layout":"workspace.processing");return;
     }
-    const proceed=()=>{if(!documents.length||window.confirm("Mở không gian SQLite cho CAD, 3D, phân tích và plugin? Các dự án GeoPackage vẫn mở trong phiên. Dữ liệu không tự động chuyển đổi.")){setAdvancedMode(next);setUnifiedMode(true)}};
+    const proceed=async()=>{if(!documents.length||await uiConfirm("Mở không gian SQLite cho CAD, 3D, phân tích và plugin? Các dự án GeoPackage vẫn mở trong phiên. Dữ liệu không tự động chuyển đổi.")){setAdvancedMode(next);setUnifiedMode(true)}};
     requestTransition(active.current?.id,"chuyển không gian làm việc",proceed)
   };
   const mayLeaveAdvanced=()=>!unifiedMode||(!advancedBusy&&window.confirm("Đóng không gian SQLite và trở về GeoPackage? Hãy lưu các chỉnh sửa trước khi rời."));
@@ -175,7 +176,7 @@ export default function DesktopEntry(){
   const dispatchStudio=(id:string)=>{if(!home&&!unifiedMode&&opened)window.dispatchEvent(new CustomEvent(STUDIO_COMMAND_EVENT,{detail:{id,projectId:opened.id}}))};
   const command=(id:CatalogCommandId,enabled:boolean,run:()=>void):Command=>{const spec=commandSpec(id);return {id,group:spec.group.vi,labels:spec.labels,icon:spec.icon||undefined,shortcut:spec.shortcut??undefined,capability:spec.capability??undefined,permission:spec.permission??undefined,platforms:spec.platforms,documentTypes:spec.documentTypes,enabled:()=>enabled,run}};
   const commands:Command[]=[
-    command("project.new",ready&&!unifiedMode&&documents.length<MAX_DOCUMENTS,()=>{const name=window.prompt("Tên dự án","Dự án mới");if(name?.trim())requestTransition(active.current?.id,"tạo dự án mới",()=>createProject(name.trim().slice(0,128),mode))}),
+    command("project.new",ready&&!unifiedMode&&documents.length<MAX_DOCUMENTS,async()=>{const name=await uiPrompt("Tên dự án","Dự án mới");if(name?.trim())requestTransition(active.current?.id,"tạo dự án mới",()=>createProject(name.trim().slice(0,128),mode))}),
     command("project.open",ready&&!(unifiedMode&&advancedBusy),()=>setPickingProject(true)),
     command("project.save",projectReady&&!!opened&&!unifiedMode,saveActive),
     command("project.restore",projectReady&&!unifiedMode,()=>requestTransition(active.current?.id,"khôi phục dự án",restore)),
@@ -264,7 +265,7 @@ export default function DesktopEntry(){
       {documents.map(d=><div key={d.handle} className="studio-document-body" hidden={unifiedMode||home||d.id!==activeId}>{caps?.local_edit&&caps.viewport?<StudioProjectDocument document={d} reportActivity={reportActivity} reportLifecycle={reportLifecycle} reportStatus={(id,status)=>setMapStatus(old=>({...old,[id]:status}))}/>:<p role="alert">Host chưa cung cấp bản đồ cục bộ.</p>}</div>)}
       {unifiedMode?<UnifiedWorkbench onProjectChange={setAdvancedProject} mode={advancedMode} pickingProject={pickingProject} onPick={setPickingProject} onBusy={setAdvancedBusy}/>:home?<StudioHome projects={projects} recent={recent} mode={mode} ready={ready} onCreate={createProject} onOpen={id=>void execute(async()=>{await open(id,mode);remember(id)})} onRestore={restore} onRefresh={()=>void execute(refresh)}/>:null}
     </main>
-    <section className="studio-diagnostics" hidden={!diagnostics}><strong>Chẩn đoán hệ thống</strong><button onClick={()=>setDiagnostics(false)}>Đóng</button><p>AI native, cloud và đồng bộ chỉ khả dụng nếu host hỗ trợ. Không tự động tải dữ liệu lên mạng.</p><p>Host: {caps?.protocol_version??"—"} · MVT: {caps?.local_tiles?"Có":"Không"}</p><button disabled={!opened||busy||!caps?.transform} onClick={()=>void transform()}>Kiểm tra CRS</button><button disabled={!jobActive} onClick={()=>void cancel()}>Hủy tác vụ</button>{result&&<output>{result}</output>}<button disabled={!opened||busy} onClick={()=>void execute(async()=>{if(opened&&window.confirm("Xuất bản sao SQLite, giữ nguyên nguồn?")){const r=await desktop.exportUnifiedCandidate(opened.handle);if(r)setMessage("Đã xuất "+r.length+" lớp")}})}>Xuất bản sao SQLite</button><ManagedCandidateWorkbench/></section>
+    <section className="studio-diagnostics" hidden={!diagnostics}><strong>Chẩn đoán hệ thống</strong><button onClick={()=>setDiagnostics(false)}>Đóng</button><p>AI native, cloud và đồng bộ chỉ khả dụng nếu host hỗ trợ. Không tự động tải dữ liệu lên mạng.</p><p>Host: {caps?.protocol_version??"—"} · MVT: {caps?.local_tiles?"Có":"Không"}</p><button disabled={!opened||busy||!caps?.transform} onClick={()=>void transform()}>Kiểm tra CRS</button><button disabled={!jobActive} onClick={()=>void cancel()}>Hủy tác vụ</button>{result&&<output>{result}</output>}<button disabled={!opened||busy} onClick={()=>void execute(async()=>{if(opened&&await uiConfirm("Xuất bản sao SQLite, giữ nguyên nguồn?")){const r=await desktop.exportUnifiedCandidate(opened.handle);if(r)setMessage("Đã xuất "+r.length+" lớp")}})}>Xuất bản sao SQLite</button><ManagedCandidateWorkbench/></section>
     <CoreCommandBar key={unifiedMode?"advanced-"+advancedMode:home?"home":activeId} commands={ribbonCommands}
       adaptivePalette keyboardScope="command-line" placeholder="Ctrl+K · Nhập mã lệnh hoặc tìm công cụ…"/>
     <WorkbenchStatusRegion className="studio-status" role="status"><span>{message||(busy||projectBusy?"Đang xử lý hoặc biên tập…":opened?"Dự án đang mở":"Sẵn sàng · Không cần tài khoản")}</span><span className="studio-spacer"/>{!unifiedMode&&activeId&&mapStatus[activeId]&&<><span>{mapStatus[activeId]!.crs}</span>{mapStatus[activeId]!.lon!==undefined&&<span>{mapStatus[activeId]!.lon!.toFixed(6)}, {mapStatus[activeId]!.lat!.toFixed(6)}</span>}{mapStatus[activeId]!.zoom!==undefined&&<span>Z {mapStatus[activeId]!.zoom!.toFixed(1)}</span>}<span>Chọn {mapStatus[activeId]!.selection}</span><span>Snap {mapStatus[activeId]!.snap}</span>{mapStatus[activeId]!.job&&<span>{mapStatus[activeId]!.job}</span>}</>}<span>{unifiedMode?"Kho nâng cao":"GeoPackage"}</span></WorkbenchStatusRegion>

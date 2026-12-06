@@ -4,6 +4,7 @@ import {LayerProperties,cleanLayerView,emptyLayerView,type LayerView} from "../L
 import {localLayer,localRow,sourceFields,mapStyle,layerStyle} from "./local-symbology";
 import type {SpatialLayer} from "@openvietgis/client-sdk";
 import type {StudioRow} from "../studio-contract";
+import {uiConfirm} from "../ui-dialog";
 import {Button,Input} from "@openvietgis/ui-react";
 import {GisIcon} from "@openvietgis/ui-react/toolbar/gis-icons";
 import {createContext,useContext,useCallback,useEffect,useRef,useState,type ReactNode,type ComponentProps} from "react";
@@ -200,7 +201,7 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  const remove=async(id:string)=>{
    if(id==="root")throw Error("Không xóa được lớp mặc định.");
    if(mapActivity.busy||mapActivity.dirty)throw Error("Hãy hoàn tất, lưu hoặc hủy bản nháp trước khi xóa lớp.");
-   if(!window.confirm(`Xóa lớp “${nameOf(id)}” khỏi dự án? Có thể khôi phục lớp vừa xóa gần nhất; lần xóa tiếp theo sẽ xóa hẳn lớp này.`))return;
+   if(!(await uiConfirm(`Xóa lớp “${nameOf(id)}” khỏi dự án? Có thể khôi phục lớp vừa xóa gần nhất; lần xóa tiếp theo sẽ xóa hẳn lớp này.`)))return;
    setProperties(null);
    const wasActive=id===active;
    if(wasActive){layerViews.current[active]=view.current;setActive("root");setVisible(v=>v.includes("root")?v:[...v,"root"])}

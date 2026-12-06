@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from "react";
 import * as maplibregl from "maplibre-gl";
 import {managedCandidate,type ManagedCandidateStatus,type ManagedCommand,type ManagedFeature,type ManagedIntent,type ManagedViewport,type ManagedWorkspaceState,type ManagedRawForm,type ManagedWorkbenchRecord} from "../platform/desktop";
+import {uiConfirm} from "../ui-dialog";
 import {ManagedCheckpointWriter,type CheckpointStatus} from "./managed-workbench-state";
 
 const safeFeatures=(value:unknown):ManagedFeature[]=>{
@@ -257,7 +258,7 @@ export default function ManagedCandidateWorkbench(){
   }
  });
  const prepareRecovery=(operation:string)=>execute(async()=>{
-  if(!canEdit||!window.confirm("Máy chủ sẽ đối chiếu thao tác gốc. Nếu chưa thực hiện, phiên managed cũ sẽ bị thu hồi vĩnh viễn để không còn gửi được thao tác cũ. Tiếp tục?"))return;
+  if(!canEdit||!(await uiConfirm("Máy chủ sẽ đối chiếu thao tác gốc. Nếu chưa thực hiện, phiên managed cũ sẽ bị thu hồi vĩnh viễn để không còn gửi được thao tác cũ. Tiếp tục?")))return;
   await writer.flush();
   await send({kind:"recovery_prepare",operation});
   await refreshRecovery();
@@ -290,7 +291,7 @@ export default function ManagedCandidateWorkbench(){
   setNotice("Đã tải dữ liệu hiện tại. Nội dung đang soạn vẫn giữ nguyên; cần đối chiếu và xác nhận lại.");
  });
  const discardReplacement=()=>execute(async()=>{
-  if(!replacementDraft||!window.confirm("Bỏ bản thay thế đang soạn? Thao tác gốc vẫn được giữ nguyên."))return;
+  if(!replacementDraft||!(await uiConfirm("Bỏ bản thay thế đang soạn? Thao tác gốc vẫn được giữ nguyên.")))return;
   const expected=await replacementWriter.flush();
   const result=await send({kind:"recovery_draft_discard",expected});
   if(result.kind!=="recovery_draft_saved"||result.revision!==expected+1)throw Error("INVALID_RECOVERY_DRAFT_RECEIPT");
@@ -343,16 +344,17 @@ export default function ManagedCandidateWorkbench(){
  const loadLayer=(layer:string)=>execute(async()=>{
   const previous=current.current;
   if(previous?.layer===layer)return;
-  if(previous?.form&&!window.confirm("Bỏ phần nhập dở của đối tượng đang chọn? Bản đã vào hàng chờ vẫn được giữ."))return;
+  if(previous?.form&&!(await uiConfirm("Bỏ phần nhập dở của đối tượng đang chọn? Bản đã vào hàng chờ vẫn được giữ.")))return;
   await writer.flush();
   const nextPins=await readLayer(layer,null);
   change(cleanState(layer,nextPins,previous?.viewport??initialViewport));setStale(false);
   await writer.flush();
  });
- const choose=(feature:ManagedFeature)=>{
+ const choose=async(feature:ManagedFeature)=>{
   const previous=current.current;
   if(!previous||!pins||guard.current||previous.selected_feature===feature.feature_id)return;
-  if(previous.form&&!window.confirm("Bỏ phần nhập dở? Bản đã vào hàng chờ vẫn được giữ."))return;
+  if(previous.form&&!(await uiConfirm("Bỏ phần nhập dở? Bản đã vào hàng chờ vẫn được giữ.")))return;
+  if(current.current!==previous||guard.current)return; // state may have moved while the dialog was open
   setSelected(feature);setStale(false);
   change(cleanState(previous.layer,pins,previous.viewport,feature.feature_id));
  };
@@ -369,14 +371,14 @@ export default function ManagedCandidateWorkbench(){
  const discardRaw=()=>execute(async()=>{
   const previous=current.current;
   if(!previous?.form||!pins)return;
-  if(!window.confirm("Bỏ bản nhập dở và lấy lại thuộc tính của phiên hiện tại?"))return;
+  if(!(await uiConfirm("Bỏ bản nhập dở và lấy lại thuộc tính của phiên hiện tại?")))return;
   await writer.flush();
   change(cleanState(previous.layer,pins,previous.viewport,selected?.feature_id??null));setStale(false);
   await writer.flush();
  });
  const queue=()=>execute(async()=>{
   if(!current.current?.form||stale)throw Error("MANAGED_DRAFT_CONFLICT");
-  if(outbox.some(row=>row.state==="queued")&&!window.confirm("Hàng chờ có bản nháp. Tiếp tục ghi một thao tác mới?"))return;
+  if(outbox.some(row=>row.state==="queued")&&!(await uiConfirm("Hàng chờ có bản nháp. Tiếp tục ghi một thao tác mới?")))return;
   const revision=await writer.flush();
   // Native parses the exact persisted form, verifies its original revisions,
   // and queues it atomically with clearing the raw form. Never retry a submit.
@@ -445,7 +447,7 @@ export default function ManagedCandidateWorkbench(){
  const enroll=()=>execute(async()=>{
   if((!state?.enrollment_available&&!state?.recovery_available)||state.authorization_status!=="callback_validated")return;
   const recovering=state.recovery_available;
-  if(!window.confirm(recovering?"Xác thực lại bằng đúng tài khoản đã tạo kho. Hàng chờ phiên cũ được bảo toàn để đối soát, không tự gửi lại.":"Tạo kho offline đầu tiên cho dự án đã cấu hình? Bản thử nghiệm không thay thế bất kỳ kho dữ liệu cũ nào."))return;
+  if(!(await uiConfirm(recovering?"Xác thực lại bằng đúng tài khoản đã tạo kho. Hàng chờ phiên cũ được bảo toàn để đối soát, không tự gửi lại.":"Tạo kho offline đầu tiên cho dự án đã cấu hình? Bản thử nghiệm không thay thế bất kỳ kho dữ liệu cũ nào.")))return;
   try{await openStatus(await managedCandidate.completeEnrollment());setNotice(recovering?"Đã xác thực lại đúng tài khoản và mở kho cũ. Xem các thao tác phiên trước trong mục phục hồi.":"Đã xác minh gói dữ liệu có chữ ký và mở kho native.")}
   finally{await refreshStatus();}
  });
@@ -494,7 +496,7 @@ export default function ManagedCandidateWorkbench(){
  });
  const submitOperation=(operation:string,recovering:boolean)=>execute(async()=>{
   if(replacementDraft)throw Error("Hoàn tất hoặc hủy phần soạn bản thay thế trước khi đồng bộ.");
-  if(!recovering&&(!canEdit||!window.confirm("Gửi đúng thao tác đã lưu lên máy chủ? Nếu mất phản hồi, hệ thống chỉ đối soát biên nhận, không gửi lại.")))return;
+  if(!recovering&&(!canEdit||!(await uiConfirm("Gửi đúng thao tác đã lưu lên máy chủ? Nếu mất phản hồi, hệ thống chỉ đối soát biên nhận, không gửi lại."))))return;
   await writer.flush();
   try{
    const result=await send({kind:recovering?"recover":"send",operation});
@@ -518,7 +520,7 @@ export default function ManagedCandidateWorkbench(){
  // Same stored bytes under the same operation ID: the server replays a landed commit instead of applying it twice.
  const resend=(operation:string)=>execute(async()=>{
   if(replacementDraft)throw Error("Hoàn tất hoặc hủy phần soạn bản thay thế trước khi đồng bộ.");
-  if(!canEdit||!window.confirm("Gửi lại đúng thao tác này với cùng mã? Nếu lần trước đã tới máy chủ, máy chủ chỉ trả lại biên nhận cũ, không ghi lần hai."))return;
+  if(!canEdit||!(await uiConfirm("Gửi lại đúng thao tác này với cùng mã? Nếu lần trước đã tới máy chủ, máy chủ chỉ trả lại biên nhận cũ, không ghi lần hai.")))return;
   await writer.flush();
   try{
    const result=await send({kind:"resend",operation});
@@ -531,7 +533,7 @@ export default function ManagedCandidateWorkbench(){
   }
  });
  const discardConflict=(operation:string)=>execute(async()=>{
-  if(!window.confirm("Bỏ thao tác xung đột này? Nội dung vẫn nằm trong kho mã hóa nhưng sẽ không được gửi."))return;
+  if(!(await uiConfirm("Bỏ thao tác xung đột này? Nội dung vẫn nằm trong kho mã hóa nhưng sẽ không được gửi.")))return;
   const result=await send({kind:"discard",operation});
   if(result.kind!=="done")throw Error("INVALID_MANAGED_REPLY");
   await refreshOutbox();
@@ -550,7 +552,7 @@ export default function ManagedCandidateWorkbench(){
    }
   }
   if(!target)throw Error("MANAGED_DRAFT_NOT_FOUND");
-  if(!window.confirm("Dữ liệu trên máy chủ đã thay đổi. Áp dụng lại đúng các sửa đổi này lên bản mới nhất? Các trường được sửa sẽ ghi đè giá trị mới.\n\n"+JSON.stringify(intent.edits).slice(0,600)))return;
+  if(!(await uiConfirm("Dữ liệu trên máy chủ đã thay đổi. Áp dụng lại đúng các sửa đổi này lên bản mới nhất? Các trường được sửa sẽ ghi đè giá trị mới.\n\n"+JSON.stringify(intent.edits).slice(0,600))))return;
   const reply=await send({kind:"replace_conflict",operation,replacement:{operation:crypto.randomUUID(),layer:target.layer,
    base_content_revision:target.pins.content_revision,base_schema_revision:target.pins.schema_revision,edits:intent.edits}});
   if(reply.kind!=="queued")throw Error("INVALID_MANAGED_REPLY");

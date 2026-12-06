@@ -434,9 +434,10 @@ await withStudio(async page=>{
   await search.fill(id);await expect(page.locator(".ovg-ws-card")).toHaveCount(1);await search.press("Enter");
   await market.getByRole("button",{name:"Thẻ",exact:true}).click();
   const schema=market.getByRole("button",{name:"Kiểm tra schema",exact:true});
-  page.once("dialog",d=>d.dismiss());await schema.click();
+  const consent=page.getByRole("dialog",{name:"Xác nhận",exact:true});
+  await schema.click();await consent.getByRole("button",{name:"Hủy",exact:true}).click();
   await expect(market.getByRole("table"),"Dismissing consent must leave no schema table").toHaveCount(0);
-  page.once("dialog",d=>d.accept());await schema.click();
+  await schema.click();await consent.getByRole("button",{name:"Đồng ý",exact:true}).click();
   await expect(market.getByRole("table").getByRole("cell",{name:"Đường tỉnh",exact:true})).toBeVisible();
   await expect(market.getByRole("table").getByRole("cell",{name:"Mốc khảo sát",exact:true})).toBeVisible();
   await catalogSearch.fill("xyz-khong-co");
@@ -446,7 +447,7 @@ await withStudio(async page=>{
   await expect(market.getByRole("button",{name:"Thẻ",exact:true})).toHaveAttribute("aria-pressed","true");
   await expect(market.getByRole("table").getByRole("cell",{name:"Mốc khảo sát",exact:true})).toBeVisible();
   await market.getByRole("button",{name:"Danh sách",exact:true}).click();
-  page.once("dialog",d=>d.accept());await market.getByRole("button",{name:"Tổng quan dự án",exact:true}).click();
+  await market.getByRole("button",{name:"Tổng quan dự án",exact:true}).click();await consent.getByRole("button",{name:"Đồng ý",exact:true}).click();
   const result=market.getByRole("region",{name:"Tổng quan dự án"});
   await expect(result.getByText("Lớp dữ liệu",{exact:true})).toBeVisible();
   assert.equal(await result.locator("dd").first().innerText(),String(total));

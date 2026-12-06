@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {PluginCatalog} from "@openvietgis/ui-react/workbench/extension-catalog";
 import {Actions,Button} from "@openvietgis/ui-react/compat";
 import {localPlugins,type LocalPluginManifest} from "../platform/desktop";
+import {uiConfirm} from "../ui-dialog";
 
 type Props={handle?:string;revision?:string;expanded?:boolean;onPick:()=>void};
 type Result={plugin:string;label:string;revision:string;data:unknown};
@@ -39,7 +40,7 @@ export default function LocalPluginPanel({handle,revision,expanded=false,onPick}
   },[handle,revision]);
   async function run(manifest:LocalPluginManifest,command:LocalPluginManifest["commands"][number]){
     if(!handle||revision===undefined||running.current)return;
-    if(!window.confirm("Cho phép "+manifest.display_name+" đọc cấu trúc dự án hiện tại?"))return;
+    if(!(await uiConfirm("Cho phép "+manifest.display_name+" đọc cấu trúc dự án hiện tại?")))return;
     const current=generation.current;
     running.current=true;setBusy(true);setError("");setResult(undefined);
     try{
