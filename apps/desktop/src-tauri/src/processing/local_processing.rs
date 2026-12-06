@@ -212,10 +212,12 @@ pub fn attributes(op: AlgorithmId, row: &Output) -> Value {
     if !analysis(op) || op.keeps_source() {
         return flatten(row.attributes.clone());
     }
+    // `processing_inputs` ids are `<stable id>@<revision>`; lineage carries the plain id, as on Web.
+    let plain = |ids: &[String]| ids.first().map(|id| id.split_once('@').map_or(id.as_str(), |(id, _)| id).to_owned());
     let mut out = Map::new();
-    out.insert("source_feature_id".into(), json!(row.source_ids.first()));
+    out.insert("source_feature_id".into(), json!(plain(&row.source_ids)));
     if op.requires_overlay() && op != AlgorithmId::CountPointsInPolygon {
-        out.insert("overlay_feature_id".into(), json!(row.overlay_ids.first()));
+        out.insert("overlay_feature_id".into(), json!(plain(&row.overlay_ids)));
     }
     let Value::Object(map) = &row.attributes else { return Value::Object(out) };
     for (k, v) in map {

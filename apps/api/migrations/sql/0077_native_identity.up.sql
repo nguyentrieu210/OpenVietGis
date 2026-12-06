@@ -77,6 +77,18 @@ BEGIN
         LEFT JOIN pg_catalog.pg_attribute AS a
           ON a.attrelid = k.conrelid AND k.conkey = ARRAY[a.attnum]
         WHERE k.conrelid = ANY (native) AND k.contype IN ('p', 'u', 'x')
+    )
+    -- Only the candidate's checks and foreign keys, all re-created below: any other one
+    -- could block a revocation or detachment, or cascade rows away.
+    OR EXISTS (
+        SELECT 1 FROM pg_catalog.pg_constraint AS k
+        WHERE k.conrelid = ANY (native) AND k.contype IN ('c', 'f')
+          AND k.conname::text NOT IN (
+              'mobile_grants_code_hash_check', 'mobile_grants_web_session_id_fkey',
+              'mobile_grants_user_id_fkey', 'mobile_sessions_access_hash_check',
+              'mobile_sessions_web_session_id_fkey', 'mobile_sessions_user_id_fkey',
+              'mobile_sessions_detached_revoked', 'mobile_refresh_hash_check',
+              'mobile_refresh_session_id_fkey')
     ) THEN
         RAISE EXCEPTION 'native identity tables exist but are not the reviewed contracts/mobile candidate; adopt them by review';
     END IF;
@@ -131,11 +143,13 @@ CREATE TABLE IF NOT EXISTS identity.mobile_refresh (
     used_at timestamptz
 );
 
--- One set of relationship rules for a fresh and an adopted schema (the
+-- One set of checks and relationship rules for a fresh and an adopted schema (the
 -- candidate's inline constraints carry the same default names).
 ALTER TABLE identity.mobile_grants
+    DROP CONSTRAINT IF EXISTS mobile_grants_code_hash_check,
     DROP CONSTRAINT IF EXISTS mobile_grants_web_session_id_fkey,
     DROP CONSTRAINT IF EXISTS mobile_grants_user_id_fkey,
+    ADD CONSTRAINT mobile_grants_code_hash_check CHECK (octet_length(code_hash) = 32),
     ADD CONSTRAINT mobile_grants_web_session_id_fkey
         FOREIGN KEY (web_session_id) REFERENCES identity.web_sessions (id) ON DELETE CASCADE,
     ADD CONSTRAINT mobile_grants_user_id_fkey
@@ -143,6 +157,8 @@ ALTER TABLE identity.mobile_grants
 
 ALTER TABLE identity.mobile_sessions
     ALTER COLUMN web_session_id DROP NOT NULL,
+    DROP CONSTRAINT IF EXISTS mobile_sessions_access_hash_check,
+    ADD CONSTRAINT mobile_sessions_access_hash_check CHECK (octet_length(access_hash) = 32),
     DROP CONSTRAINT IF EXISTS mobile_sessions_web_session_id_fkey,
     DROP CONSTRAINT IF EXISTS mobile_sessions_user_id_fkey,
     DROP CONSTRAINT IF EXISTS mobile_sessions_detached_revoked,
@@ -154,6 +170,8 @@ ALTER TABLE identity.mobile_sessions
         CHECK (web_session_id IS NOT NULL OR revoked_at IS NOT NULL);
 
 ALTER TABLE identity.mobile_refresh
+    DROP CONSTRAINT IF EXISTS mobile_refresh_hash_check,
+    ADD CONSTRAINT mobile_refresh_hash_check CHECK (octet_length(hash) = 32),
     DROP CONSTRAINT IF EXISTS mobile_refresh_session_id_fkey,
     ADD CONSTRAINT mobile_refresh_session_id_fkey
         FOREIGN KEY (session_id) REFERENCES identity.mobile_sessions (id) ON DELETE CASCADE;

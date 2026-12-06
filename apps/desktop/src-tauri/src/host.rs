@@ -823,7 +823,7 @@ mod tests{
         let rows=h.attributes(r.handle,"0".into(),10,"".into()).unwrap();
         let attrs=&rows["rows"][0]["attributes"];
         assert_eq!((attrs["point_count"].clone(),attrs["input_name"].clone()),(json!(3),json!("A")));
-        assert!(attrs["source_feature_id"].as_str().unwrap().starts_with(&poly.to_string()));
+        assert_eq!(attrs["source_feature_id"],json!(poly.to_string()));
         // Sources are unchanged: the root layer still holds its one polygon.
         assert_eq!(h.attributes(w.handle,"0".into(),10,"".into()).unwrap()["rows"].as_array().unwrap().len(),1);
         h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();

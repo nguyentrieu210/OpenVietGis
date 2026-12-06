@@ -232,6 +232,18 @@ async fn native_identity_upgrade_rollback_and_parent_lifecycle() {
                     "ALTER TABLE identity.mobile_sessions ALTER COLUMN user_id DROP NOT NULL",
                     "ALTER TABLE identity.mobile_sessions ALTER COLUMN user_id SET NOT NULL",
                 ),
+                // An extra check would block every revocation; an extra NO ACTION key
+                // would block detaching sessions when their browser session is deleted.
+                (
+                    "ALTER TABLE identity.mobile_sessions
+                         ADD CONSTRAINT ovg085_never_revoked CHECK (revoked_at IS NULL)",
+                    "ALTER TABLE identity.mobile_sessions DROP CONSTRAINT ovg085_never_revoked",
+                ),
+                (
+                    "ALTER TABLE identity.mobile_sessions ADD CONSTRAINT ovg085_parent
+                         FOREIGN KEY (web_session_id) REFERENCES identity.web_sessions (id)",
+                    "ALTER TABLE identity.mobile_sessions DROP CONSTRAINT ovg085_parent",
+                ),
             ] {
                 execute(&mut conn, add).await;
                 let refused = migrate(&mut conn, &set, &policy, Direction::Up, NATIVE).await;
@@ -312,7 +324,7 @@ async fn native_identity_upgrade_rollback_and_parent_lifecycle() {
         .expect("re-upgrade native identity");
     assert!(exists(&mut conn, "identity.mobile_refresh").await);
     println!(
-        "PASS 0077 native identity: refusals (shape, rule, trigger, RLS, NOT NULL), candidate \
+        "PASS 0077 native identity: refusals (shape, rule, trigger, RLS, NOT NULL, check, foreign key), candidate \
          adoption (2 shapes, grants normalized), fresh shape, parent lifecycle, rollback, re-upgrade"
     );
 }
