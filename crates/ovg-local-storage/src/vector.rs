@@ -39,16 +39,20 @@ impl LocalStore{
         if v["type"]!="FeatureCollection"||v.as_object().ok_or(Error::Invalid)?.keys().any(|k|!matches!(k.as_str(),"type"|"features"|"bbox")){return Err(Error::Invalid);}
         let rows=v["features"].as_array().ok_or(Error::Invalid)?;
         if rows.len()>MAX_ROWS||rows.is_empty(){return Err(Error::Limit);}
-        let mutations=rows.iter().map(feature).collect::<Result<Vec<_>,_>>()?;
+        let mut mutations=rows.iter().map(feature).collect::<Result<Vec<_>,_>>()?;
+        // RFC 7946 input is WGS 84; a store in another CRS keeps it on the national route.
+        if self.srid!=4326{
+            for m in &mut mutations{if let Some(w)=&m.wkb{m.wkb=Some(ovg_mobile_engine::crs::transform_wkb(w,4326,self.srid).map_err(|_|Error::Invalid)?);}}
+        }
         self.apply_batch(&mutations)?;Ok(mutations.len() as u32)
     }
     /// RFC 7946 XY, bounded candidate export. Explicit refusal if dataset exceeds one page.
     pub fn export_geojson(&self)->Result<String,Error>{
         let mut db=self.lock()?;
         let tx=db.transaction()?;
-        let rows=Self::query_in(&tx,[-180.,-90.,180.,90.],0,MAX_ROWS as u32)?;
+        let rows=self.query_in(&tx,[-180.,-90.,180.,90.],0,MAX_ROWS as u32)?;
         let last=rows.last().map_or(0,|r|r.0);
-        if !Self::query_in(&tx,[-180.,-90.,180.,90.],last,1)?.is_empty(){return Err(Error::Limit);}
+        if !self.query_in(&tx,[-180.,-90.,180.,90.],last,1)?.is_empty(){return Err(Error::Limit);}
         let mut features=Vec::with_capacity(rows.len());let mut size=0usize;
         for (_,f) in rows{
             let g=parse_xy_wkb(&f.wkb,&ValidationLimits::default()).map_err(|_|Error::Invalid)?;
@@ -77,7 +81,9 @@ impl LocalStore{
             let a=row.get(xi).ok_or(Error::Invalid)?.parse::<f64>().map_err(|_|Error::Invalid)?;
             let b=row.get(yi).ok_or(Error::Invalid)?.parse::<f64>().map_err(|_|Error::Invalid)?;
             // VN-2000 zones use the national EPSG:6960 route, UTM 48N/49N a projection only (SPEC 086).
-            let p=if matches!(epsg,4326|3857){kernel.transform_point(epsg,4326,Coord2D::new(a,b))}else{ovg_spatial::transform_national(epsg,4326,Coord2D::new(a,b))}.map_err(|_|Error::Invalid)?;
+            // A store in another CRS takes the direct route from the source CRS.
+            let p=(if self.srid!=4326{ovg_spatial::transform_national(epsg,self.srid,Coord2D::new(a,b))}
+                else if matches!(epsg,4326|3857){kernel.transform_point(epsg,4326,Coord2D::new(a,b))}else{ovg_spatial::transform_national(epsg,4326,Coord2D::new(a,b))}).map_err(|_|Error::Invalid)?;
             let props:serde_json::Map<String,Value>=headers.iter().zip(row.iter()).map(|(k,v)|(k.to_owned(),json!(v))).collect();
             mutations.push(feature(&json!({"type":"Feature","geometry":{"type":"Point","coordinates":[p.x,p.y]},"properties":props}))?);
         }
@@ -94,7 +100,7 @@ impl LocalStore{
         if label.is_some_and(|s|!valid(s))||category.is_some_and(|s|!valid(s))||
            filter.is_some_and(|(s,v)|!valid(s)||!matches!(v,Value::String(_)|Value::Number(_)|Value::Bool(_)|Value::Null)||v.to_string().len()>4096){return Err(Error::Invalid);}
         let mut db=self.lock()?;let tx=db.transaction()?;
-        let rows=Self::query_in(&tx,bbox,0,513)?;
+        let rows=self.query_in(&tx,bbox,0,513)?;
         let mut features=Vec::new();let mut size=0usize;let mut last=0i64;
         let palette=["#1565c0","#2e7d32","#c62828","#ef6c00","#6a1b9a","#00838f","#455a64","#ad1457"];
         let scalar=|v:&Value|matches!(v,Value::String(_)|Value::Number(_)|Value::Bool(_));
@@ -117,7 +123,7 @@ impl LocalStore{
             if size+n>1024*1024{break;}
             size+=n;last=fid;features.push(v);
         }
-        let truncated=!Self::query_in(&tx,bbox,last,1)?.is_empty();
+        let truncated=!self.query_in(&tx,bbox,last,1)?.is_empty();
         tx.commit()?;
         Ok(json!({"data":{"type":"FeatureCollection","features":features},"truncated":truncated}).to_string())
     }
@@ -126,7 +132,7 @@ impl LocalStore{
     pub fn viewport_filtered(&self,bbox:[f64;4],field:&str,value:&Value)->Result<String,Error>{
         if field.is_empty()||field.len()>128||field.chars().any(char::is_control)||!matches!(value,Value::String(_)|Value::Number(_)|Value::Bool(_)|Value::Null)||value.to_string().len()>4096{return Err(Error::Invalid);}
         let mut db=self.lock()?;let tx=db.transaction()?;
-        let rows=Self::query_in(&tx,bbox,0,513)?;
+        let rows=self.query_in(&tx,bbox,0,513)?;
         let mut features=Vec::new();let mut size=0usize;let mut last=0i64;
         for (index,(fid,f)) in rows.into_iter().enumerate(){
             if index>=512{break;}
@@ -137,13 +143,13 @@ impl LocalStore{
             if size+n>1024*1024{break;}
             size+=n;last=fid;features.push(v);
         }
-        let truncated=!Self::query_in(&tx,bbox,last,1)?.is_empty();
+        let truncated=!self.query_in(&tx,bbox,last,1)?.is_empty();
         tx.commit()?;
         Ok(json!({"data":{"type":"FeatureCollection","features":features},"truncated":truncated}).to_string())
     }
     pub fn viewport_geojson(&self,bbox:[f64;4])->Result<String,Error>{
         let mut db=self.lock()?;let tx=db.transaction()?;
-        let rows=Self::query_in(&tx,bbox,0,513)?;
+        let rows=self.query_in(&tx,bbox,0,513)?;
         let mut features=Vec::new();let mut size=0usize;let mut last=0i64;
         for (fid,f) in rows{
             if features.len()>=512{break;}
@@ -153,7 +159,7 @@ impl LocalStore{
             if size+n>1024*1024{break;}
             size+=n;last=fid;features.push(v);
         }
-        let truncated=!Self::query_in(&tx,bbox,last,1)?.is_empty();
+        let truncated=!self.query_in(&tx,bbox,last,1)?.is_empty();
         tx.commit()?;
         Ok(json!({"data":{"type":"FeatureCollection","features":features},"truncated":truncated}).to_string())
     }

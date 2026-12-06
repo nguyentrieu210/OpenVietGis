@@ -9,6 +9,46 @@ pub fn operation(source:u32,target:u32)->Result<serde_json::Value,Error>{referen
 pub fn transform(source:u32,target:u32,x:f64,y:f64)->Result<[f64;2],Error>{
  let p=PortableTransformKernel::new().transform_point(source,target,Coord2D::new(x,y)).map_err(|e|Error::Spatial(e.to_string()))?;Ok([p.x,p.y])
 }
+/// Desktop layer storage CRSs: the SPEC 086 exchange set (SPEC 101 FR-001). Mobile stores stay 4326.
+pub fn is_layer_crs(code:u32)->bool{ovg_core::crs::is_exchange_crs(code)}
+/// WGS 84 rectangle `[min_x,min_y,max_x,max_y]` where the national route between 4326 and `code` applies.
+pub fn route_area(code:u32)->Option<[f64;4]>{
+ ovg_core::crs::crs_route(4326,code).map(|r|{let b=r.profile.geographic_bounds;[b.min_x,b.min_y,b.max_x,b.max_y]})
+}
+/// `gpkg_spatial_ref_sys` name and OGC WKT of an exchange CRS.
+pub fn definition(code:u32)->Option<(&'static str,&'static str)>{
+ ovg_core::crs::crs_definitions().find(|(c,_,_)|u32::try_from(*c)==Ok(code)).map(|(_,name,wkt)|(name,wkt))
+}
+/// Every vertex through the shared national route (SPEC 086 FR-002/FR-003): no
+/// caller pipelines, no fallback. The first vertex outside the route area refuses
+/// the whole geometry with the route's error code.
+pub fn transform_wkb(wkb:&[u8],source:u32,target:u32)->Result<Vec<u8>,Error>{
+ use geo::MapCoords;
+ let g=ovg_spatial::parse_xy_wkb(wkb,&ovg_spatial::ValidationLimits::default()).map_err(|_|Error::InvalidBatch)?.geometry;
+ let mapped=g.try_map_coords(|c|ovg_spatial::transform_national(source,target,Coord2D::new(c.x,c.y)).map(|p|geo::Coord{x:p.x,y:p.y}).map_err(|e|Error::Spatial(e.code().to_owned())))?;
+ ovg_spatial::encode_wkb(&mapped,None).map_err(|_|Error::InvalidBatch)
+}
+/// Map geometry (WGS 84) into layer CRS `target` for an edit. A vertex equal, to 1e-9°, to
+/// the WGS 84 image of a vertex of `stored` (the current geometry, in `target`) keeps the
+/// stored coordinates exactly, so vertices the user did not move never drift.
+pub fn edit_to_layer_crs(wkb:&[u8],target:u32,stored:Option<&[u8]>)->Result<Vec<u8>,Error>{
+ use geo::{CoordsIter,MapCoords};
+ let limits=ovg_spatial::ValidationLimits::default();
+ let key=|c:geo::Coord<f64>|((c.x*1e9).round() as i64,(c.y*1e9).round() as i64);
+ let mut keep=std::collections::HashMap::new();
+ if let Some(s)=stored{
+  let native=ovg_spatial::parse_xy_wkb(s,&limits).map_err(|_|Error::InvalidBatch)?.geometry;
+  let image=ovg_spatial::parse_xy_wkb(&transform_wkb(s,target,4326)?,&limits).map_err(|_|Error::InvalidBatch)?.geometry;
+  for(n,i)in native.coords_iter().zip(image.coords_iter()){keep.entry(key(i)).or_insert(n);}
+ }
+ let g=ovg_spatial::parse_xy_wkb(wkb,&limits).map_err(|_|Error::InvalidBatch)?.geometry;
+ let keep=&keep;
+ let mapped=g.try_map_coords(|c|match keep.get(&key(c)){
+  Some(n)=>Ok(*n),
+  None=>ovg_spatial::transform_national(4326,target,Coord2D::new(c.x,c.y)).map(|p|geo::Coord{x:p.x,y:p.y}).map_err(|e|Error::Spatial(e.code().to_owned())),
+ })?;
+ ovg_spatial::encode_wkb(&mapped,None).map_err(|_|Error::InvalidBatch)
+}
 pub fn vn2000_native(source:u32,target:u32,x:f64,y:f64)->Result<[f64;2],Error>{
  let p=project_native_vn2000(source,target,Coord2D::new(x,y)).map_err(|e|Error::Spatial(e.to_string()))?;Ok([p.x,p.y])
 }
