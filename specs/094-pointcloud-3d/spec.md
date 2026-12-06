@@ -39,11 +39,15 @@ line-of-sight and sun/shadow studies, without unbounded memory on large clouds.
 - **FR-007** DTM GeoTIFF: the accepted lower envelope (the minimum ground height per cell) is written with
   `geotiff::elevation`; NaN marks rejected or empty cells; no interpolation. Metre CRS only: WGS84 UTM or a
   native VN-2000 zone.
-- **FR-008** LAS export reuses `las_export` (LAS 1.2, format 2) and keeps XYZ, intensity, returns, class, RGB of
-  the classified points; point, per-return counts and bounds are back-patched after streaming. Outputs are
-  staged next to the destination and never overwrite an existing file.
+- **FR-008** LAS export reuses `las_export` (LAS 1.2, format 2) with the source's per-axis scale and offset and
+  keeps XYZ, intensity, returns, class, synthetic/key-point/withheld flags (overlap as class 12) and RGB of the
+  classified points; point, per-return counts and bounds are back-patched after streaming. Sources with returns
+  above 7 or classes above 31 are refused (`LAS12_ATTRIBUTE_RANGE`) before any output is written. Outputs are
+  staged next to the destination and atomically renamed onto the path confirmed in the save dialog (replacing
+  it only after that confirmation); if a later rename fails, outputs already placed by the run are removed.
 - **FR-009** Line of sight samples the straight 3D segment against scene geometry heights and reports
-  visible / first obstruction; the segment is drawn green up to the obstruction and red after it.
+  visible / first obstruction, or undetermined when samples have no height and nothing blocks the line; the
+  segment is drawn green up to the obstruction and red after it (grey when undetermined).
 - **FR-010** Sun/shadow sets the scene clock to a user date-time, enables globe lighting and the shadow map;
   meshes and 3D Tiles cast shadows. Turning it off restores the previous state.
 - **FR-011** OBJ import supports `v` and polygonal `f` records (fan triangulation, negative indices), at most

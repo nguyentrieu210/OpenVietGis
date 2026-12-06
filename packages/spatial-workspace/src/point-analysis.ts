@@ -97,15 +97,27 @@ export function profile(points:readonly AnalysisPoint[],a:GeoPoint,b:GeoPoint,wi
 export function profileCsv(rows:readonly ProfileRow[]):string{
  return "station_m,offset_m,height_m,classification,longitude,latitude\n"+rows.map(r=>[r.station.toFixed(3),r.offset.toFixed(3),r.height.toFixed(3),r.classification,r.longitude.toFixed(8),r.latitude.toFixed(8)].join(",")).join("\n")+"\n";
 }
-export type Sight={visible:boolean;distance:number;samples:number;obstruction?:GeoPoint;fraction?:number};
+/** visible is null when no obstruction was found but `unknown` samples had no surface height. */
+export type Sight={visible:boolean|null;distance:number;samples:number;unknown:number;obstruction?:GeoPoint;fraction?:number};
 /** Straight 3D sight line a→b against a surface height sampler; endpoints are excluded. */
 export function lineOfSight(a:GeoPoint,b:GeoPoint,surface:(longitude:number,latitude:number)=>number|undefined,clearance=0):Sight{
  const p=toEcef(checkPoint(a)),q=toEcef(checkPoint(b)),distance=Math.hypot(q[0]-p[0],q[1]-p[1],q[2]-p[2]);
  if(!(distance>.01&&distance<=200000)||!Number.isFinite(clearance)||clearance<0||clearance>100)throw Error("Tầm nhìn 0,01 m–200 km.");
- const samples=Math.max(16,Math.min(1024,Math.ceil(distance/2)));
+ const samples=Math.max(16,Math.min(1024,Math.ceil(distance/2)));let unknown=0;
  for(let i=1;i<samples;i++){
   const t=i/samples,g=fromEcef([p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t,p[2]+(q[2]-p[2])*t]),h=surface(g.longitude,g.latitude);
-  if(h!==undefined&&Number.isFinite(h)&&h>g.height+clearance)return {visible:false,distance,samples,obstruction:g,fraction:t};
+  if(h===undefined||!Number.isFinite(h)){unknown++;continue}
+  if(h>g.height+clearance)return {visible:false,distance,samples,unknown,obstruction:g,fraction:t};
  }
- return {visible:true,distance,samples};
+ return {visible:unknown?null:true,distance,samples,unknown};
+}
+/** Sun study switch (FR-010): saves the scene state on the first enable and hands exactly that to
+ * `restore` on disable. Disabling without an enable does nothing. Returns whether anything changed. */
+export function sunSwitch<S>(save:()=>S,restore:(saved:S)=>void):(on:boolean)=>boolean{
+ let saved:{state:S}|undefined;
+ return on=>{
+  if(on){saved??={state:save()};return true}
+  if(!saved)return false;
+  restore(saved.state);saved=undefined;return true;
+ };
 }

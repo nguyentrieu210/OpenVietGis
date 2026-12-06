@@ -686,6 +686,24 @@ const DATUM_NATIONAL_INVERSE: TransformationProfile = TransformationProfile {
     steps: &[DATUM_INVERSE_STEP],
     ..DATUM_NATIONAL
 };
+/// EPSG areas of WGS 84 / UTM 48N and 49N (102-114°E, equator to 84°N) widened
+/// by half a zone either side. No VN-2000 area: these routes change no datum.
+const WGS84_UTM_EXTENT: CoordinateBounds = CoordinateBounds::new(99.0, 0.0, 117.0, 84.0);
+/// Route-only profile (`crs_route` supplies the steps) of WGS 84 UTM <-> 4326/3857/UTM.
+const PROJECTION_WGS84_UTM: TransformationProfile = TransformationProfile {
+    source_code: 32648,
+    target_code: 4326,
+    operation_id: "wgs84-utm-transverse-mercator",
+    method: "fixed WGS 84 UTM Transverse Mercator conversion, no datum change",
+    validated_area: "WGS 84 / UTM 48N and 49N widened by half a zone: longitude [99, 117]°, \
+                     latitude [0, 84]°; mathematical conversion within one datum.",
+    tolerance: 0.02,
+    tolerance_unit: CrsUnit::Metre,
+    evidence_id: "wgs84-utm-proj-mathematical-controls",
+    geographic_bounds: WGS84_UTM_EXTENT,
+    fixture_requirement: FixtureRequirement::None,
+    steps: &[],
+};
 /// National profiles for the fixture-gated registry edges. Reads prefer the
 /// regional evidence profiles and fall back to these when no fixture chain applies.
 static NATIONAL_TRANSFORMATIONS: &[TransformationProfile] = &[
@@ -802,7 +820,8 @@ impl CrsRoute {
 }
 
 /// Route between two different exchange CRS. VN-2000 <-> WGS 84 always uses
-/// EPSG:6960 inside `VIETNAM_EXTENT`; WGS 84 <-> Web Mercator keeps its world profile.
+/// EPSG:6960 inside `VIETNAM_EXTENT`; WGS 84 <-> Web Mercator keeps its world profile;
+/// WGS 84 UTM <-> 4326/3857/UTM is a projection only, inside `WGS84_UTM_EXTENT`.
 #[must_use]
 pub fn crs_route(source_code: u32, target_code: u32) -> Option<CrsRoute> {
     if source_code == target_code || !is_exchange_crs(source_code) || !is_exchange_crs(target_code)
@@ -827,6 +846,7 @@ pub fn crs_route(source_code: u32, target_code: u32) -> Option<CrsRoute> {
         _ if matches!(source_code, 4326 | 3857) && matches!(target_code, 4326 | 3857) => {
             reference_transformation(source_code, target_code)?
         }
+        (4326, 4326) => &PROJECTION_WGS84_UTM,
         _ => &PROJECTION_NATIONAL,
     };
     if let Some(pipeline) = projection_pipeline(target_code) {
@@ -952,8 +972,21 @@ mod tests {
                     assert_eq!(route.profile.operation_id, "epsg-6960-national");
                     assert_eq!(route.profile.tolerance, 1.0);
                     assert_eq!(route.profile.geographic_bounds, VIETNAM_EXTENT);
+                } else if is_native_vn2000(source) {
+                    assert_eq!(*route.profile, PROJECTION_NATIONAL, "{source}->{target}");
+                } else if is_wgs84_utm_vietnam(source) || is_wgs84_utm_vietnam(target) {
+                    // Pure WGS 84: no VN-2000 evidence, extent or accuracy claim.
+                    assert_eq!(*route.profile, PROJECTION_WGS84_UTM, "{source}->{target}");
                 }
             }
+        }
+        let wire = crs_route(32649, 32648).unwrap().to_wire();
+        assert_eq!(wire["operation_id"], "wgs84-utm-transverse-mercator");
+        assert_eq!(wire["evidence_id"], "wgs84-utm-proj-mathematical-controls");
+        assert_eq!(wire["source_code"], 32649);
+        for (code, lon) in [(32648, 101.9), (32649, 113.5)] {
+            let bounds = crs_route(4326, code).unwrap().profile.geographic_bounds;
+            assert!(bounds.contains(lon, 10.0, 0.0) && !VIETNAM_EXTENT.contains(lon, 10.0, 0.0));
         }
         assert!(crs_route(4326, 32650).is_none());
         assert!(crs_route(9999, 4326).is_none());

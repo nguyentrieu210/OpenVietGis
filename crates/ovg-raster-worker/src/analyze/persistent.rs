@@ -16,6 +16,7 @@ use std::{
     ffi::CString,
     path::{Path, PathBuf},
     ptr,
+    time::{Duration, Instant},
 };
 
 mod formula;
@@ -28,6 +29,11 @@ const TILE: usize = 256;
 const BLOCK: usize = 512;
 // A 20 million pixel raster needs about 400-600 tiles up to its native zoom.
 const MAX_TILES: usize = 1024;
+// The 55 s CPU limit and the API's 65 s timeout were sized for 192 tiles: more are made only
+// while the single-threaded job is under 50 s, so a slow job keeps a lower maxzoom instead of
+// timing out.
+const SIZED_TILES: usize = 192;
+const TILE_BUDGET: Duration = Duration::from_secs(50);
 const RESAMPLING: [&str; 7] = [
     "near",
     "bilinear",
@@ -75,6 +81,8 @@ pub(super) fn physical(input: &Input, index: usize) -> Result<Dataset> {
     Ok(out)
 }
 
+/// Mosaic or resample band `a` (and `b` of `second`) to a Float32 grid; reproject every band
+/// into `root`/native.tif, keeping band types and NoData.
 fn prepare(
     input: Input,
     second: Option<&Path>,
@@ -82,6 +90,7 @@ fn prepare(
     a: usize,
     b: usize,
     cfg: &Value,
+    root: &Path,
 ) -> Result<Input> {
     let (ow, oh) = input.ds.raster_size();
     let geo = input.geo;
@@ -177,18 +186,23 @@ fn prepare(
     if w.saturating_mul(h) > MAX_PIXELS {
         return Err("Result exceeds 20 million pixels".into());
     }
-    let first = physical(&input, a)?;
+    let reproject = method == "reproject";
+    let first = (!reproject).then(|| physical(&input, a)).transpose()?;
     let second = other.as_ref().map(|v| physical(v, b)).transpose()?;
-    let mut sources = vec![&first];
+    let mut sources = vec![first.as_ref().unwrap_or(&input.ds)];
     if let Some(v) = &second {
         sources.push(v);
     }
+    let native = reproject
+        .then(|| output_path(root, "native.tif"))
+        .transpose()?;
     let ds = warp_grid(
         &sources,
         [left, bottom, right, top],
         (w, h),
         &target.to_wkt()?,
         alg,
+        native.as_deref(),
     )?;
     let geo = ds.geo_transform()?;
     let mut srs = ds.spatial_ref()?;
@@ -284,7 +298,7 @@ fn classes(params: &Value) -> Result<Vec<[f64; 3]>> {
 }
 
 struct Stats {
-    count: usize,
+    count: Vec<usize>,
     total: Vec<f64>,
     sq: Vec<f64>,
     lo: Vec<f64>,
@@ -293,14 +307,16 @@ struct Stats {
 impl Stats {
     fn new(n: usize) -> Self {
         Self {
-            count: 0,
+            count: vec![0; n],
             total: vec![0.; n],
             sq: vec![0.; n],
             lo: vec![f64::INFINITY; n],
             hi: vec![f64::NEG_INFINITY; n],
         }
     }
+    /// Adds the valid `values` of channel `i`.
     fn push(&mut self, i: usize, values: &mut [f64]) {
+        self.count[i] += values.len();
         for &v in values.iter() {
             self.lo[i] = self.lo[i].min(v);
             self.hi[i] = self.hi[i].max(v);
@@ -312,11 +328,10 @@ impl Stats {
         self.sq[i] += pairwise_sum(values);
     }
     fn value(&self, i: usize, pixels: usize) -> Value {
-        let mean = self.total[i] / self.count as f64;
-        let std = (self.sq[i] / self.count as f64 - mean * mean)
-            .max(0.)
-            .sqrt();
-        json!({"valid":self.count,"nodata":pixels-self.count,"min":self.lo[i],"max":self.hi[i],"mean":mean,"std":std})
+        let count = self.count[i];
+        let mean = self.total[i] / count as f64;
+        let std = (self.sq[i] / count as f64 - mean * mean).max(0.).sqrt();
+        json!({"valid":count,"nodata":pixels-count,"min":self.lo[i],"max":self.hi[i],"mean":mean,"std":std})
     }
 }
 
@@ -469,12 +484,15 @@ fn colorize(grid: &Dataset, method: &str, range: [f64; 2], stats: &Stats) -> Res
     Ok(result)
 }
 
+/// COG and PNG tiles to the native zoom, at most `MAX_TILES`. Past the `SIZED_TILES` the CPU
+/// limit was sized for, tiles are made only before `deadline`; a zoom cut short is dropped.
 fn pyramid(
     source: &Dataset,
     root: &Path,
     method: &str,
     stats: &Stats,
     range: [f64; 2],
+    deadline: Instant,
 ) -> Result<([f64; 4], usize, Vec<[usize; 3]>)> {
     let (bounds, res) = bounds(source)?;
     let native_zoom = (2. * WORLD / (256. * res)).log2().ceil().clamp(0., 20.) as usize;
@@ -489,7 +507,7 @@ fn pyramid(
         ranges.push((z, x0, x1, y0, y1));
         count += n;
     }
-    let maxzoom = ranges.last().ok_or("Invalid raster tile manifest")?.0;
+    let mut maxzoom = ranges.first().ok_or("Invalid raster tile manifest")?.0;
     let cog = output_path(root, "result.tif")?;
     source
         .create_copy(
@@ -497,7 +515,7 @@ fn pyramid(
             &cog,
             &RasterCreationOptions::from_iter([
                 "COMPRESS=DEFLATE",
-                "PREDICTOR=FLOATING_POINT",
+                "PREDICTOR=YES",
                 "BLOCKSIZE=256",
                 "OVERVIEWS=AUTO",
                 "RESAMPLING=NEAREST",
@@ -514,17 +532,22 @@ fn pyramid(
     let mut files = Vec::with_capacity(count);
     let mem = DriverManager::get_driver_by_name("MEM")?;
     let png = DriverManager::get_driver_by_name("PNG")?;
-    for (z, x0, x1, y0, y1) in ranges {
+    'zooms: for (z, x0, x1, y0, y1) in ranges {
         let step = 2. * WORLD / (1usize << z) as f64;
+        let level = files.len();
         for x in x0..=x1 {
             for y in y0..=y1 {
+                if files.len() >= SIZED_TILES && Instant::now() > deadline {
+                    files.truncate(level);
+                    break 'zooms;
+                }
                 let b = [
                     -WORLD + x as f64 * step,
                     WORLD - (y + 1) as f64 * step,
                     -WORLD + (x + 1) as f64 * step,
                     WORLD - y as f64 * step,
                 ];
-                let grid = warp_grid(&[&overviews], b, (TILE, TILE), "EPSG:3857", "near")?;
+                let grid = warp_grid(&[&overviews], b, (TILE, TILE), "EPSG:3857", "near", None)?;
                 let rgba = colorize(&grid, method, range, stats)?;
                 let image = mem.create_with_band_type::<u8, _>("", TILE, TILE, 4)?;
                 for (i, (data, interp)) in rgba
@@ -552,6 +575,7 @@ fn pyramid(
                 files.push([z, x, y]);
             }
         }
+        maxzoom = z;
     }
     let mut xs = [bounds[0], bounds[2]];
     let mut ys = [bounds[1], bounds[3]];
@@ -572,6 +596,7 @@ pub(crate) fn store(
     root: &Path,
     config: &Path,
 ) -> Result<Value> {
+    let deadline = Instant::now() + TILE_BUDGET;
     if !std::fs::symlink_metadata(root)?.is_dir() {
         return Err("Invalid raster workspace".into());
     }
@@ -625,7 +650,10 @@ pub(crate) fn store(
         if method == "reproject" {
             details = json!({"source_epsg":input.epsg,"resampling":params["resampling"]});
         }
-        input = prepare(input, second, method, a, b, &cfg)?;
+        input = prepare(input, second, method, a, b, &cfg, root)?;
+        if method == "reproject" {
+            return reprojected(input, root, details, deadline);
+        }
         a = 1;
         second = None;
     }
@@ -724,7 +752,12 @@ pub(crate) fn store(
         None
     };
     let cell = if terrain_method || cut_fill {
-        terrain::metric_cell(
+        let check = if matches!(method, "hillshade" | "aspect") {
+            terrain::metric_cell
+        } else {
+            terrain::ground_cell
+        };
+        check(
             &input,
             "Terrain analysis requires projected metre DEM (at least 3×3)",
         )?
@@ -842,7 +875,6 @@ pub(crate) fn store(
                         && (v[i] as f32) != NODATA
                 });
             }
-            stats.count += good.iter().filter(|&&v| v).count();
             for (i, channel) in channels.into_iter().enumerate() {
                 let mut selected = Vec::new();
                 let pixels = channel
@@ -872,7 +904,7 @@ pub(crate) fn store(
             }
         }
     }
-    if stats.count == 0 {
+    if stats.count[0] == 0 {
         return Err("No valid pixels".into());
     }
     out.flush_cache()?;
@@ -880,7 +912,7 @@ pub(crate) fn store(
     // Internal intermediate is local and produced by our bounded writer.
     let native = Dataset::open(&native)?;
     let legend = legend(method, &stats);
-    let (bounds, maxzoom, tiles) = pyramid(&native, root, method, &stats, legend)?;
+    let (bounds, maxzoom, tiles) = pyramid(&native, root, method, &stats, legend, deadline)?;
     let channels = (0..n).map(|i| stats.value(i, w * h)).collect::<Vec<_>>();
     if let Some(v) = cut_fill.then(|| volume.stats((w * h) as u64)).flatten() {
         details = json!({"level":level,"deadband_m":deadband,"volume":{
@@ -893,4 +925,77 @@ pub(crate) fn store(
         "pixel_size":[geo[1],geo[5].abs()],"bounds":bounds,"stats":channels[0],"channels":channels,"legend":legend,"maxzoom":maxzoom,
         "tiles":tiles,"details":details}),
     )
+}
+
+/// Stats and tiles of a reprojected raster kept as warped: every band with its own type and
+/// NoData. Three or more colour bands render as RGB, otherwise band 1 in grey.
+fn reprojected(input: Input, root: &Path, details: Value, deadline: Instant) -> Result<Value> {
+    let (w, h) = input.ds.raster_size();
+    let n = input.ds.raster_count();
+    let mut stats = Stats::new(n);
+    let mut colour = 0;
+    for i in 0..n {
+        if input.ds.rasterband(i + 1)?.color_interpretation() != ColorInterpretation::AlphaBand {
+            colour += 1;
+        }
+        for y in (0..h).step_by(BLOCK) {
+            for x in (0..w).step_by(BLOCK) {
+                let size = ((w - x).min(BLOCK), (h - y).min(BLOCK));
+                let (v, good) = read(&input, i + 1, x, y, size)?;
+                let mut valid: Vec<f64> = v
+                    .into_iter()
+                    .zip(good)
+                    .filter_map(|(v, ok)| ok.then_some(v))
+                    .collect();
+                stats.push(i, &mut valid);
+            }
+        }
+    }
+    if stats.count[0] == 0 {
+        return Err("No valid pixels".into());
+    }
+    let render = if colour >= 3 { "rgb" } else { "reproject" };
+    let legend = legend(render, &stats);
+    let (bounds, maxzoom, tiles) = pyramid(&input.ds, root, render, &stats, legend, deadline)?;
+    let channels = (0..n).map(|i| stats.value(i, w * h)).collect::<Vec<_>>();
+    Ok(
+        json!({"width":w,"height":h,"bands":n,"output_bands":n,"epsg":input.epsg,"method":"reproject",
+        "pixel_size":[input.geo[1],input.geo[5].abs()],"bounds":bounds,"stats":channels[0],"channels":channels,"legend":legend,"maxzoom":maxzoom,
+        "tiles":tiles,"details":details}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_tiles_past_the_sized_count_drop_the_unfinished_zoom() {
+        let root = tempfile::tempdir().unwrap();
+        // 20 km by 2 m of 1 m cells needs about 300 tiles up to its native zoom 18.
+        let mut ds = DriverManager::get_driver_by_name("MEM")
+            .unwrap()
+            .create_with_band_type::<f32, _>("", 20_000, 2, 1)
+            .unwrap();
+        ds.set_geo_transform(&[680000., 1., 0., 1200000., 0., -1.])
+            .unwrap();
+        ds.set_spatial_ref(&reference(32648).unwrap()).unwrap();
+        ds.rasterband(1).unwrap().fill(5., None).unwrap();
+        let mut stats = Stats::new(1);
+        stats.push(0, &mut [5.]);
+        let late = Instant::now();
+        let (_, maxzoom, tiles) =
+            pyramid(&ds, root.path(), "band", &stats, [5., 6.], late).unwrap();
+        assert!(
+            maxzoom < 18 && tiles.len() <= SIZED_TILES,
+            "{maxzoom}: {}",
+            tiles.len()
+        );
+        let (extent, _) = bounds(&ds).unwrap();
+        for z in 0..=maxzoom {
+            let [x0, x1, y0, y1] = tile_range(extent, z);
+            let n = tiles.iter().filter(|t| t[0] == z).count();
+            assert_eq!(n, (x1 - x0 + 1) * (y1 - y0 + 1), "zoom {z}");
+        }
+    }
 }

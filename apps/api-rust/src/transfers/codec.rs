@@ -2674,6 +2674,17 @@ mod tests {
         let (_, d, op) = plan_export_mapping(&fields, "shapefile_zip", 9212, 32648, false).unwrap();
         assert_eq!(op, Some("epsg-6960-national"));
         assert!(d[0].message.contains("accuracy 1 m"));
+        // Pure WGS 84 routes record a projection, never VN-2000 provenance.
+        for (s, t) in [(32648, 4326), (32649, 3857), (4326, 32648), (32648, 32649)] {
+            let (_, d, op) = plan_export_mapping(&fields, "geopackage", s, t, false).unwrap();
+            assert_eq!(op, Some("wgs84-utm-transverse-mercator"), "{s}->{t}");
+            assert!(!d[0].message.contains("6960"), "{s}->{t}");
+            let import = Transform::resolve(s, t).unwrap().unwrap();
+            assert_eq!(
+                import.provenance["evidence_id"],
+                "wgs84-utm-proj-mathematical-controls"
+            );
+        }
         let error = plan_export_mapping(&fields, "geopackage", 4326, 2000, false)
             .err()
             .unwrap();

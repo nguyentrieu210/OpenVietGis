@@ -1,7 +1,7 @@
 //! Stored terrain, CRS, raster-vector and report methods on small synthetic grids with
 //! known answers.
 use gdal::{
-    raster::Buffer,
+    raster::{Buffer, ColorInterpretation, GdalDataType},
     spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef},
     Dataset, DriverManager,
 };
@@ -209,6 +209,90 @@ fn vn2000_crs_and_reprojection() {
             false,
         );
         assert_eq!(v["error"], error);
+    }
+}
+
+#[test]
+fn reprojection_keeps_every_band_with_its_type_and_nodata() {
+    let t = tempfile::tempdir().unwrap();
+    // Without NoData, an alpha band keeps the cells outside the warped footprint empty.
+    for (name, nodata, bands) in [("nodata", Some(0.), 3usize), ("alpha", None, 4)] {
+        let src = t.path().join(format!("{name}.tif"));
+        {
+            let mut ds = DriverManager::get_driver_by_name("GTiff")
+                .unwrap()
+                .create_with_band_type::<u8, _>(&src, 6, 5, 3)
+                .unwrap();
+            ds.set_geo_transform(&[680000., 10., 0., 1200000., 0., -10.])
+                .unwrap();
+            ds.set_spatial_ref(&srs(UTM)).unwrap();
+            for i in 1..=3 {
+                let mut band = ds.rasterband(i).unwrap();
+                if nodata.is_some() {
+                    band.set_no_data_value(nodata).unwrap();
+                }
+                band.fill(10. * i as f64, None).unwrap();
+            }
+        }
+        let root = t.path().join(name);
+        let params = json!({"epsg":3405,"resampling":"near"});
+        let v = store(&src, None, "reproject", params, &root, true);
+        assert_eq!(v["output_bands"], bands, "{name}");
+        for k in 0..3 {
+            close(&v["channels"][k]["min"], 10. * (k + 1) as f64, 0.);
+            close(&v["channels"][k]["max"], 10. * (k + 1) as f64, 0.);
+        }
+        let ds = Dataset::open(root.join("result.tif")).unwrap();
+        assert_eq!(ds.raster_count(), bands);
+        let band = ds.rasterband(1).unwrap();
+        assert_eq!(band.band_type(), GdalDataType::UInt8);
+        assert_eq!(band.no_data_value(), nodata);
+        let last = ds.rasterband(bands).unwrap().color_interpretation();
+        assert_eq!(last == ColorInterpretation::AlphaBand, nodata.is_none());
+    }
+}
+
+#[test]
+fn web_mercator_is_refused_only_for_ground_measurements() {
+    let t = tempfile::tempdir().unwrap();
+    // Near 105.6°E 21°N, where 100 Web Mercator metres are about 93 m on the ground.
+    let src = t.path().join("mercator.tif");
+    let geo = [11760000., 10., 0., 2391600., 0., -10.];
+    dem(
+        &src,
+        3857,
+        geo,
+        (6, 5),
+        (0..30).map(|i| (i % 6) as f64).collect(),
+    );
+    let refused = |v: Value| {
+        let error = v["error"].as_str().unwrap();
+        assert!(
+            error.ends_with("reproject the DEM to VN-2000 or UTM first"),
+            "{error}"
+        );
+    };
+    for (method, params) in [("slope", json!({})), ("cut_fill", json!({"level":6}))] {
+        refused(store(
+            &src,
+            None,
+            method,
+            params,
+            &t.path().join(method),
+            false,
+        ));
+    }
+    let line = json!([[105.64, 21.], [105.6401, 21.]]);
+    refused(report(
+        "--profile",
+        &src,
+        json!({ "line": line }),
+        t.path(),
+        false,
+    ));
+    // Hillshade and aspect only need the cell shape.
+    for method in ["hillshade", "aspect"] {
+        store(&src, None, method, json!({}), &t.path().join(method), true);
     }
 }
 

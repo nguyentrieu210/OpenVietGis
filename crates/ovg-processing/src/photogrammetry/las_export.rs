@@ -25,7 +25,7 @@ fn quantize(x: f64, offset: f64, scale: f64) -> Result<i32, Error> {
     }
     Ok(q as i32)
 }
-fn header(count: u32, epsg: u16, scale: f64, offset: [f64; 3]) -> Vec<u8> {
+fn header(count: u32, epsg: u16, scale: [f64; 3], offset: [f64; 3]) -> Vec<u8> {
     let mut out = vec![0u8; OFFSET];
     put(&mut out, 0, b"LASF");
     out[24] = 1;
@@ -40,7 +40,7 @@ fn header(count: u32, epsg: u16, scale: f64, offset: [f64; 3]) -> Vec<u8> {
     put(&mut out, 107, &count.to_le_bytes());
     put(&mut out, 111, &count.to_le_bytes());
     for i in 0..3 {
-        put(&mut out, 131 + i * 8, &scale.to_le_bytes());
+        put(&mut out, 131 + i * 8, &scale[i].to_le_bytes());
         put(&mut out, 155 + i * 8, &offset[i].to_le_bytes());
     }
     // GeoTIFF GeoKeyDirectoryTag VLR: projected, PixelIsPoint, EPSG, metres.
@@ -61,7 +61,7 @@ fn header(count: u32, epsg: u16, scale: f64, offset: [f64; 3]) -> Vec<u8> {
 fn row(
     xyz: [f64; 3],
     rgb: Option<[u8; 3]>,
-    scale: f64,
+    scale: [f64; 3],
     offset: [f64; 3],
     lo: &mut [f64; 3],
     hi: &mut [f64; 3],
@@ -71,8 +71,8 @@ fn row(
     }
     let mut row = [0u8; RECORD];
     for i in 0..3 {
-        let q = quantize(xyz[i], offset[i], scale)?;
-        let v = f64::from(q) * scale + offset[i];
+        let q = quantize(xyz[i], offset[i], scale[i])?;
+        let v = f64::from(q) * scale[i] + offset[i];
         if !v.is_finite() {
             return Err(Error::CoordinateOverflow);
         }
@@ -121,7 +121,7 @@ pub fn encode(
     if points.len() > 5_000_000 || len as u64 > max_bytes || len > 256 * 1024 * 1024 {
         return Err(Error::Limit);
     }
-    let mut out = header(points.len() as u32, epsg, scale, offset);
+    let mut out = header(points.len() as u32, epsg, [scale; 3], offset);
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     out.reserve(len - OFFSET);
@@ -132,7 +132,7 @@ pub fn encode(
         {
             return Err(Error::Invalid);
         }
-        out.extend(row(p.xyz, p.rgb, scale, offset, &mut lo, &mut hi)?);
+        out.extend(row(p.xyz, p.rgb, [scale; 3], offset, &mut lo, &mut hi)?);
     }
     finish_header(&mut out, lo, hi);
     Ok(out)
@@ -198,7 +198,7 @@ pub fn write_fused(
     if output.seek(SeekFrom::End(0))? != 0 {
         return Err(StreamError::Invalid);
     }
-    let mut head = header(expected_count as u32, epsg, scale, offset);
+    let mut head = header(expected_count as u32, epsg, [scale; 3], offset);
     output.write_all(&head)?;
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     let mut count = 0u64;
@@ -216,7 +216,7 @@ pub fn write_fused(
                         .map(|j| alignment.rotation[i][j] * xyz[j])
                         .sum::<f64>()
         });
-        let record = match row(xyz, Some(rgb), scale, offset, &mut lo, &mut hi) {
+        let record = match row(xyz, Some(rgb), [scale; 3], offset, &mut lo, &mut hi) {
             Ok(v) => v,
             Err(e) => {
                 deferred = Some(StreamError::Coordinate(e));
@@ -277,6 +277,9 @@ pub struct SurveyPoint {
     pub return_number: u8,
     pub returns: u8,
     pub class: u8,
+    pub synthetic: bool,
+    pub key_point: bool,
+    pub withheld: bool,
     pub rgb: Option<[u16; 3]>,
 }
 /// Streaming writer for surveyed points. Point and per-return counts and
@@ -284,7 +287,7 @@ pub struct SurveyPoint {
 pub struct SurveyWriter<W: std::io::Write + std::io::Seek> {
     out: W,
     head: Vec<u8>,
-    scale: f64,
+    scale: [f64; 3],
     offset: [f64; 3],
     lo: [f64; 3],
     hi: [f64; 3],
@@ -293,11 +296,16 @@ pub struct SurveyWriter<W: std::io::Write + std::io::Seek> {
     batch: Vec<u8>,
 }
 impl<W: std::io::Write + std::io::Seek> SurveyWriter<W> {
-    pub fn new(mut out: W, epsg: u16, scale: f64, offset: [f64; 3]) -> Result<Self, StreamError> {
+    /// Per-axis `scale`/`offset`: pass the source header's so every source point fits i32.
+    pub fn new(
+        mut out: W,
+        epsg: u16,
+        scale: [f64; 3],
+        offset: [f64; 3],
+    ) -> Result<Self, StreamError> {
         if epsg == 0
             || epsg >= 32767
-            || !scale.is_finite()
-            || scale <= 0.
+            || !scale.iter().all(|v| v.is_finite() && *v > 0.)
             || !offset.iter().all(|v| v.is_finite())
         {
             return Err(StreamError::Invalid);
@@ -338,7 +346,11 @@ impl<W: std::io::Write + std::io::Seek> SurveyWriter<W> {
         .map_err(StreamError::Coordinate)?;
         put(&mut r, 12, &p.intensity.to_le_bytes());
         r[14] = p.return_number | p.returns << 3;
-        r[15] = p.class;
+        // Byte 15: class in bits 0-4, then the synthetic, key-point and withheld flags.
+        r[15] = p.class
+            | (u8::from(p.synthetic) << 5)
+            | (u8::from(p.key_point) << 6)
+            | (u8::from(p.withheld) << 7);
         if let Some(rgb) = p.rgb {
             for (i, v) in rgb.into_iter().enumerate() {
                 put(&mut r, 20 + i * 2, &v.to_le_bytes());
@@ -556,11 +568,25 @@ mod tests {
             return_number: ret,
             returns: 2,
             class,
+            synthetic: false,
+            key_point: false,
+            withheld: false,
             rgb: Some([1000, 2000, 3000]),
         };
         let mut buf = Cursor::new(Vec::new());
-        let mut w = SurveyWriter::new(&mut buf, 32648, 0.01, [500000., 1200000., 0.]).unwrap();
-        for q in [p(0., 1, 2), p(1., 2, 1), p(2., 1, 6)] {
+        let mut w = SurveyWriter::new(
+            &mut buf,
+            32648,
+            [0.01, 0.01, 0.001],
+            [500000., 1200000., 0.],
+        )
+        .unwrap();
+        let flagged = SurveyPoint {
+            withheld: true,
+            synthetic: true,
+            ..p(2., 1, 6)
+        };
+        for q in [p(0., 1, 2), p(1., 2, 1), flagged] {
             w.push(q).unwrap();
         }
         assert!(w.push(p(0., 8, 2)).is_err());
@@ -592,10 +618,19 @@ mod tests {
             u16::from_le_bytes(b[second + 22..second + 24].try_into().unwrap()),
             2000
         );
-        assert_eq!(b[OFFSET + 2 * RECORD + 15], 6);
-        assert!(SurveyWriter::new(Cursor::new(vec![1]), 32648, 0.01, [0.; 3]).is_err());
+        assert_eq!(b[OFFSET + 2 * RECORD + 15], 6 | (1 << 5) | (1 << 7));
+        // Per-axis scale: 1 mm Z beside 1 cm XY.
+        assert_eq!(f64::from_le_bytes(b[147..155].try_into().unwrap()), 0.001);
+        assert_eq!(
+            i32::from_le_bytes(b[second + 8..second + 12].try_into().unwrap()),
+            6000
+        );
+        assert!(SurveyWriter::new(Cursor::new(vec![1]), 32648, [0.01; 3], [0.; 3]).is_err());
         assert!(
-            SurveyWriter::new(Cursor::new(Vec::new()), 32648, 0.01, [0.; 3])
+            SurveyWriter::new(Cursor::new(Vec::new()), 32648, [0.01, 0., 0.01], [0.; 3]).is_err()
+        );
+        assert!(
+            SurveyWriter::new(Cursor::new(Vec::new()), 32648, [0.01; 3], [0.; 3])
                 .unwrap()
                 .finish()
                 .is_err()

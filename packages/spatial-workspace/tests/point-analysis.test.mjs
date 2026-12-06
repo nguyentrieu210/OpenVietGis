@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {asprsClass,classCounts,filterPoints,fromEcef,lineOfSight,measure,profile,profileCsv,segment,toEcef,toEnu,validateDisplay} from "../src/point-analysis.ts";
+import {asprsClass,classCounts,filterPoints,fromEcef,lineOfSight,measure,profile,profileCsv,segment,sunSwitch,toEcef,toEnu,validateDisplay} from "../src/point-analysis.ts";
 import {objToGlb,parseStaticModel} from "../src/gltf.ts";
 
 // 1e-5 degree of latitude is about 1.1 m; of longitude at 10°N about 1.096 m.
@@ -52,13 +52,29 @@ test("profile corridor selection, ordering and CSV",()=>{
  assert.throws(()=>profile(cloud,at(0,0),at(3,0),0));
 });
 
-test("line of sight finds the first obstruction and ignores missing heights",()=>{
- const wall=(lon)=>lon>106+5/109640&&lon<106+6/109640?50:undefined;
+test("line of sight finds the first obstruction and reports missing heights as undetermined",()=>{
+ const wall=(lon)=>lon>106+5/109640&&lon<106+6/109640?50:0;
  const blocked=lineOfSight(at(0,0,10),at(10,0,10),wall);
  assert.equal(blocked.visible,false);assert.ok(blocked.fraction>0.45&&blocked.fraction<0.65);
- assert.equal(lineOfSight(at(0,0,60),at(10,0,60),wall).visible,true);
- assert.equal(lineOfSight(at(0,0,10),at(10,0,10),()=>undefined).visible,true);
+ const clear=lineOfSight(at(0,0,60),at(10,0,60),wall);
+ assert.equal(clear.visible,true);assert.equal(clear.unknown,0);
+ // No heights (sampling unsupported or tiles not loaded) must not read as visible.
+ const none=lineOfSight(at(0,0,10),at(10,0,10),()=>undefined);
+ assert.equal(none.visible,null);assert.equal(none.unknown,none.samples-1);
+ const gap=(lon)=>lon<106+2/109640?undefined:0;
+ assert.equal(lineOfSight(at(0,0,60),at(10,0,60),gap).visible,null);
+ const partial=lineOfSight(at(0,0,10),at(10,0,10),lon=>lon<106+2/109640?undefined:wall(lon));
+ assert.equal(partial.visible,false);assert.ok(partial.unknown>0);
  assert.throws(()=>lineOfSight(at(0,0),at(0,0),wall));
+});
+
+test("sun switch restores exactly the state saved on the first enable and ignores a stray off",()=>{
+ let scene="before";const restored=[];
+ const sun=sunSwitch(()=>scene,s=>restored.push(s));
+ assert.equal(sun(false),false);assert.deepEqual(restored,[]);
+ assert.equal(sun(true),true);scene="sun at 10:00";assert.equal(sun(true),true);
+ assert.equal(sun(false),true);assert.deepEqual(restored,["before"]);
+ assert.equal(sun(false),false);assert.deepEqual(restored,["before"]);
 });
 
 test("OBJ converts to a bounded GLB accepted by the static model parser",()=>{

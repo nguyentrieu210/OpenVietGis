@@ -9,7 +9,7 @@ import {layoutLegend} from "./layout-legend";
 import {SymbolGlyph} from "../symbology/SymbolGlyph";
 import type {StudioRow} from "../studio-contract";
 import type {LayerView} from "../LayerProperties";
-import {ATLAS_LIMIT,atlasLayer,atlasReadable,atlasFeatures,atlasCamera,atlasText,layerPin} from "./layout-atlas";
+import {ATLAS_LIMIT,ATLAS_PIXEL_LIMIT,atlasPixels,atlasLayer,atlasReadable,atlasFeatures,atlasCamera,atlasText,layerPin} from "./layout-atlas";
 import {alignLayout,rememberLayout,undoLayout,redoLayout,moveLayoutGroup,type Align,type LayoutHistory} from "./layout-history";
 type Paper="A0"|"A1"|"A2"|"A3"|"A4";type Kind="map"|"text"|"legend"|"north"|"scale"|"rect";
 type Item={id:string;kind:Kind;x:number;y:number;w:number;h:number;text:string;font_size:number;color:string;border:boolean;grid:boolean;locked?:boolean;camera:Camera|null;map_id:string|null};
@@ -103,7 +103,7 @@ export function LayoutDesigner({rows,views,map,layers,styleFor,close,client,org,
   const original=docRef.current,pin=layerPin(coverageLayer),layer=coverageLayer,frame=selectedAtlasMap,expected=[...layers],rows=atlasRows.filter(f=>atlasPicked.has(f.feature_id)),previousShots=shots;
   if(expected.length>20||!expected.every(atlasReadable)||rows.length>ATLAS_LIMIT||original.items.filter(i=>i.kind==="map").length>2){setError(`Atlas giới hạn 20 lớp vector hiển thị, 2 khung bản đồ và ${ATLAS_LIMIT} trang.`);return}
   // Use 150 DPI for bounded memory and keep the saved template untouched.
-  if(Math.round(w*150/25.4)*Math.round(h*150/25.4)*rows.length>60_000_000){setError("Atlas vượt giới hạn tổng 60 triệu pixel. Giảm khổ giấy hoặc số trang.");return}
+  if(atlasPixels(w,h,rows.length)>ATLAS_PIXEL_LIMIT){setError(`Atlas vượt giới hạn tổng pixel (${ATLAS_LIMIT} trang A4, 150 DPI). Giảm khổ giấy hoặc số trang.`);return}
   atlasRunning.current=true;atlasStop.current=false;setBusy("Đang xác minh Atlas…");setError("");let success=false;
   try{
    const user=await getCurrentUser(client);if(user.status!=="active"||user.id!==atlasAccount.current)throw Error("Tài khoản Atlas đã đổi.");

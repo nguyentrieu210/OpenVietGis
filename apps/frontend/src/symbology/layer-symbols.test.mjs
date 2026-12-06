@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {cleanLayerSymbols,symbolProperties,heatMaximum,layerDash} from "./layer-symbols.ts";
+import {cleanLayerSymbols,symbolProperties,heatMaximum,layerDash,clusterPoints} from "./layer-symbols.ts";
 
 test("layer symbol options are cleaned and defaults are dropped",()=>{
  assert.deepEqual(cleanLayerSymbols(undefined),{});
@@ -30,4 +30,13 @@ test("feature properties carry final-colour image ids and hide heat/cluster poin
 test("dash paint resets to solid when unset",()=>{
  assert.equal(layerDash(undefined),undefined);assert.equal(layerDash({renderer:"single"}),undefined);
  assert.deepEqual(layerDash({renderer:"single",lineDash:"long-dash"}),[8,3]);
+});
+
+test("cluster sources keep MultiPoint members as points with the feature id",()=>{
+ const feature=(id,layerId,geometry)=>({type:"Feature",id,geometry,properties:{layerId,key:id}});
+ const multi=feature("a:1","a",{type:"MultiPoint",coordinates:[[1,2],[3,4]]});
+ const out=clusterPoints([multi,feature("a:2","a",{type:"Point",coordinates:[5,6]}),feature("a:3","a",{type:"LineString",coordinates:[[0,0],[1,1]]}),feature("b:1","b",{type:"Point",coordinates:[0,0]})],new Set(["a"]));
+ assert.deepEqual([...out.keys()],["a"]);
+ assert.deepEqual(out.get("a").map(f=>[f.id,f.properties.key,f.geometry.type,f.geometry.coordinates]),[["a:1","a:1","Point",[1,2]],["a:1","a:1","Point",[3,4]],["a:2","a:2","Point",[5,6]]]);
+ assert.equal(clusterPoints([multi],new Set()).size,0);
 });
