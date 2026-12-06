@@ -932,3 +932,5 @@ mod draft_tests {
  d.marks[0].role="invalid".into();assert!(validate_draft(&d,"model").is_err());
  }
 }
+#[path="photo_georef.rs"]
+pub(crate) mod georef;

@@ -1,26 +1,53 @@
 import {useEffect,useRef,useState} from "react";
-import {unified,nativeProviders,type ProcessingRef,type ProcessingOp,type ProcessingCapability,type ProcessingResult} from "../platform/desktop";
-import {processingRequest,processingSignature,validateProcessingRequest} from "./processing-form";
+import {desktop,unified,nativeProviders,type ProcessingRef,type ProcessingOp,type ProcessingCapability,type ProcessingRequest,type ProcessingResult} from "../platform/desktop";
+import {addProcessingRefs,maxProcessingFeatures,processingRequest,processingSignature,supportsGroupField,validateProcessingRequest} from "./processing-form";
 
-const knownOperations: ProcessingOp[]=["buffer","clip","union","intersect","dissolve","spatial_join"];
+/** One panel, two native stores: the advanced SQLite store and GeoPackage projects. */
+export type ProcessingBackend={
+ key:string;
+ registry:()=>Promise<ProcessingCapability[]>;
+ run:(request:ProcessingRequest,publish:boolean,requestId:string)=>Promise<ProcessingResult>;
+ cancel:(requestId:string)=>Promise<void>;
+ /** Feature rows of the active layer, for adding a whole layer to A or B. */
+ layerFeatures?:()=>Promise<ProcessingRef[]>;
+};
+export const unifiedProcessing=(handle:string,revision:string):ProcessingBackend=>({
+ key:handle,
+ registry:()=>unified.processingRegistry(handle),
+ run:(request,publish,id)=>unified.process(handle,revision,request,publish,id),
+ cancel:id=>nativeProviders.cancel(id),
+});
+export const localProcessing=(root:string,revision:string,layerFeatures?:()=>Promise<ProcessingRef[]>):ProcessingBackend=>({
+ key:root,
+ registry:()=>desktop.processingRegistry(),
+ run:async(request,publish,id)=>({...await desktop.process(root,request,publish,id),revision}),
+ cancel:id=>nativeProviders.cancel(id),
+ layerFeatures,
+});
+
+const knownOperations: ProcessingOp[]=["buffer","clip","union","intersect","intersection","difference","dissolve","spatial_join","reproject"];
 const emptyPreview: GeoJSON.FeatureCollection={type:"FeatureCollection",features:[]};
 
-export default function ProcessingPanel({handle,revision,picked,onPreview,onCommit}:{handle:string;revision:string;picked?:ProcessingRef;onPreview:(data:GeoJSON.FeatureCollection)=>void;onCommit:(layer:string)=>Promise<void>}){
+export default function ProcessingPanel({backend,revision,picked,onPreview,onCommit,open}:{backend:ProcessingBackend;revision:string;picked?:ProcessingRef;onPreview:(data:GeoJSON.FeatureCollection)=>void;onCommit:(layer:string)=>Promise<void>;open?:boolean}){
  const [caps,setCaps]=useState<ProcessingCapability[]>([]);
  const [op,setOp]=useState<ProcessingOp>("buffer");
  const [left,setLeft]=useState<ProcessingRef[]>([]),[right,setRight]=useState<ProcessingRef[]>([]);
- const [name,setName]=useState("Processing result"),[distance,setDistance]=useState("100");
+ const [name,setName]=useState("Processing result"),[distance,setDistance]=useState("100"),[field,setField]=useState("");
  const [preview,setPreview]=useState<{value:ProcessingResult;signature:string}|null>(null);
  const [error,setError]=useState(""),[job,setJob]=useState<string|null>(null);
  const active=useRef<{id:string;signature:string}|null>(null),live=useRef(true);
+ const backendRef=useRef(backend);backendRef.current=backend;
 
- const request=processingRequest(op,left,right,name,distance);
- const signature=processingSignature(handle,revision,request);
+ const listed=caps.filter(c=>knownOperations.includes(c.id as ProcessingOp));
+ const available=listed.filter(c=>c.enabled);
+ const cap=available.find(c=>c.id===op);
+ const groupField=supportsGroupField(cap);
+ const request=processingRequest(op,left,right,name,distance,groupField?field:"");
+ const signature=processingSignature(backend.key,revision,request);
  const signatureRef=useRef(signature);
  signatureRef.current=signature;
- const available=caps.filter(c=>c.enabled&&knownOperations.includes(c.id as ProcessingOp));
- const cap=available.find(c=>c.id===op);
  const invalid=validateProcessingRequest(request,cap);
+ const max=maxProcessingFeatures(cap);
  const canPublish=!!preview&&preview.signature===signature&&preview.value.revision===revision&&preview.value.count>0;
 
  useEffect(()=>{
@@ -30,7 +57,7 @@ export default function ProcessingPanel({handle,revision,picked,onPreview,onComm
   setLeft([]);
   setRight([]);
   setPreview(null);
-  void unified.processingRegistry(handle).then(items=>{
+  void backendRef.current.registry().then(items=>{
    if(!current)return;
    setCaps(items);
    setOp(old=>items.some(c=>c.id===old&&c.enabled)?old:
@@ -38,16 +65,16 @@ export default function ProcessingPanel({handle,revision,picked,onPreview,onComm
   }).catch(e=>{if(current)setError(String(e))});
   return()=>{
    current=false;live.current=false;
-   if(active.current)void nativeProviders.cancel(active.current.id).catch(()=>{});
+   if(active.current)void backendRef.current.cancel(active.current.id).catch(()=>{});
   };
- },[handle]);
+ },[backend.key]);
 
  useEffect(()=>{
   const old=active.current;
   if(old&&old.signature!==signature){
    active.current=null;
    setJob(null);
-   void nativeProviders.cancel(old.id).catch(()=>{});
+   void backendRef.current.cancel(old.id).catch(()=>{});
   }
   setPreview(null);
   setError("");
@@ -61,7 +88,7 @@ export default function ProcessingPanel({handle,revision,picked,onPreview,onComm
   active.current={id,signature:currentSignature};
   setJob(id);setError("");
   try{
-   const result=await unified.process(handle,revision,request,publish,id);
+   const result=await backend.run(request,publish,id);
    if(!live.current||signatureRef.current!==currentSignature)return;
    if(publish){
     if(!result.layer)throw Error("Native Host chưa xác nhận lớp kết quả được tạo.");
@@ -80,25 +107,32 @@ export default function ProcessingPanel({handle,revision,picked,onPreview,onComm
    }
   }
  };
- const add=(side:"left"|"right")=>{
-  if(!picked||job)return;
-  const setter=side==="left"?setLeft:setRight;
-  setter(items=>items.length<16&&!items.some(item=>item.layer===picked.layer&&item.feature===picked.feature)?[...items,picked]:items);
+ const add=(side:"left"|"right",rows:ProcessingRef[])=>{
+  if(job)return;
+  (side==="left"?setLeft:setRight)(items=>addProcessingRefs(items,rows,max));
  };
- const cancel=()=>{const pending=active.current;if(pending)void nativeProviders.cancel(pending.id).catch(e=>setError(String(e)))};
+ const addLayer=(side:"left"|"right")=>{
+  const read=backend.layerFeatures;if(!read||job)return;
+  setError("");
+  void read().then(rows=>{if(live.current)add(side,rows)}).catch(e=>{if(live.current)setError(String(e))});
+ };
+ const cancel=()=>{const pending=active.current;if(pending)void backend.cancel(pending.id).catch(e=>setError(String(e)))};
+ const noRight=op==="buffer"||op==="dissolve"||op==="reproject";
 
- return <details><summary>Processing Engine cục bộ</summary>
- <p>Chọn đối tượng trên bản đồ rồi thêm vào tập A/B. Tối đa 16 đối tượng mỗi tập, 2.048 đỉnh tổng. Kết quả tạo lớp mới, không sửa nguồn; không nằm trong Undo tương tác.</p>
+ return <details open={open}><summary>Processing Engine cục bộ</summary>
+ <p>Chọn đối tượng trên bản đồ{backend.layerFeatures?" hoặc thêm cả lớp đang làm việc":""} rồi đưa vào tập A/B. Tối đa {max} đối tượng mỗi tập. Kết quả tạo lớp mới, không sửa nguồn; không nằm trong Undo tương tác.</p>
  <label>Thuật toán
   <select aria-label="Thuật toán" value={op} disabled={!!job||!available.length}
    onChange={e=>{setOp(e.target.value as ProcessingOp);setRight([])}}>
-   {available.map(c=><option key={c.id} value={c.id}>{c.id}</option>)}
+   {listed.map(c=><option key={c.id} value={c.id} disabled={!c.enabled}>{c.name??c.id}{c.enabled?"":" · "+(c.reason??"chưa hỗ trợ")}</option>)}
   </select>
  </label>
  {!available.length&&<p role="status">Chưa có thuật toán xử lý được Native Host xác nhận hỗ trợ.</p>}
  {cap&&<p>{cap.input} · {cap.coordinate_model}</p>}
- <button disabled={!!job||!picked||left.length>=16} onClick={()=>add("left")}>Thêm vào A ({left.length})</button>
- <button disabled={!!job||!picked||right.length>=16||op==="buffer"||op==="dissolve"} onClick={()=>add("right")}>Thêm vào B ({right.length})</button>
+ <button disabled={!!job||!picked||left.length>=max} onClick={()=>picked&&add("left",[picked])}>Thêm vào A ({left.length})</button>
+ <button disabled={!!job||!picked||right.length>=max||noRight} onClick={()=>picked&&add("right",[picked])}>Thêm vào B ({right.length})</button>
+ {backend.layerFeatures&&<><button disabled={!!job||left.length>=max} onClick={()=>addLayer("left")}>Thêm cả lớp vào A</button>
+  <button disabled={!!job||right.length>=max||noRight} onClick={()=>addLayer("right")}>Thêm cả lớp vào B</button></>}
  <button disabled={!!job} onClick={()=>{setLeft([]);setRight([])}}>Xóa lựa chọn</button>
  <ul>{[...left.map((v,i)=>({v,i,side:"A"})),...right.map((v,i)=>({v,i,side:"B"}))].map(({v,i,side})=>
   <li key={side+i}>{side} · {v.layer.slice(0,8)} / {v.feature.slice(0,8)}
@@ -106,6 +140,9 @@ export default function ProcessingPanel({handle,revision,picked,onPreview,onComm
   </li>)}</ul>
  {op==="buffer"&&<label>Khoảng đệm (m chiếu EPSG:3857, không phải mét mặt đất)
   <input value={distance} disabled={!!job} onChange={e=>setDistance(e.target.value)} type="number" min="0.01" max="100000" step="any"/>
+ </label>}
+ {groupField&&<label>Trường nhóm (để trống: gộp tất cả)
+  <input value={field} disabled={!!job} maxLength={128} onChange={e=>setField(e.target.value)}/>
  </label>}
  <label>Tên lớp kết quả <input value={name} disabled={!!job} maxLength={256} onChange={e=>setName(e.target.value)}/></label>
  {invalid&&<p role="status">{invalid}</p>}

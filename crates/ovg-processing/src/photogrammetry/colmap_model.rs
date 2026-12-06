@@ -1,4 +1,5 @@
-//! Bounded COLMAP text import for undistorted pinhole cameras.
+//! Bounded COLMAP text import. `parse` serves pinhole consumers and refuses lens
+//! distortion; `parse_distorted` also reads OPENCV / FULL_OPENCV cameras.
 //! COLMAP world is NOT a projected geographic CRS. Explicit qualified alignment required.
 use super::ortho::Camera;
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +19,34 @@ struct Intrinsic {
     fy: f64,
     cx: f64,
     cy: f64,
+    d: Distortion,
+}
+/// OpenCV lens distortion as COLMAP writes it: radial `k` = k1..k6 (k4..k6 are the
+/// rational denominator, zero for OPENCV) and tangential `p` = p1, p2.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Distortion {
+    pub k: [f64; 6],
+    pub p: [f64; 2],
+}
+impl Distortion {
+    /// Pixel of world point `x` through camera `c` with this distortion.
+    pub fn project(&self, c: &Camera, x: [f64; 3]) -> Option<[f64; 2]> {
+        let d: [f64; 3] = std::array::from_fn(|i| x[i] - c.center[i]);
+        let q = c
+            .world_to_camera
+            .map(|r| r[0] * d[0] + r[1] * d[1] + r[2] * d[2]);
+        if q[2].is_nan() || q[2] <= 1e-9 {
+            return None;
+        }
+        let (x, y) = (q[0] / q[2], q[1] / q[2]);
+        let ([k1, k2, k3, k4, k5, k6], [p1, p2]) = (self.k, self.p);
+        let r2 = x * x + y * y;
+        let rad = (1. + r2 * (k1 + r2 * (k2 + r2 * k3))) / (1. + r2 * (k4 + r2 * (k5 + r2 * k6)));
+        let xd = x * rad + 2. * p1 * x * y + p2 * (r2 + 2. * x * x);
+        let yd = y * rad + p1 * (r2 + 2. * y * y) + 2. * p2 * x * y;
+        let uv = [c.fx * xd + c.cx, c.fy * yd + c.cy];
+        uv.iter().all(|v| v.is_finite()).then_some(uv)
+    }
 }
 #[derive(Debug, Clone)]
 pub struct View {
@@ -61,7 +90,26 @@ fn rot(q: [f64; 4]) -> Result<[[f64; 3]; 3], Error> {
         ],
     ])
 }
+/// Pinhole views for consumers that project without distortion (undistorted
+/// images): any camera with non-zero distortion is refused as `Unsupported`.
 pub fn parse(cameras: &str, images: &str, max_images: usize) -> Result<Vec<View>, Error> {
+    parse_distorted(cameras, images, max_images)?
+        .into_iter()
+        .map(|(v, d)| {
+            if d == Distortion::default() {
+                Ok(v)
+            } else {
+                Err(Error::Unsupported)
+            }
+        })
+        .collect()
+}
+/// Views with their lens distortion; project with `Distortion::project`.
+pub fn parse_distorted(
+    cameras: &str,
+    images: &str,
+    max_images: usize,
+) -> Result<Vec<(View, Distortion)>, Error> {
     if max_images == 0
         || max_images > 100_000
         || cameras.len() > 16 * 1024 * 1024
@@ -83,18 +131,26 @@ pub fn parse(cameras: &str, images: &str, max_images: usize) -> Result<Vec<View>
         if width == 0 || height == 0 || width > 65536 || height > 65536 {
             return Err(Error::Invalid);
         }
-        let (fx, fy, cx, cy) = match model {
-            "PINHOLE" => (
-                num(t.next())?,
-                num(t.next())?,
-                num(t.next())?,
-                num(t.next())?,
-            ),
-            "SIMPLE_PINHOLE" => {
-                let f = num(t.next())?;
-                (f, f, num(t.next())?, num(t.next())?)
-            }
+        let n = match model {
+            "SIMPLE_PINHOLE" => 3,
+            "PINHOLE" => 4,
+            "OPENCV" => 8,
+            "FULL_OPENCV" => 12,
             _ => return Err(Error::Unsupported),
+        };
+        let mut v = [0f64; 12];
+        for x in &mut v[..n] {
+            *x = num(t.next())?;
+        }
+        let (fx, fy, cx, cy) = if n == 3 {
+            (v[0], v[0], v[1], v[2])
+        } else {
+            (v[0], v[1], v[2], v[3])
+        };
+        // COLMAP order after fx fy cx cy: k1 k2 p1 p2 k3 k4 k5 k6.
+        let d = Distortion {
+            k: [v[4], v[5], v[8], v[9], v[10], v[11]],
+            p: [v[6], v[7]],
         };
         let i = Intrinsic {
             width,
@@ -103,12 +159,9 @@ pub fn parse(cameras: &str, images: &str, max_images: usize) -> Result<Vec<View>
             fy,
             cx,
             cy,
+            d,
         };
-        if t.next().is_some()
-            || ![fx, fy, cx, cy].iter().all(|v| v.is_finite())
-            || fx <= 0.
-            || fy <= 0.
-        {
+        if t.next().is_some() || !v.iter().all(|v| v.is_finite()) || fx <= 0. || fy <= 0. {
             return Err(Error::Invalid);
         }
         if intr.insert(id, i).is_some() {
@@ -171,13 +224,16 @@ pub fn parse(cameras: &str, images: &str, max_images: usize) -> Result<Vec<View>
                 return Err(Error::Invalid);
             }
         }
-        result.push(View {
-            id,
-            name: name.into(),
-            width: i.width,
-            height: i.height,
-            camera,
-        });
+        result.push((
+            View {
+                id,
+                name: name.into(),
+                width: i.width,
+                height: i.height,
+                camera,
+            },
+            i.d,
+        ));
     }
     if result.is_empty() {
         return Err(Error::Invalid);
@@ -265,6 +321,73 @@ mod tests {
             parse(C, "1 0 0 0 0 0 0 0 1 a.jpg\n\n", 10),
             Err(Error::Invalid)
         ));
+    }
+    #[test]
+    fn opencv_cameras_parse_and_project_like_the_optimizer() {
+        let img = "1 0.5 0.5 -0.5 0.5 0.4 -0.5 6 1 a.jpg\n\n";
+        let (fx, fy, cx, cy) = (3000., 3001.5, 2000.5, 1499.25);
+        let k = super::super::camera_opt::Intrinsics {
+            f: fx,
+            aspect: fy / fx,
+            cx,
+            cy,
+            k: [-0.12, 0.05, -0.01],
+            p: [0.001, -0.0007],
+        };
+        let full = format!(
+            "1 FULL_OPENCV 4000 3000 {fx} {fy} {cx} {cy} -0.12 0.05 0.001 -0.0007 -0.01 0 0 0"
+        );
+        let opencv = format!("1 OPENCV 4000 3000 {fx} {fy} {cx} {cy} -0.12 0.05 0.001 -0.0007");
+        // Pinhole consumers refuse distortion; zero distortion is plain pinhole.
+        assert_eq!(parse(&full, img, 10).err(), Some(Error::Unsupported));
+        assert_eq!(parse(&opencv, img, 10).err(), Some(Error::Unsupported));
+        let zero = format!("1 OPENCV 4000 3000 {fx} {fy} {cx} {cy} 0 0 0 0");
+        assert_eq!(parse(&zero, img, 10).unwrap()[0].camera.fy, fy);
+        assert_eq!(
+            parse_distorted(&format!("{opencv} 0.1"), img, 10).err(),
+            Some(Error::Invalid)
+        );
+        let (v, d) = parse_distorted(&full, img, 10).unwrap().remove(0);
+        assert_eq!(
+            (d.k, d.p),
+            ([-0.12, 0.05, -0.01, 0., 0., 0.], [0.001, -0.0007])
+        );
+        let (_, o) = parse_distorted(&opencv, img, 10).unwrap().remove(0);
+        assert_eq!(o.k, [-0.12, 0.05, 0., 0., 0., 0.]);
+        let c = v.camera;
+        let mut worst = 0f64;
+        for i in 0..50 {
+            let s = f64::from(i);
+            let x = [s.sin() * 3., (s * 0.7).cos() * 2., 9. + s * 0.1];
+            let x = std::array::from_fn(|j| {
+                c.center[j] + (0..3).map(|r| c.world_to_camera[r][j] * x[r]).sum::<f64>()
+            });
+            let a = d.project(&c, x).unwrap();
+            let xc = std::array::from_fn(|r| {
+                (0..3)
+                    .map(|j| c.world_to_camera[r][j] * (x[j] - c.center[j]))
+                    .sum()
+            });
+            let b = k.project(xc).unwrap();
+            worst = worst.max((a[0] - b[0]).hypot(a[1] - b[1]));
+        }
+        assert!(worst < 1e-9, "{worst}");
+        // Rational k4..k6 divide the radial term.
+        let r = Distortion {
+            k: [0.1, 0., 0., 0.2, 0., 0.],
+            p: [0.; 2],
+        };
+        let pin = Camera {
+            world_to_camera: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+            center: [0.; 3],
+            fx: 100.,
+            fy: 100.,
+            cx: 0.,
+            cy: 0.,
+        };
+        let uv = r.project(&pin, [0.5, 0., 1.]).unwrap();
+        assert!((uv[0] - 50. * 1.025 / 1.05).abs() < 1e-12 && uv[1] == 0.);
+        assert_eq!(r.project(&pin, [0.5, 0., -1.]), None);
     }
     #[test]
     fn empty_observation_line_and_duplicate_name() {

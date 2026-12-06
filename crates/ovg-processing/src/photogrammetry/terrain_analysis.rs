@@ -1,6 +1,8 @@
 //! Streaming co-registered metric raster analysis. Trusted host supplies CRS,
 //! vertical datum and immutable raw float32 raster provenance. No reprojection.
 use super::ortho::Grid;
+pub use ovg_terrain::volume::Stats;
+use ovg_terrain::volume::Volume;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
@@ -35,39 +37,11 @@ pub struct Policy {
     pub max_abs_z_m: f64,
     pub deadband_m: f64,
 }
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Stats {
-    pub total_cells: u64,
-    pub valid_cells: u64,
-    pub missing_cells: u64,
-    pub valid_area_m2: f64,
-    pub missing_area_m2: f64,
-    pub mean_delta_m: f64,
-    pub min_delta_m: f64,
-    pub max_delta_m: f64,
-    pub cut_m3: f64,
-    pub fill_m3: f64,
-    pub net_m3: f64,
-    pub unchanged_area_m2: f64,
-}
 #[derive(Debug)]
 pub struct Chm {
     pub sha256: String,
     pub stats: Stats,
     pub negative_clamped: u64,
-}
-#[derive(Default)]
-struct Sum {
-    sum: f64,
-    c: f64,
-}
-impl Sum {
-    fn add(&mut self, v: f64) {
-        let y = v - self.c;
-        let t = self.sum + y;
-        self.c = (t - self.sum) - y;
-        self.sum = t;
-    }
 }
 #[derive(Clone, Copy)]
 enum Mode {
@@ -147,9 +121,8 @@ fn compute(
         vec![0u8; 65536],
         Vec::with_capacity(65536),
     );
-    let (mut done, mut valid, mut unchanged, mut clamped) = (0u64, 0u64, 0u64, 0u64);
-    let (mut cut, mut fill, mut delta) = (Sum::default(), Sum::default(), Sum::default());
-    let (mut min, mut max) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut done, mut clamped) = (0u64, 0u64);
+    let mut volume = Volume::new(area, p.deadband_m);
     while done < n {
         if stop() {
             return Err(Error::Cancelled);
@@ -186,17 +159,7 @@ fn compute(
                     d = 0.;
                     clamped += 1;
                 }
-                valid += 1;
-                delta.add(d);
-                min = min.min(d);
-                max = max.max(d);
-                if d.abs() <= p.deadband_m {
-                    unchanged += 1;
-                } else if d > 0. {
-                    fill.add(d * area);
-                } else {
-                    cut.add(-d * area);
-                }
+                volume.add(d);
                 v = d as f32;
             }
             if out.is_some() {
@@ -219,23 +182,11 @@ fn compute(
     if stop() {
         return Err(Error::Cancelled);
     }
+    let valid = volume.valid();
     if valid == 0 || (valid as f64) / (n as f64) < p.min_coverage {
         return Err(Error::Coverage);
     }
-    let stats = Stats {
-        total_cells: n,
-        valid_cells: valid,
-        missing_cells: n - valid,
-        valid_area_m2: valid as f64 * area,
-        missing_area_m2: (n - valid) as f64 * area,
-        mean_delta_m: delta.sum / valid as f64,
-        min_delta_m: min,
-        max_delta_m: max,
-        cut_m3: cut.sum,
-        fill_m3: fill.sum,
-        net_m3: fill.sum - cut.sum,
-        unchanged_area_m2: unchanged as f64 * area,
-    };
+    let stats = volume.stats(n).ok_or(Error::Coverage)?;
     Ok((stats, format!("{:x}", hc.finalize()), clamped))
 }
 /// Signed after-before; positive is fill, negative is cut. Deadband excludes

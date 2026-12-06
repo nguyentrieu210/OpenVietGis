@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {parseXY,parseSketchPoints,draftError,orthoPoint,snapLayerAllowed,cleanSnapTolerances,snapToleranceFor} from "@openvietgis/spatial-workspace/digitizing";
+import {parseXY,parseSketchPoints,draftError,orthoPoint,snapLayerAllowed,cleanSnapTolerances,snapToleranceFor,tracePath,geometryPaths} from "@openvietgis/spatial-workspace/digitizing";
 describe("digitizing safeguards",()=>{
  it("strict coordinates do not interpret missing fields as zero",()=>{
   expect(parseXY("106.5, 10.5")).toEqual([106.5,10.5]);expect(parseXY("0 0")).toEqual([0,0]);expect(parseSketchPoints("1,2 3,4")).toEqual([[1,2],[3,4]]);expect(parseSketchPoints("1,,2 3,4")).toBeNull();
@@ -84,5 +84,28 @@ describe("projected snapping",()=>{
   expect(p).toEqual({a:0.1,b:1000});
   expect(snapMetersFor(10,p,"a")).toBe(.1);expect(snapMetersFor(10,p,"bad")).toBe(10);
   expect(findScreenSnap([0,0],10,"edge",[],[{a:[-20,2],b:[20,2],radius:1}])).toBeNull();
+ });
+});
+describe("trace digitizing",()=>{
+ const ring:[number,number][]=[[0,0],[10,0],[10,10],[0,10],[0,0]];
+ it("follows the shorter way round a ring between two clicks on its edge",()=>{
+  expect(tracePath([ring],[5,0],[10,5],.01)).toEqual([[10,0]]);
+  expect(tracePath([ring],[10,5],[5,0],.01)).toEqual([[10,0]]);
+  expect(tracePath([ring],[5,0],[5,10],.01)?.length).toBe(2);
+  expect(tracePath([ring],[0,0],[10,10],.01)?.length).toBe(1);
+  expect(tracePath([ring],[0,5],[10,5],.01)?.length).toBe(2);
+  expect(tracePath([ring],[0,5],[10,5],.01)?.every(p=>p[0]===0||p[0]===10)).toBe(true);
+  expect(tracePath([ring],[2,0],[8,0],.01)).toEqual([]);
+ });
+ it("walks open lines in click order and ignores paths away from either click",()=>{
+  const line:[number,number][]=[[0,0],[1,1],[2,0],[3,1]];
+  expect(tracePath([line],[0,0],[3,1],.01)).toEqual([[1,1],[2,0]]);
+  expect(tracePath([line],[3,1],[.5,.5],.01)).toEqual([[2,0],[1,1]]);
+  expect(tracePath([line],[0,0],[5,5],.01)).toBeNull();
+  expect(tracePath([[[50,50],[60,60]],ring],[5,0],[10,5],.01)).toEqual([[10,0]]);
+ });
+ it("reads every edge of multipart geometries",()=>{
+  expect(geometryPaths({type:"MultiPolygon",coordinates:[[[[0,0],[1,0],[1,1],[0,0]]],[[[5,5],[6,5],[6,6],[5,5]]]]}).length).toBe(2);
+  expect(geometryPaths({type:"Point",coordinates:[1,1]})).toEqual([]);
  });
 });

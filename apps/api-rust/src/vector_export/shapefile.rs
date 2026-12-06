@@ -1,6 +1,5 @@
 use super::{clean_name, crs_definitions, Column, Layer, VectorError};
 use bigdecimal::{BigDecimal, RoundingMode};
-use chrono::{Datelike, Utc};
 use ovg_spatial::{parse_geojson, ValidationLimits};
 use serde_json::Value;
 use shapefile::{Shape, ShapeWriter};
@@ -171,54 +170,7 @@ impl<'a> DbfColumn<'a> {
     }
 }
 
-pub(crate) fn utf8_prefix(text: &str, width: usize) -> &str {
-    let mut n = text.len().min(width);
-    while !text.is_char_boundary(n) {
-        n -= 1;
-    }
-    &text[..n]
-}
-
-pub(crate) fn dbf_header<'a>(
-    out: &mut impl Write,
-    columns: impl ExactSizeIterator<Item = (&'a str, u8, u8, u8)> + Clone,
-    count: usize,
-) -> io::Result<()> {
-    let header_len =
-        u16::try_from(33 + 32 * columns.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
-    let record_len = u16::try_from(
-        1 + columns
-            .clone()
-            .map(|(_, _, width, _)| usize::from(width))
-            .sum::<usize>(),
-    )
-    .map_err(|_| io::ErrorKind::InvalidInput)?;
-    let count = u32::try_from(count).map_err(|_| io::ErrorKind::InvalidInput)?;
-    let now = Utc::now();
-    let mut header = [0; 32];
-    header[..4].copy_from_slice(&[
-        3,
-        (now.year() - 1900) as u8,
-        now.month() as u8,
-        now.day() as u8,
-    ]);
-    header[4..8].copy_from_slice(&count.to_le_bytes());
-    header[8..10].copy_from_slice(&header_len.to_le_bytes());
-    header[10..12].copy_from_slice(&record_len.to_le_bytes());
-    out.write_all(&header)?;
-    for (name, kind, width, scale) in columns {
-        let mut descriptor = [0; 32];
-        if name.len() > 10 {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        descriptor[..name.len()].copy_from_slice(name.as_bytes());
-        descriptor[11] = kind;
-        descriptor[16] = width;
-        descriptor[17] = scale;
-        out.write_all(&descriptor)?;
-    }
-    out.write_all(&[0x0d])
-}
+pub(crate) use ovg_formats::dbf::{header as dbf_header, utf8_prefix};
 
 fn dbf(out: &mut impl Write, layer: &Layer<'_>, mappings: &[Value]) -> Result<(), VectorError> {
     let mut cols = vec![DbfColumn {

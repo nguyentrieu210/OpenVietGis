@@ -5,6 +5,7 @@ import PhotoCloudPanel from "./PhotoCloudPanel";
 import PhotoAccuracyReport from "./PhotoAccuracyReport";
 import PhotoTerrainPanel from "./PhotoTerrainPanel";
 import PhotoProductsPanel,{PRODUCT_STAGE,PRODUCT_PHASES,PRODUCT_REASONS} from "./PhotoProductsPanel";
+import PhotoGeorefPanel from "./photo/PhotoGeorefPanel";
 import {desktop,type Capabilities,type PhotoSparseReceipt,type PhotoAlignmentReceipt,type PhotoProduct,type PhotoSparseProgress,type PhotoRenderReceipt} from "../platform/desktop";
 import type {StudioDocumentLifecycle} from "./StudioShell";
 const defaultGrid={origin_x:"",origin_y:"",gsd:"0.05",width:"1000",height:"1000",min_coverage:"0.5"};
@@ -90,6 +91,7 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  {currentAlignment&&currentSparse&&<PhotoAccuracyReport key={currentSparse.job_id+":"+currentAlignment.job_id} model={currentSparse}
   current={currentAlignment} alignments={matchingAlignments} busy={busy}
   reviewMark={(id,role)=>markReview.current?.openMark(id,role)??"Trình xem ảnh đang tải."}/>}
+ {currentSparse&&<PhotoGeorefPanel key={sparseId} handle={handle} sparse={currentSparse} blocked={busy||draftDirty} onBusy={onBusy}/>}
  </section>
  <section id={stagePrefix+"-dense"}><h3>Đám mây điểm, DSM và bình đồ ảnh</h3><p>Linux với CUDA provider được cấu hình và xác nhận. Nhập lưới theo CRS của kết quả GCP.</p>{!caps?.photo_dense&&<p>{caps?.photo_dense_reason?"GPU dense chưa khả dụng: "+explain(caps.photo_dense_reason):"GPU dense chưa khả dụng trên host này."}</p>}
  <div className="studio-photo-grid">{(["origin_x","origin_y","gsd","width","height","min_coverage"] as const).map(k=><label key={k}>{{origin_x:"Gốc X",origin_y:"Gốc Y",gsd:"GSD (m)",width:"Rộng (px)",height:"Cao (px)",min_coverage:"Độ phủ tối thiểu"}[k]}<input type="number" step="any" value={grid[k]} disabled={busy} onChange={e=>setGrid(v=>({...v,[k]:e.target.value}))}/></label>)}</div>

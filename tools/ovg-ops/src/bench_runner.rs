@@ -2490,10 +2490,12 @@ fn run_all_benchmarks(
                 layer_field("vn2000_5899_1k", "content_revision")?,
                 layer_field("vn2000_5899_1k", "schema_revision")?
         ))?;
+        // SPEC 086: synthetic rows under the trusted HVS fixture key fail evidence
+        // verification. That is refused, never read on the national route.
         let code = jstr(&synthetic.json()?, &["code"])?;
-        if synthetic.status != 422 || code != "TRANSFORMATION_OUT_OF_AREA" {
+        if synthetic.status != 422 || code != "TRANSFORMATION_UNAVAILABLE" {
             return Err(format!(
-                "synthetic VN-2000 reprojection expected 422 TRANSFORMATION_OUT_OF_AREA, got {} {code}",
+                "synthetic VN-2000 reprojection expected 422 TRANSFORMATION_UNAVAILABLE, got {} {code}",
                 synthetic.status
             ));
         }

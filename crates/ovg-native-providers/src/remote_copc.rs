@@ -127,6 +127,10 @@ struct Node {
 pub struct Point {
     pub xyz: [f64; 3],
     pub rgb: Option<[u16; 3]>,
+    /// LAS 1.4 formats 6-8: intensity, return number (bits 0-3) and ASPRS class byte.
+    pub intensity: u16,
+    pub return_number: u8,
+    pub classification: u8,
 }
 #[derive(Default, Clone, Debug, Serialize)]
 pub struct QueryStats {
@@ -528,7 +532,13 @@ impl Copc {
                         .info
                         .has_rgb
                         .then(|| std::array::from_fn(|i| u16v(&raw[30 + i * 2..])));
-                    pts.push(Point { xyz, rgb });
+                    pts.push(Point {
+                        xyz,
+                        rgb,
+                        intensity: u16v(&raw[12..]),
+                        return_number: raw[14] & 15,
+                        classification: raw[16],
+                    });
                 }
                 check(cancel)?;
                 Ok(pts)
@@ -846,6 +856,8 @@ mod tests {
                     put(&mut row, i * 4, &(x as i32).to_le_bytes());
                 }
                 row[14] = 17; // single return
+                row[16] = 6;
+                put(&mut row, 12, &300u16.to_le_bytes());
                 if rgb {
                     for (i, x) in [65535u16, 32768, 0].into_iter().enumerate() {
                         put(&mut row, 30 + i * 2, &x.to_le_bytes());
@@ -929,6 +941,10 @@ mod tests {
                 .points
                 .iter()
                 .all(|p| p.rgb == rgb.then_some([65535, 32768, 0])));
+            assert!(first
+                .points
+                .iter()
+                .all(|p| p.classification == 6 && p.return_number == 1 && p.intensity == 300));
             let again = s
                 .query_view(View { generation: 3, ..v }, Budget::default(), &flag)
                 .unwrap();

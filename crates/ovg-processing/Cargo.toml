@@ -13,6 +13,7 @@ workspace = true
 chrono.workspace = true
 ovg-core.workspace = true
 ovg-spatial.workspace = true
+ovg-terrain.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true

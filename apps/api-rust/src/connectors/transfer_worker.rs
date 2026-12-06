@@ -309,6 +309,8 @@ pub(crate) async fn run_export(req: Value) -> Result<ExportArtifact, WorkerError
         Some("geojson") => ("geojson", "application/geo+json"),
         Some("postgis_sql") => ("sql", "application/sql; charset=utf-8"),
         Some("dxf") => ("dxf", "application/dxf"),
+        Some("flatgeobuf") => ("fgb", "application/flatgeobuf"),
+        Some("geoparquet") => ("parquet", "application/vnd.apache.parquet"),
         _ => return Err(WorkerError::invalid("Unsupported connector export format.")),
     };
     let bytes = invoke(req, None, None).await?;

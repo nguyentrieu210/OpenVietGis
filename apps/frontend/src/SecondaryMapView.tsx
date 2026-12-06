@@ -3,6 +3,7 @@ import {useEffect,useMemo,useRef,useState} from "react";
 import type {RefObject,ReactNode} from "react";
 import type {FeatureCollection} from "geojson";
 import * as ml from "./map-surface";
+import {installSymbolImages} from "./symbology/symbols";
 import {readCamera,type CameraResume} from "./map-render-plan";
 import {comparisonPrefs,comparisonCollection,moveComparisonLayer,type ComparisonLayer,type ComparisonPrefs} from "./secondary-map-plan";
 import {readPreference,writePreference} from "./spatial-resume";
@@ -22,7 +23,7 @@ export function SecondaryMapView({storageKey,primary,collection,layers,templates
  const structural=JSON.stringify((data.error?[]:prefs.order).map(id=>{const l=layers.find(x=>x.id===id)!;return {id,min:l.min,max:l.max}}));
  useEffect(()=>{
   if(!host.current)return;let m:ml.Map;
-  try{m=new ml.Map({container:host.current,trackResize:false,style:{version:8,sources:{core:{type:"geojson",data:empty}},layers:[{id:"comparison-bg",type:"background",paint:{"background-color":"#e9eff3"}}]},...initial.current,attributionControl:false,maxPitch:60})}
+  try{m=new ml.Map({container:host.current,trackResize:false,style:{version:8,sources:{core:{type:"geojson",data:empty}},layers:[{id:"comparison-bg",type:"background",paint:{"background-color":"#e9eff3"}}]},...initial.current,attributionControl:false,maxPitch:60});installSymbolImages(m)}
   catch{setError("Không đủ tài nguyên WebGL để mở khung bản đồ thứ hai.");return}
   map.current=m;let live=true;
   m.addControl(new ml.NavigationControl(),"top-right");m.addControl(new ml.ScaleControl({maxWidth:100,unit:"metric"}),"bottom-left");

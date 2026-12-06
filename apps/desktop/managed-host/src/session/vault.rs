@@ -488,6 +488,39 @@ pub fn resume_registered_profile(
     Ok(workspace)
 }
 
+/// Device ID sealed at first enrollment of this profile's slot. A fresh login presents it again so
+/// the server's per-device allowlist keeps matching. Works after a lock (no OS generation needed);
+/// only the public device ID leaves, never a credential or key.
+pub fn registered_device(
+    profile: &ovg_desktop_managed_bridge::enrollment::EnrollmentProfile,
+) -> R<Uuid> {
+    let slot = profile.slot();
+    sealed_device(
+        &platform::managed_root()?.join(slot.to_string()),
+        slot,
+        &profile.origin,
+        profile.organization,
+        profile.project,
+    )
+}
+fn sealed_device(
+    root: &Path,
+    slot: Uuid,
+    origin: &str,
+    organization: Uuid,
+    project: Uuid,
+) -> R<Uuid> {
+    let (_, record) = decode(slot, &read_file(&root.join(STATE))?)?;
+    if record.scope.origin != origin
+        || record.scope.organization != organization
+        || record.scope.project != project
+        || record.scope.device.is_nil()
+    {
+        return Err(Error::Locked);
+    }
+    Ok(record.scope.device)
+}
+
 /// A child process may open only a slot enrolled by a trusted native parent.
 /// Trust material is read only AFTER matching the OS digest and current-user
 /// DPAPI authentication; no server or renderer response can provision it here.

@@ -1,13 +1,23 @@
 //! Non-authoritative presentation metadata. Never stores feature edits or source credentials.
 use serde::{Serialize,Deserialize};
+use serde_json::Value;
 use std::{collections::HashSet,fs,io::{Read,Write},path::Path};
 use uuid::Uuid;
 type Result<T>=std::result::Result<T,&'static str>;
-const MAX:usize=64*1024;
+// 33 layers x MAX_STYLE_DOC plus bookmarks; the backup manifest bound follows this.
+pub const MAX:usize=640*1024;
+const MAX_STYLE_DOC:usize=16*1024;
+const MAX_BOOKMARKS:usize=64;
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct View{pub lon:f64,pub lat:f64,pub zoom:f64,pub bearing:f64,pub pitch:f64}
 impl Default for View{fn default()->Self{Self{lon:106.7,lat:11.,zoom:5.,bearing:0.,pitch:0.}}}
+impl View{
+ fn valid(&self)->bool{
+  let v=self;
+  [v.lon,v.lat,v.zoom,v.bearing,v.pitch].iter().all(|n|n.is_finite())&&v.lon.abs()<=180.&&v.lat.abs()<=85.051129&&(0.0..=24.).contains(&v.zoom)&&v.bearing.abs()<=360.&&(0.0..=85.).contains(&v.pitch)
+ }
+}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Style{pub color:String,pub opacity:f64,
@@ -15,29 +25,38 @@ pub struct Style{pub color:String,pub opacity:f64,
  #[serde(default,skip_serializing_if="Option::is_none")]pub stroke:Option<String>}
 fn hex(s:&str)->bool{s.len()==7&&s.starts_with('#')&&s.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)}
 impl Default for Style{fn default()->Self{Self{color:"#1976a3".into(),opacity:0.25,size:None,stroke:None}}}
+/// `view` is the shared Web style document (renderer, classes, rules, labels). The
+/// renderer re-cleans it on read; the host only bounds its size and shape.
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct LayerView{pub id:String,pub visible:bool,pub style:Style}
+pub struct LayerView{pub id:String,pub visible:bool,pub style:Style,
+ #[serde(default,skip_serializing_if="Option::is_none")]pub view:Option<Value>}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct ProjectState{pub version:u32,pub revision:u64,pub view:View,pub active:String,pub layers:Vec<LayerView>}
+pub struct Bookmark{pub name:String,pub view:View}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectState{pub version:u32,pub revision:u64,pub view:View,pub active:String,pub layers:Vec<LayerView>,
+ #[serde(default,skip_serializing_if="Vec::is_empty")]pub bookmarks:Vec<Bookmark>}
+fn layer(id:String,visible:bool)->LayerView{LayerView{id,visible,style:Style::default(),view:None}}
 impl ProjectState{
- pub fn initial()->Self{Self{version:1,revision:0,view:View::default(),active:"root".into(),layers:vec![LayerView{id:"root".into(),visible:true,style:Style::default()}]}}
+ pub fn initial()->Self{Self{version:1,revision:0,view:View::default(),active:"root".into(),layers:vec![layer("root".into(),true)],bookmarks:Vec::new()}}
  pub fn validate(&self,known:&HashSet<String>)->Result<()>{
   if self.version!=1||self.revision>9_007_199_254_740_991||self.layers.is_empty()||self.layers.len()>33{return Err("INVALID_PROJECT_STATE")}
-  let v=&self.view;
-  if [v.lon,v.lat,v.zoom,v.bearing,v.pitch].iter().any(|n|!n.is_finite())||v.lon.abs()>180.||v.lat.abs()>85.051129||!(0.0..=24.).contains(&v.zoom)||v.bearing.abs()>360.||!(0.0..=85.).contains(&v.pitch){return Err("INVALID_VIEW")}
+  if !self.view.valid(){return Err("INVALID_VIEW")}
   let mut seen=HashSet::new();
   for l in &self.layers{
     if !known.contains(&l.id)||!seen.insert(l.id.as_str())||!hex(&l.style.color)||l.style.stroke.as_ref().is_some_and(|s|!hex(s))||l.style.size.is_some_and(|n|!n.is_finite()||!(1.0..=32.).contains(&n))||!l.style.opacity.is_finite()||!(0.0..=1.).contains(&l.style.opacity){return Err("INVALID_LAYER_VIEW")}
+    if l.view.as_ref().is_some_and(|v|!v.is_object()||v.to_string().len()>MAX_STYLE_DOC){return Err("INVALID_STYLE_DOCUMENT")}
   }
+  if self.bookmarks.len()>MAX_BOOKMARKS||self.bookmarks.iter().any(|b|b.name.trim().is_empty()||b.name.len()>120||b.name.chars().any(char::is_control)||!b.view.valid()){return Err("INVALID_BOOKMARK")}
   if !seen.contains("root")||!self.layers.iter().any(|l|l.id==self.active&&l.visible){return Err("INVALID_ACTIVE_LAYER")}Ok(())
  }
  pub fn reconcile(&mut self,ids:&[Uuid]){
    let known=known(ids);
    self.layers.retain(|l|known.contains(&l.id));
    for id in std::iter::once("root".to_owned()).chain(ids.iter().map(Uuid::to_string)){
-     if !self.layers.iter().any(|l|l.id==id){self.layers.push(LayerView{id,visible:false,style:Style::default()});}
+     if !self.layers.iter().any(|l|l.id==id){self.layers.push(layer(id,false));}
    }
    if !self.layers.iter().any(|l|l.id==self.active&&l.visible){self.active="root".into();if let Some(l)=self.layers.iter_mut().find(|l|l.id=="root"){l.visible=true}}
  }
@@ -88,5 +107,20 @@ pub fn write_exact(dir:&Path,s:&ProjectState)->Result<()>{
  #[test]fn rejects_unknown_layer_and_invalid_style(){
   let d=tempfile::tempdir().unwrap();let mut s=ProjectState::initial();
   s.layers[0].style.color="url(https://example.org)".into();assert!(save(d.path(),&[],s,0).is_err());
+ }
+ #[test]fn legacy_file_loads_and_style_document_and_bookmarks_roundtrip(){
+  let d=tempfile::tempdir().unwrap();
+  // Written before SPEC 088: no style documents and no bookmarks.
+  std::fs::write(d.path().join("project-state.json"),br##"{"version":1,"revision":3,"view":{"lon":106.7,"lat":11.0,"zoom":5.0,"bearing":0.0,"pitch":0.0},"active":"root","layers":[{"id":"root","visible":true,"style":{"color":"#1976a3","opacity":0.25}}]}"##).unwrap();
+  let mut s=read(d.path(),&[]).unwrap();assert_eq!(s.revision,3);assert!(s.bookmarks.is_empty()&&s.layers[0].view.is_none());
+  assert!(!String::from_utf8(serde_json::to_vec(&s).unwrap()).unwrap().contains("bookmarks"));
+  s.layers[0].view=Some(serde_json::json!({"renderer":"categorized","categoryField":"zone","labelField":"name"}));
+  s.bookmarks.push(Bookmark{name:"Trung tâm".into(),view:View{zoom:14.,..View::default()}});
+  let saved=save(d.path(),&[],s,3).unwrap();assert_eq!(read(d.path(),&[]).unwrap(),saved);
+  let mut big=saved.clone();big.layers[0].view=Some(serde_json::json!({"x":"a".repeat(MAX_STYLE_DOC)}));assert_eq!(save(d.path(),&[],big,4).unwrap_err(),"INVALID_STYLE_DOCUMENT");
+  let mut bad=saved.clone();bad.layers[0].view=Some(serde_json::json!([1]));assert!(save(d.path(),&[],bad,4).is_err());
+  let mut bad=saved.clone();bad.bookmarks[0].name="\n".into();assert_eq!(save(d.path(),&[],bad,4).unwrap_err(),"INVALID_BOOKMARK");
+  let mut bad=saved.clone();bad.bookmarks[0].view.zoom=30.;assert_eq!(save(d.path(),&[],bad,4).unwrap_err(),"INVALID_BOOKMARK");
+  let mut bad=saved;bad.bookmarks=vec![bad.bookmarks[0].clone();65];assert_eq!(save(d.path(),&[],bad,4).unwrap_err(),"INVALID_BOOKMARK");
  }
 }

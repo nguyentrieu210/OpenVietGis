@@ -6,10 +6,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::io::Write;
 
-// Blank R2010 model space, with the required tables, block records and dictionaries.
-// All template handles are below FE. 17 owns model-space entities and 1 owns layers.
-const TEMPLATE: &str = include_str!("cad_r2010.tpl");
-const FIRST_ENTITY: usize = 0x100;
+use ovg_formats::dxf::{document as write_document, entity_header, layer_name, FIRST_ENTITY};
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -79,20 +76,7 @@ pub(crate) fn write(
             &format!("DXF export requires 1–{limit} features"),
         ));
     }
-    let mut name: String = layer
-        .chars()
-        .take(48)
-        .map(|c| {
-            if c.is_alphanumeric() || matches!(c, '_' | '-') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if name.is_empty() {
-        name.push_str("GIS");
-    }
+    let name = layer_name(layer);
     let (code, scale) = unit.encoding();
     write_document(out, &name, code, features.len(), |out| {
         let mut total = 0;
@@ -102,38 +86,6 @@ pub(crate) fn write(
         }
         Ok(())
     })
-}
-
-fn write_document<W: Write, E: From<std::io::Error>>(
-    out: &mut W,
-    name: &str,
-    code: u8,
-    count: usize,
-    mut entities: impl FnMut(&mut W) -> Result<(), E>,
-) -> Result<(), E> {
-    let add_layer = name != "0" && !name.eq_ignore_ascii_case("Defpoints");
-    for line in TEMPLATE.lines() {
-        match line {
-            "@NEXT_HANDLE@" => writeln!(out, "{:X}", FIRST_ENTITY + count)?,
-            "@UNITS@" => writeln!(out, "{code}")?,
-            "@LAYER_COUNT@" => writeln!(out, "{}", if add_layer { 3 } else { 2 })?,
-            "@LAYER_RECORD@" => {
-                if add_layer {
-                    writeln!(
-                        out,
-                        "  0\nLAYER\n  5\nFE\n330\n1\n100\nAcDbSymbolTableRecord"
-                    )?;
-                    writeln!(
-                        out,
-                        "100\nAcDbLayerTableRecord\n  2\n{name}\n 70\n0\n 62\n7\n  6\nContinuous"
-                    )?;
-                }
-            }
-            "@ENTITIES@" => entities(out)?,
-            _ => writeln!(out, "{line}")?,
-        }
-    }
-    Ok(())
 }
 
 /// Layer zero, native XY, optional left-aligned TEXT colocated with each point.
@@ -168,18 +120,6 @@ pub(crate) fn write_labeled_points(
     })
 }
 
-fn entity_header(
-    out: &mut impl Write,
-    kind: &str,
-    handle: usize,
-    layer: &str,
-    subclass: &str,
-) -> std::io::Result<()> {
-    writeln!(
-        out,
-        "  0\n{kind}\n  5\n{handle:X}\n330\n17\n100\nAcDbEntity\n  8\n{layer}\n100\n{subclass}"
-    )
-}
 fn geometry(raw: &Value, family: Option<&str>) -> Result<Geom, WorkerError> {
     let kind = raw["type"].as_str().unwrap_or("None");
     if raw.is_null() || raw.as_object().is_some_and(|o| o.is_empty()) {

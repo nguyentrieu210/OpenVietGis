@@ -31,15 +31,15 @@ export function QgisExchange({client, project, accountId, lang, activeLayerId}: 
   const supported = layer?.crs_explicit && layer.validation_state === "ready" && layer.dimensions === "XY" &&
     ["Point","LineString","Polygon"].includes(layer.geometry_family);
   const action = (name: string) => profile?.adapter.actions.some(a => a.action === name && a.allowed && a.executable_in_hub);
-  const formats = (profile?.connection_profile?.export_formats ?? []).filter(f => ["geopackage","geojson","postgis_sql"].includes(f) &&
-    (f !== "geojson" || layer?.stored_crs_code === 4326 || layer?.stored_crs_code === 3857));
+  const formats = (profile?.connection_profile?.export_formats ?? []).filter(f => ["geopackage","geojson","postgis_sql","flatgeobuf","geoparquet"].includes(f) &&
+    ((f !== "geojson" && f !== "geoparquet") || layer?.stored_crs_code === 4326 || layer?.stored_crs_code === 3857));
   function download(format: IntegrationExportFormat) {
     if (!supported || !layer?.export_permitted || !action("data.export") || !formats.includes(format)) return;
     setReceipt("");
     void run(async (api, signal) => {
       const result = await downloadIntegrationLayerExport(api, org, pid, "qgis", layer.layer_id, format);
       if (!result.sha256 || result.contentRevision !== layer.content_revision || result.schemaRevision !== layer.schema_revision ||
-        result.crs !== "EPSG:" + (format === "geojson" ? 4326 : layer.stored_crs_code) || result.attributeLoss) {
+        result.crs !== "EPSG:" + (format === "geojson" || format === "geoparquet" ? 4326 : layer.stored_crs_code) || result.attributeLoss) {
         notice(t("Phiên bản hoặc CRS đã thay đổi. Tải lại hồ sơ lớp.", "Revision or CRS changed. Reload the layer profile."));
       }
       const digest = await crypto.subtle.digest("SHA-256", await result.blob.arrayBuffer());
