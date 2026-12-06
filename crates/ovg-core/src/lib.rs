@@ -5,6 +5,7 @@ pub mod collaboration;
 pub mod crs;
 pub mod domain;
 pub mod error;
+pub mod expr;
 
 pub use crs::{
     all_crs_profiles, lookup_crs, lookup_readable_crs, CoordinateBounds, CrsAxis, CrsDisposition,

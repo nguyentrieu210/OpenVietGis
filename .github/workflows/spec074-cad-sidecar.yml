@@ -30,7 +30,8 @@ jobs:
             bundles: dmg
             suffix: ''
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    # Successful Windows/macOS release builds take 97-119 min; 120 cut about half of them.
+    timeout-minutes: 180
     env:
       CARGO_BUILD_JOBS: '2'
       RUSTUP_TOOLCHAIN: stable

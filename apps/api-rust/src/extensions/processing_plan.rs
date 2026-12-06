@@ -51,14 +51,7 @@ pub(super) struct Request {
 impl Request {
     fn normalize(mut self) -> Result<Self, AppError> {
         self.output_name = self.output_name.trim().to_owned();
-        let overlay = matches!(
-            self.algorithm_id,
-            AlgorithmId::Clip
-                | AlgorithmId::Difference
-                | AlgorithmId::Intersection
-                | AlgorithmId::Union
-                | AlgorithmId::SpatialJoin
-        );
+        let overlay = self.algorithm_id.requires_overlay();
         if self.input_layer_id.is_nil()
             || self
                 .overlay_layer_id
@@ -93,13 +86,18 @@ pub(super) async fn preview(read: &mut ProjectRead<'_>, raw: &str) -> Result<Val
         ),
         None => None,
     };
-    if let Some(o) = &overlay {
-        if input["source_id"] == o["source_id"]
-            || (req.algorithm_id != AlgorithmId::SpatialJoin && o["geometry_family"] != "Polygon")
-            || (req.algorithm_id == AlgorithmId::Union && input["geometry_family"] != "Polygon")
-        {
-            return Err(invalid());
-        }
+    let family = |source: &Value| source["geometry_family"].as_str().map(str::to_owned);
+    let input_family = family(&input).ok_or_else(invalid)?;
+    let overlay_family = match &overlay {
+        Some(o) if input["source_id"] == o["source_id"] => return Err(invalid()),
+        Some(o) => Some(family(o).ok_or_else(invalid)?),
+        None => None,
+    };
+    if !req
+        .algorithm_id
+        .accepts_families(&input_family, overlay_family.as_deref())
+    {
+        return Err(invalid());
     }
     Ok(
         json!({"request":req,"input":input,"overlay":overlay,"effect":"create_new_layer_via_core_job","execution":"queued_only"}),
@@ -158,7 +156,7 @@ pub(super) async fn queue(
 mod tests {
     use super::*;
     #[test]
-    fn validates_all_eight_algorithms_and_rejects_unknowns() {
+    fn validates_all_algorithms_and_rejects_unknowns() {
         for (algo, params, overlay) in [
             ("buffer", json!({"distance_meters":10}), false),
             ("clip", json!({}), true),
@@ -168,6 +166,33 @@ mod tests {
             ("union", json!({}), true),
             ("reproject", json!({"target_srid":3857}), false),
             ("spatial_join", json!({}), true),
+            ("symmetric_difference", json!({}), true),
+            ("merge_layers", json!({}), true),
+            ("centroids", json!({}), false),
+            ("convex_hull", json!({}), false),
+            ("simplify", json!({"tolerance":1}), false),
+            ("smooth", json!({}), false),
+            ("densify", json!({"max_segment_length":5}), false),
+            ("line_intersections", json!({}), true),
+            ("count_points_in_polygon", json!({}), true),
+            ("nearest_neighbour", json!({}), true),
+            ("points_along_lines", json!({"distance":10}), false),
+            ("locate_points_on_lines", json!({}), true),
+            ("dbscan", json!({"eps":50}), false),
+            ("kmeans", json!({}), false),
+            ("voronoi", json!({}), false),
+            ("delaunay", json!({}), false),
+            ("distance_matrix", json!({"max_targets":3}), true),
+            ("hotspot", json!({"field":"v","distance":100}), false),
+            ("kde_heatmap", json!({"radius":100,"cell_size":10}), false),
+            ("idw", json!({"field":"v","cell_size":10}), false),
+            ("kriging", json!({"field":"v","cell_size":10}), false),
+            (
+                "split_by_attribute",
+                json!({"field":"kind","value":"road"}),
+                false,
+            ),
+            ("topology_check", json!({}), false),
         ] {
             let raw = json!({"algorithm_id":algo,"input_layer_id":Uuid::new_v4(),"overlay_layer_id":overlay.then(Uuid::new_v4),"parameters":params,"output_name":"Result"});
             let req: Request = serde_json::from_value(raw).unwrap();

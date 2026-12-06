@@ -1970,3 +1970,20 @@
 .integration-batch-scope select { min-block-size: 34px; max-inline-size: 240px; padding-inline: 8px; border: 1px solid var(--ovg-ui-line); border-radius: 8px; background: var(--ovg-ui-surface); font: inherit; }
 .integration-batch-scope input[type="number"] { inline-size: 5em; min-block-size: 32px; padding-inline: 6px; border: 1px solid var(--ovg-ui-line); border-radius: 8px; font: inherit; }
 .integration-batch-scope small { flex-basis: 100%; color: var(--ovg-ui-muted); }
+
+/* SPEC 090 OGC publishing */
+.ogc-publishing { display: grid; gap: 12px; padding: 12px 4px; }
+.ogc-publishing h3, .ogc-publishing h4 { margin: 0; }
+.ogc-urls { display: grid; gap: 6px; }
+.ogc-copy-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ogc-copy-label { min-inline-size: 140px; font-weight: 600; }
+.ogc-copy-field code { flex: 1 1 320px; overflow-wrap: anywhere; padding: 4px 6px; border: 1px solid var(--ovg-ui-line); border-radius: 6px; background: var(--ovg-ui-surface); }
+.ogc-copy-field button { min-inline-size: 24px; min-block-size: 24px; }
+.ogc-copy-status { min-inline-size: 7em; font-size: .85em; }
+.ogc-switch { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.ogc-switch input:focus-visible { outline: 3px solid var(--ovg-ui-ink); outline-offset: 3px; }
+.ogc-token-form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.ogc-token-form label { display: grid; gap: 4px; }
+.ogc-issued { padding: 8px 10px; border: 1px solid var(--ovg-ui-line); border-radius: 8px; }
+.ogc-credentials { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ogc-credentials li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }

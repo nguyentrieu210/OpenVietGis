@@ -21,6 +21,7 @@ getrandom = "0.2"
 chrono.workspace = true
 ovg-core.workspace = true
 ovg-module-sdk.workspace = true
+ovg-processing.workspace = true
 ed25519-dalek.workspace = true
 ovg-spatial.workspace = true
 serde.workspace = true
