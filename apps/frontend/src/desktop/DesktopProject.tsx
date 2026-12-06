@@ -22,6 +22,7 @@ function PhotoDock(){return <div className="studio-dock-panel">{useContext(Studi
 function ProcessingDock(){return <div className="studio-dock-panel">{useContext(StudioPanels).processing}</div>}
 function AttributesDock(){return <div className="studio-dock-panel studio-attribute-host" ref={useContext(StudioPanels).attributeRef}/>}
 const defaultPanels=["map","layers","inspector"];
+const FLYCAM_WIDTH=480;
 const panels:PanelSpec[]=[
  ...projectMapPanels(MapDock,LayersDock,AttributesDock,true),
  {id:"inspector",title:"Xử lý ảnh Flycam",render:PhotoDock,persistent:true,placement:"within",referencePanel:"layers"},
@@ -31,7 +32,16 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  const [toolbarHost,setToolbarHost]=useState<HTMLDivElement|null>(null);
  const [controlsHost,setControlsHost]=useState<HTMLDivElement|null>(null);
  const workbenchApi=useRef<Parameters<NonNullable<ComponentProps<typeof Workbench>["onReady"]>>[0]|null>(null);
- useEffect(()=>{workbenchApi.current?.getPanel(mode==="photo"?"inspector":"layers")?.api.setActive()},[mode]);
+ // Flycam steps need room: while in Flycam the column that holds the Flycam tab widens, and the user's own
+ // width comes back afterwards. The panel stays mounted (its draft GCPs and running jobs are never dropped).
+ const widenedFrom=useRef<number|null>(null);
+ useEffect(()=>{
+  const api=workbenchApi.current;api?.getPanel(mode==="photo"?"inspector":"layers")?.api.setActive();
+  const group=api?.getPanel("inspector")?.group;
+  if(!group||group.api.location.type!=="grid"||group===api?.getPanel("map")?.group)return;
+  if(mode==="photo"){const want=Math.min(FLYCAM_WIDTH,Math.round(innerWidth*.45));if(group.api.width<want){widenedFrom.current=group.api.width;group.api.setSize({width:want})}}
+  else if(widenedFrom.current!==null){group.api.setSize({width:widenedFrom.current});widenedFrom.current=null}
+ },[mode]);
  const showAttributes=useCallback(()=>{
   const api=workbenchApi.current,map=api?.getPanel("map");
   if(!api||!map)return;
