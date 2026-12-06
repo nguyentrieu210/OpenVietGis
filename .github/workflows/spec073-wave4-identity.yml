@@ -35,6 +35,7 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d ovg_mobile_fixture -v ON_ERROR_STOP=1 -f tests/mobile/connected/identity-fixture.sql
           # The reviewed native identity migration itself (it grants the runtime role).
           psql -X -h 127.0.0.1 -U postgres -d ovg_mobile_fixture -v ON_ERROR_STOP=1 --single-transaction -f apps/api/migrations/sql/0077_native_identity.up.sql
-          psql -h 127.0.0.1 -U postgres -d ovg_mobile_fixture -v ON_ERROR_STOP=1 -c 'GRANT USAGE ON SCHEMA identity TO openvietgis_runtime; GRANT SELECT ON identity.users,identity.identity_links,identity.web_sessions TO openvietgis_runtime;'
+          # The same grants migration 0003 gives in production; the lease recheck's FOR SHARE OF web_sessions needs UPDATE.
+          psql -h 127.0.0.1 -U postgres -d ovg_mobile_fixture -v ON_ERROR_STOP=1 -c 'GRANT USAGE ON SCHEMA identity TO openvietgis_runtime; GRANT SELECT, INSERT, UPDATE ON identity.users,identity.identity_links,identity.web_sessions TO openvietgis_runtime;'
           cargo test --locked -p ovg-storage --test mobile_identity_postgres -- --ignored
           cargo test --locked -p openvietgis-api-rust --features mobile-auth-candidate --test spec073_mobile_identity_http
