@@ -134,6 +134,7 @@ function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,ses
   if(!next){editor.setMode(null);return}
   if(!picked||picked.geometry.type==="GeometryCollection")return;
   if(editor.valueRef.current.batch!==emptyBatch&&editor.valueRef.current.batch.trim()!==""&&!(await uiConfirm("Thay bản nháp hiện tại bằng bản nháp chỉnh đỉnh?")))return;
+  if(fence.getSnapshot().phase!=="idle")return; // a save or sync started while the question was open
   editor.reset({batch:emptyBatch,geometry:structuredClone(picked.geometry),base:catalog?.revision??null},"vertex");
  };const [globe,setGlobe]=useState(false);const [layoutTitle,setLayoutTitle]=useState("Bản đồ OpenVietGIS"),[portrait,setPortrait]=useState(false);
  useEffect(()=>{const scope=opened&&catalog?opened.handle+":"+catalog.revision+":"+visibleLayers.join(",")+":"+asset?.id+":"+JSON.stringify(tiffStyle)+":"+tiffMap+":"+tileEncoding:"";renderScope.current=scope;scheduler.activate(scope);

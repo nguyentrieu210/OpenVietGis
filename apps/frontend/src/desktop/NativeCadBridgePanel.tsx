@@ -21,7 +21,7 @@ export default function NativeCadBridgePanel({handle,revision,assets,layer,onCha
  useEffect(()=>{let active=true;void nativeCad.versions(handle).then(v=>{if(active)setVersions(v)}).catch(e=>{if(active)setMessage(String(e))});return()=>{active=false}},[handle,revision]);
  const request=useRef<string|null>(null),alive=useRef(true),generation=useRef(0),lock=useRef(false);
  useEffect(()=>{alive.current=true;const g=++generation.current;
-  void nativeCad.status().then(s=>{if(alive.current&&g===generation.current)setStatus(s)}).catch(e=>{if(alive.current)setMessage(String(e))});
+  void nativeCad.status().then(s=>{if(alive.current&&g===generation.current)setStatus(s)}).catch(e=>{if(alive.current){setStatusError(String(e));setMessage(String(e))}});
   setEditorChecked(false);void nativeCad.editList(handle).then(s=>{if(alive.current&&g===generation.current){setEditor(s[0]);setEditorChecked(true)}}).catch(e=>{if(alive.current)setMessage(String(e))});
   return()=>{alive.current=false;generation.current++;if(request.current)void nativeCad.cancel(request.current).catch(()=>{})}
  },[handle]);
@@ -114,15 +114,17 @@ export default function NativeCadBridgePanel({handle,revision,assets,layer,onCha
  // Dock layout: status, drawings (per-drawing commands), CAD–GIS link and editor session as titled sections; limits fold into details.
  // Direct path (owner 18:33): in CAD mode the drawing opens straight in the OpenVietCAD native editor through the
  // existing bridge; the business confirmation and the editor-session save/adopt flow below stay as they are.
- const latest=cadAssets.at(-1);
+ const [statusError,setStatusError]=useState("");
+ // The drawing chosen under "Bản vẽ đang làm việc" (newest by default there is the first asset), never a different one.
+ const latest=cadAssets.find(a=>a.id===selectedDrawing);
  return <details open className="studio-cad-bridge"><summary>OpenVietCAD native editor</summary>
  <section className="studio-cad-section" aria-label="Mở bản vẽ trong OpenVietCAD"><h3>Mở bản vẽ</h3>
-  {!status?<p role="status" className="studio-hint">Đang kiểm tra OpenVietCAD…</p>
+  {!status?(statusError?<p role="alert">Không kiểm tra được OpenVietCAD: {statusError}. Đóng và mở lại dự án để thử lại.</p>:<p role="status" className="studio-hint">Đang kiểm tra OpenVietCAD…</p>)
   :!status.available?<p role="alert">OpenVietCAD chưa có trong bản cài này (thiếu sidecar CAD), nên chưa sửa được bản vẽ. Xem trước, georeference và liên kết CAD–GIS vẫn dùng được; để sửa cần bản cài kèm OpenVietCAD.</p>
   :editor?<p role="status">Bản vẽ đang mở trong OpenVietCAD ({editor.format.toUpperCase()} · {editor.state==="editing"?"đang sửa":editor.changed?"có thay đổi, chờ lưu về dự án":"chưa thay đổi"}). Lưu hoặc bỏ kết quả ở mục Phiên editor bên dưới.</p>
   :<div className="studio-cad-actions">
-   {latest&&<button type="button" className="studio-primary" disabled={busy} onClick={()=>openStored(latest.id)}>Mở {latest.kind==="cad-native-dwg"?"DWG":"DXF"} {latest.id.slice(0,8)} trong OpenVietCAD</button>}
-   <button type="button" disabled={busy} onClick={()=>open()}>{latest?"Mở bản vẽ khác…":"Chọn bản vẽ DWG/DXF…"}</button>
+   {latest&&<button type="button" className="studio-primary" disabled={busy||autoBusy} onClick={()=>openStored(latest.id)}>Mở {latest.kind==="cad-native-dwg"?"DWG":"DXF"} {latest.id.slice(0,8)} trong OpenVietCAD</button>}
+   <button type="button" disabled={busy||autoBusy} onClick={()=>open()}>{latest?"Mở bản vẽ khác…":"Chọn bản vẽ DWG/DXF…"}</button>
   </div>}
  </section>
  <section className="studio-cad-section" aria-label="Trạng thái CAD"><h3>Trạng thái</h3>
@@ -130,7 +132,7 @@ export default function NativeCadBridgePanel({handle,revision,assets,layer,onCha
   <p className="studio-hint">Tài nguyên dự án: {assets.length}/32 · {quota} / 2048 MiB. Giữ lịch sử, không tự xóa bản vẽ.</p>{usage&&<p className="studio-hint">Dữ liệu asset thực: {(usage.physical_payload_bytes/1048576).toFixed(2)} MiB · khôi phục dùng chung {usage.aliases} payload · tiết kiệm {(usage.deduplicated_bytes/1048576).toFixed(2)} MiB (quota vẫn tính logic).</p>}
  </section>
  <section className="studio-cad-section" aria-label="Bản vẽ CAD"><h3>Bản vẽ</h3>
-  <div className="studio-cad-actions"><button disabled={!status?.available||busy||!!editor} onClick={()=>void open()}>Mở editor DWG / DXF</button><button disabled={!status?.available||busy} onClick={()=>void convert()}>Chuyển đổi DWG / DXF</button>{request.current&&busy&&<button onClick={()=>{if(request.current)void nativeCad.cancel(request.current).catch(()=>{})}}>Hủy chuyển đổi</button>}</div>
+  <div className="studio-cad-actions"><button disabled={!status?.available||busy} onClick={()=>void convert()}>Chuyển đổi DWG / DXF</button>{request.current&&busy&&<button onClick={()=>{if(request.current)void nativeCad.cancel(request.current).catch(()=>{})}}>Hủy chuyển đổi</button>}</div>
   {!cadAssets.length&&<p className="studio-hint">Dự án chưa có bản vẽ DWG/DXF đã lưu.</p>}
   {cadAssets.length>0&&<label>Bản vẽ đang làm việc <select aria-label="Chọn bản vẽ CAD" value={selectedDrawing} disabled={busy||autoBusy||!!editor} onChange={e=>setDrawing(e.target.value)}>{cadAssets.map((a,i)=><option key={a.id} value={a.id}>Bản vẽ {i+1} · {a.kind.endsWith("dwg")?"DWG":"DXF"} · {a.id.slice(0,8)}</option>)}</select></label>}
   {cadAssets.filter(a=>a.id===selectedDrawing).map(a=><div key={a.id} className="studio-cad-drawing"><p className="studio-hint">{a.kind.endsWith("dwg")?"DWG":"DXF"} · {a.id.slice(0,8)} · cha: {versions.find(v=>v.asset===a.id)?.parent.slice(0,8)??"gốc"}</p><div className="studio-cad-actions"><button disabled={!status?.available||busy||!!editor} onClick={()=>void openStored(a.id)}>Chỉnh sửa phiên bản</button>{status?.available&&!editor&&<CadEnginePanel handle={handle} asset={a.id} revision={revision} layer={layer} sourceEpsg={link?.asset===a.id?link.source_epsg:Number(sourceEpsg)} onChanged={onChanged} disabled={busy||autoBusy}/>}{a.kind==="cad-native-dxf"&&<button disabled={busy} onClick={()=>void projectDxf(a.id)}>Chiếu DXF → GIS WGS84</button>}</div>{a.kind==="cad-native-dxf"&&!editor&&<><CadCanvasPanel handle={handle} asset={a} revision={revision} onChanged={onChanged}/><CadPreviewPanel handle={handle} asset={a.id} revision={revision} onChanged={onChanged}/><div className="studio-cad-actions">{!link&&linkReady&&layer&&<button disabled={busy||autoBusy} onClick={()=>void registerLink(a.id)}>Liên kết lớp CAD–GIS</button>}<button disabled={busy||autoBusy||!layer||!!link} onClick={()=>void sync(a.id,null)}>Lớp GIS → bản CAD mới</button>{versions.filter(v=>v.parent===a.id).map(v=><button key={v.asset} disabled={busy||autoBusy||!layer||!!link} onClick={()=>void sync(a.id,v.asset)}>CAD {v.asset.slice(0,8)} → lớp GIS</button>)}</div></>}</div>)}

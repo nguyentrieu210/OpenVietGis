@@ -20,7 +20,7 @@ function Ask({message,initial,opts,done}:{message:string;initial:string;opts:Opt
 }
 function Confirm({message,opts,done}:{message:string;opts:Opts;done:(v:boolean)=>void}){
  const ok=useRef<HTMLButtonElement>(null),cancel=useRef<HTMLButtonElement>(null);useEffect(()=>{(opts.danger?cancel:ok).current?.focus()},[opts.danger]);
- return <Shell title={opts.title??"Xác nhận"} onCancel={()=>done(false)}><p>{message}</p><div className="ovg-dialog-buttons"><button ref={cancel} type="button" onClick={()=>done(false)}>{opts.cancelLabel??"Hủy"}</button><button ref={ok} type="button" className={opts.danger?"danger-solid":"primary"} onClick={()=>done(true)}>{opts.okLabel??"Đồng ý"}</button></div></Shell>;
+ return <Shell title={opts.title??"Xác nhận"} onCancel={()=>done(false)}><p style={{whiteSpace:"pre-line"}}>{message}</p><div className="ovg-dialog-buttons"><button ref={cancel} type="button" onClick={()=>done(false)}>{opts.cancelLabel??"Hủy"}</button><button ref={ok} type="button" className={opts.danger?"danger-solid":"primary"} onClick={()=>done(true)}>{opts.okLabel??"Đồng ý"}</button></div></Shell>;
 }
 export const uiPrompt=(message:string,initial="",opts:Opts={})=>mount<string|null>(done=><Ask message={message} initial={initial} opts={opts} done={done}/>);
 export const uiConfirm=(message:string,opts:Opts={})=>mount<boolean>(done=><Confirm message={message} opts={opts} done={done}/>);

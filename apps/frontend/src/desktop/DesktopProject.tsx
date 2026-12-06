@@ -40,8 +40,12 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
   const api=workbenchApi.current;api?.getPanel(mode==="photo"?"inspector":"layers")?.api.setActive();
   const group=api?.getPanel("inspector")?.group;
   if(!group||group.api.location.type!=="grid"||group===api?.getPanel("map")?.group)return;
-  if(mode==="photo"){const want=Math.min(FLYCAM_WIDTH,Math.round(innerWidth*.45));if(group.api.width<want){widenedFrom.current=group.api.width;group.api.setSize({width:want})}}
-  else if(widenedFrom.current!==null){group.api.setSize({width:widenedFrom.current});widenedFrom.current=null}
+  if(mode==="photo"){
+   const widen=()=>{const want=Math.min(FLYCAM_WIDTH,Math.round(innerWidth*.45));if(widenedFrom.current===null&&group.api.width<want){widenedFrom.current=group.api.width;group.api.setSize({width:want})}};
+   // Mounted straight into Flycam, the grid has no width before its first layout: capturing 0 would collapse the column later.
+   if(group.api.width>0)widen();else{const once=api!.onDidLayoutChange(()=>{if(group.api.width>0){once.dispose();widen()}});return()=>once.dispose()}
+  }
+  else if(widenedFrom.current!==null){if(widenedFrom.current>0)group.api.setSize({width:widenedFrom.current});widenedFrom.current=null}
  },[mode]);
  const showAttributes=useCallback(()=>{
   const api=workbenchApi.current,map=api?.getPanel("map");
@@ -201,7 +205,7 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  const remove=async(id:string)=>{
    if(id==="root")throw Error("Không xóa được lớp mặc định.");
    if(mapActivity.busy||mapActivity.dirty)throw Error("Hãy hoàn tất, lưu hoặc hủy bản nháp trước khi xóa lớp.");
-   if(!(await uiConfirm(`Xóa lớp “${nameOf(id)}” khỏi dự án? Có thể khôi phục lớp vừa xóa gần nhất; lần xóa tiếp theo sẽ xóa hẳn lớp này.`)))return;
+   if(!(await uiConfirm(`Xóa lớp “${nameOf(id)}” khỏi dự án? Có thể khôi phục lớp vừa xóa gần nhất; lần xóa tiếp theo sẽ xóa hẳn lớp này.`,{danger:true,okLabel:"Xóa"})))return;
    setProperties(null);
    const wasActive=id===active;
    if(wasActive){layerViews.current[active]=view.current;setActive("root");setVisible(v=>v.includes("root")?v:[...v,"root"])}

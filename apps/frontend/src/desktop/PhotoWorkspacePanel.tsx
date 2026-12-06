@@ -83,7 +83,7 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect,onActivity
  const go=(id:string)=>root.current?.querySelector<HTMLElement>("[data-photo-step="+id+"]")?.scrollIntoView({block:"start",behavior:"smooth"});
  return <section ref={root} className="ovg-photo-workspace" aria-label="Quy trình xử lý ảnh Flycam" aria-busy={busy||pipelineBusy}>
   <nav className="studio-photo-stepbar" aria-label="Các bước xử lý ảnh">
-   <ol>{bar.map((x,i)=><li key={x.id} data-state={x.done?"done":x.id===next?"current":x.blocked?"blocked":"ready"}><button type="button" aria-current={x.id===next?"step":undefined} title={x.blocked||undefined} onClick={()=>go(x.id)}><span aria-hidden>{x.done?"✓":i+1}</span>{x.label}</button></li>)}</ol>
+   <ol>{bar.map((x,i)=><li key={x.id} data-state={x.done?"done":x.id===next?"current":x.blocked?"blocked":"ready"}><button type="button" aria-current={x.id===next?"step":undefined} title={x.blocked||undefined} onClick={()=>go(x.id)}><span aria-hidden>{x.done?"✓":i+1}</span>{x.label}{x.blocked&&<span style={{position:"absolute",width:1,height:1,overflow:"hidden",clip:"rect(0 0 0 0)",whiteSpace:"nowrap"}}>: {x.blocked}</span>}</button></li>)}</ol>
    {(busy||pipelineBusy)&&<p role="status">{steps?.stage?"Đang chạy: "+steps.stage:busy?"Đang xử lý ảnh nguồn…":"Đang xử lý…"}</p>}
   </nav>
   <section className="studio-photo-import" data-photo-step="source">

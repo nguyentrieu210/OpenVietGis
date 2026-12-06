@@ -53,7 +53,7 @@ export default function PhotoProductsPanel({handle,productId,busy,run}:{handle:s
    <ul>{current.manifest.products.map(p=><li key={p.file}>{KIND[p.kind]??p.kind} · {p.file} · {size(p.bytes)}{p.gsd?` · GSD ${p.gsd} m`:""}{p.points?` · ${p.points.toLocaleString("vi-VN")} điểm`:""}{p.kind==="contours"&&p.features?` · ${p.features} đường`:""}</li>)}</ul>
    <Button disabled={busy} onClick={()=>void run("Xuất sản phẩm",async job=>{const r=await desktop.photoExportRun(handle,job,current.job_id);if(r)setNotice("Đã xuất "+r)})}>Xuất thư mục sản phẩm</Button>
    <Button disabled={busy||!current.manifest.contours_geojson} onClick={()=>void run("Thêm đường đồng mức",async()=>{const l=await desktop.photoAddContours(handle,current.job_id);window.dispatchEvent(new CustomEvent("ovg:desktop-layers-changed",{detail:handle}));setNotice("Đã thêm lớp "+l.name)})}>Thêm đường đồng mức vào dự án</Button>
-   <Button disabled={busy} onClick={async()=>{const short=current.job_id.slice(0,8);if(await uiConfirm(`Xóa lần chạy ${short} và mọi tệp của nó khỏi dự án? Không hoàn tác được; bản đã xuất và lớp đã thêm vẫn giữ.`))void run("Xóa lần chạy",async job=>{await desktop.photoDeleteRun(handle,job,current.job_id);await reload();setNotice("Đã xóa lần chạy "+short)})}}>Xóa lần chạy</Button></>}
+   <Button disabled={busy} onClick={async()=>{const short=current.job_id.slice(0,8);if(await uiConfirm(`Xóa lần chạy ${short} và mọi tệp của nó khỏi dự án? Không hoàn tác được; bản đã xuất và lớp đã thêm vẫn giữ.`,{danger:true,okLabel:"Xóa"}))void run("Xóa lần chạy",async job=>{await desktop.photoDeleteRun(handle,job,current.job_id);await reload();setNotice("Đã xóa lần chạy "+short)})}}>Xóa lần chạy</Button></>}
  </fieldset>}
  {notice&&<p role="status">{notice}</p>}
  </div>;

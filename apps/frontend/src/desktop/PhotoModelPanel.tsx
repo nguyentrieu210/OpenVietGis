@@ -84,7 +84,7 @@ export default function PhotoModelPanel({handle,productId,blocked,onBusy}:{handl
   <label>Số mặt mới <input inputMode="numeric" aria-label={"Số mặt mới cho "+label} value={reduce[m.job_id]??String(Math.max(1000,Math.floor(m.triangles/2)))} onChange={e=>setReduce(v=>({...v,[m.job_id]:e.target.value}))} disabled={busy}/></label>
   <Button disabled={busy||m.triangles<=1000} onClick={()=>void run("Giảm số mặt",async id=>{const r=await desktop.photoModelDecimate(handle,id,m.job_id,parseFaces(reduce[m.job_id]??String(Math.max(1000,Math.floor(m.triangles/2))),m.triangles));if(alive.current)setNotice("Đã tạo phiên bản mới · "+done(r))})}>Giảm mặt</Button>
   <Button disabled={busy} onClick={()=>void run("Xuất mô hình",async id=>{const r=await desktop.photoModelExport(handle,id,m.job_id);if(r&&alive.current)setNotice("Đã xuất "+r)})}>Xuất mô hình</Button>
-  <Button disabled={busy} onClick={async()=>{if(!(await uiConfirm(`Xóa ${label}? Tệp đã xuất ra ngoài dự án không bị ảnh hưởng.`)))return;void run("Xóa mô hình",async()=>{await desktop.photoModelDelete(handle,m.job_id)})}}>Xóa</Button></td>
+  <Button disabled={busy} onClick={async()=>{if(!(await uiConfirm(`Xóa ${label}? Tệp đã xuất ra ngoài dự án không bị ảnh hưởng.`,{danger:true,okLabel:"Xóa"})))return;void run("Xóa mô hình",async()=>{await desktop.photoModelDelete(handle,m.job_id)})}}>Xóa</Button></td>
  </tr>})}</tbody></table>}
  <dialog ref={dialog} className="studio-survey-dialog studio-product-dialog" aria-label="Xem mô hình 3D" onClose={()=>setView("")}>
  <header className="studio-survey-header"><strong>Mô hình 3D có texture</strong><span>EPSG:{models.find(m=>m.job_id===view)?.epsg??"—"}</span><button onClick={()=>dialog.current?.close()}>Đóng</button></header>
