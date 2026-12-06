@@ -2,7 +2,8 @@
 //! Open-boundary and non-manifold vertices never move, so adjacent tiles cut
 //! from one mesh stay crack-free. Collapses that flip, degenerate or pinch
 //! faces are refused. UVs follow the kept vertex; planar UVs are recomputed
-//! by the caller.
+//! by the caller, so moved vertices stay inside the input XY bounds that the
+//! caller's planar mapping covers.
 use super::mesh::{Mesh, Vertex};
 use super::vector::{cross, dot, norm, sub};
 use std::{cmp::Ordering, collections::BinaryHeap};
@@ -118,6 +119,8 @@ struct State {
     vfaces: Vec<Vec<u32>>,
     faces: Vec<[u32; 3]>,
     alive: Vec<bool>,
+    /// Input XY bounds: min x, min y, max x, max y.
+    bounds: [f64; 4],
 }
 impl State {
     fn neighbours(&self, v: u32, out: &mut Vec<u32>) {
@@ -148,8 +151,14 @@ impl State {
             (v, pb)
         } else {
             let mid = std::array::from_fn(|i| (pa[i] + pb[i]) * 0.5);
+            let [x0, y0, x1, y1] = self.bounds;
+            // A steep rim can put the optimum past the DSM border, off the texture.
             let best = optimum(&q)
-                .filter(|x| dot(sub(*x, mid), sub(*x, mid)) <= 4. * len2)
+                .filter(|x| {
+                    dot(sub(*x, mid), sub(*x, mid)) <= 4. * len2
+                        && (x0..=x1).contains(&x[0])
+                        && (y0..=y1).contains(&x[1])
+                })
                 .unwrap_or_else(|| {
                     [pa, pb, mid]
                         .into_iter()
@@ -189,12 +198,26 @@ pub fn decimate(
         vfaces: vec![Vec::new(); nv],
         faces: input.triangles.clone(),
         alive: vec![true; nt],
+        bounds: [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ],
     };
     for v in &input.vertices {
         if !v.xyz.iter().chain(v.uv.iter()).all(|x| x.is_finite()) {
             return Err(Error::Invalid);
         }
-        s.pos.push(v.xyz.map(f64::from));
+        let p = v.xyz.map(f64::from);
+        let b = &mut s.bounds;
+        *b = [
+            b[0].min(p[0]),
+            b[1].min(p[1]),
+            b[2].max(p[0]),
+            b[3].max(p[1]),
+        ];
+        s.pos.push(p);
         s.uv.push(v.uv);
     }
     for (i, t) in input.triangles.iter().enumerate() {
@@ -398,7 +421,7 @@ pub fn decimate(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{mesh::terrain, ortho::Grid};
+    use super::super::{mesh::terrain, model_texture::Mapping, ortho::Grid};
     use super::*;
     fn surface(n: u32, wave: f32) -> Mesh {
         let g = Grid {
@@ -491,5 +514,35 @@ mod tests {
             .err(),
             Some(Error::Limit)
         );
+    }
+    #[test]
+    fn moved_vertices_stay_inside_the_textured_footprint() {
+        // A 30 m block two cells from the west border once pulled an optimum
+        // 2.7 m past it, off the planar texture of the source model.
+        let n = 8u32;
+        let z: Vec<f32> = (0..n * n)
+            .map(|i| {
+                let (x, y) = (i % n, i / n);
+                if (2..4).contains(&x) && (3..6).contains(&y) {
+                    28. + x as f32
+                } else {
+                    0.
+                }
+            })
+            .collect();
+        let g = Grid {
+            origin_x: 500000.,
+            origin_y: 1200000.,
+            gsd: 1.,
+            width: n,
+            height: n,
+        };
+        let m = terrain(g, &z, 0., 1 << 20, 1 << 21, 1e4).unwrap();
+        let mut q = decimate(&m, policy(10), || false).unwrap().mesh;
+        assert!(q
+            .vertices
+            .iter()
+            .all(|v| (0.5..=7.5).contains(&v.xyz[0]) && (-7.5..=-0.5).contains(&v.xyz[1])));
+        Mapping::new(&m, 8192).unwrap().apply(&mut q).unwrap();
     }
 }
