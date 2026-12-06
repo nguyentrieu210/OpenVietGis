@@ -36,3 +36,4 @@ rewrite historical rationale as though the original decision was never made.
 ## Proposed ADRs
 
 - [ADR-015 — Rust-native platform migration](ADR-015-rust-platform.md) (proposed; ADR-004 remains accepted)
+- [ADR-016 — Per-layer storage CRS in Desktop GeoPackage projects](ADR-016-desktop-layer-crs.md) (proposed for SPEC 101)
