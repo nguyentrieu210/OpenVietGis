@@ -1,3 +1,4 @@
+import type {AnalysisAlgorithm} from "../workbenches/features/platform/processing-request";
 export type Capabilities = {protocol_version:number; standalone:boolean; managed:boolean; cloud:boolean; local_tiles:boolean; transform:boolean;local_edit:boolean;viewport:boolean;raster_archive:boolean;native_window:boolean;photo_sparse?:boolean;photo_dense?:boolean;photo_sparse_import?:boolean;photo_readiness?:boolean;photo_reference?:boolean;photo_quality_presets?:boolean;photo_quick_ortho?:boolean};
 export type ViewState={lon:number;lat:number;zoom:number;bearing:number;pitch:number};
 export type LayerStyle={color:string;opacity:number;size?:number;stroke?:string};
@@ -278,8 +279,9 @@ export const nativeProviders={
  rasterPreview:(handle:string,band:number)=>host().core.invoke<{width:number;height:number;bands:number;epsg:number|null;geotransform:number[];sample_width:number;sample_height:number;values:(number|null)[];display_samples?:(number|null)[];display_compute?:string}|null>("native_raster_preview",{handle,band})
 };
 export type ProcessingRef={layer:string;feature:string};
-export type ProcessingOp="buffer"|"clip"|"union"|"intersect"|"dissolve"|"spatial_join"|"difference"|"intersection"|"reproject";
-export type ProcessingRequest={operation:ProcessingOp;left:ProcessingRef[];right:ProcessingRef[];distance:number|null;name:string;field?:string};
+export type ProcessingOp="buffer"|"clip"|"union"|"intersect"|"dissolve"|"spatial_join"|"difference"|"intersection"|"reproject"|AnalysisAlgorithm;
+/** `parameters` carries SPEC 089/095 registry parameters; the GeoPackage host re-validates them. */
+export type ProcessingRequest={operation:ProcessingOp;left:ProcessingRef[];right:ProcessingRef[];distance:number|null;name:string;field?:string;parameters?:Record<string,number|string>};
 export type ProcessingCapability={id:string;enabled:boolean;name?:string;input?:string;coordinate_model?:string;reason?:string;max_features?:number;parameters_schema?:Record<string,unknown>};
 export type ProcessingResult={revision:string;count:number;layer?:string;data?:GeoJSON.FeatureCollection};
 export const unified={

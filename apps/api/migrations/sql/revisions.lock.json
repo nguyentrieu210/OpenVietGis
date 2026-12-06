@@ -344,6 +344,10 @@
     "0076_ogc_publications": {
       "up_sha256": "be4d4dbae51d1a84703d11df5f69366b065150f3f772922c34115e329aa0e15f",
       "down_sha256": "f6a0c4a34e66d50d35e49b89111477a34ff955a996b83f2929825c7e59073c58"
+    },
+    "0077_native_identity": {
+      "up_sha256": "84fb0943efd0fa13d8fd634bdea52dcc1db50b00d696444119c1d9661cd3f25e",
+      "down_sha256": "d458b0932c0fa1e9e3ae5e5c7d68b4485e9c18528ae50063a65bce90b7a3528f"
     }
   }
 }

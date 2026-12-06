@@ -72,3 +72,22 @@ Blocked with evidence; no allow-list or guard was relaxed.
 - Mobile (Flutter): `ScopedMobileTransport` (`packages/dart-sdk/lib/src/mobile_transport.dart`) refuses every header except `accept` and `content-type`, so it cannot carry the CSRF header, and its path allow-list for these routes presumes the cookie-free native profile. The typed online-only client `CollaborationLifecycleClient` exists and is unit tested over an injected `HumanTransport`, but no production Flutter transport can send it.
 - Desktop: `apps/desktop/managed-host` talks to the server only through the fixed `Route` enum (`Session`, `Delta`, `Receipt`, `HistoricalReceipt`, `HistoricalPrepare`, `Commit`) under `/desktop/organizations/{org}/projects/{project}/managed`, with no cookies and no arbitrary headers (`transport.rs`); the IPC `Command` set is a closed set over the local encrypted replica. There is no route to extend without new server surface.
 - Decision needed: either (a) add native-credential routes under the Desktop/mobile profiles for publish, clone, lineage, branch review and region reads, authenticated like `desktop.rs`/`managed_sync.rs` (scoped-denied, enrolled, WGS84, bounded), with their own CSRF-free replay rules and a `Route`/allow-list extension reviewed as a security change; or (b) keep these operations web-only and say so in the product docs. Until then the native hosts stay without these commands.
+
+## Distinct-editor execution (2026-12-06, branch feat/backend-qualification-20261206)
+
+The self-seeding entry point `atomic_attribute_rebase_seeded_two_editors_and_tenant_denial` removes the fixture-id requirement. On a disposable migrated PostGIS it logs in owner A, creates the tenant, project and an E03-shaped Point layer, admits a distinct human B as project editor through the real invitation path, asserts a non-member gets 404 on edit scope, then runs the shared rebase cases. `rauthy-migration-trial.yml` runs it with the `spec085-rebase-candidate` API editing tests.
+
+Evidence: run 47658930331 at `0f00be33`: 1 passed, plus three PASS lines (stale rejection, field/feature merge, receipt replay, changed payload, history gap, atomic failed batch; concurrent same-revision commits; intervening geometry/delete conflicts), and 3 api-rust editing tests passed. This closes the "distinct-editor test remains unexecuted" limitation above for the Web storage path only. `spec085_features_branches.rs`, HTTP transport, native replay per host and the native-profile decisions in the blocked section remain open; the candidate stays disabled by default.
+
+## Feature-branch and HTTP execution (2026-12-06)
+
+`spec085_features_branches.rs` and `apps/api-rust/tests/spec085_rebase_http.rs` now seed their own fixture through `crates/ovg-storage/tests/common/mod.rs`, the same path as the seeded rebase test above. `rauthy-migration-trial.yml` runs both on its disposable PostGIS.
+
+Evidence: run 47666226053 at `29f5666e` passed `independent_features_profile_rebases_only_provably_independent_edits`, `branch_review_merge_and_authority_rules` and `http_rebase_profiles_two_editors_csrf_and_tenant_scope`, together with the seeded attribute rebase test (three PASS lines) and 3 api-rust editing tests. The HTTP test drives the real router with session cookies and CSRF:
+- strict commit on a stale base: 409 `STALE_CONTENT_REVISION`;
+- `rebase_policy: "independent-features-v1"` by the second editor: 201 on the first editor's revision, and a replay returns the original receipt;
+- an edit touching the moved geometry: 409 `FEATURE_REBASE_CONFLICT`;
+- an unknown or boolean policy, or a policy with `prevent_overlap`: 422; a missing CSRF token: 403;
+- another organization: 404; the head is unchanged after every refusal.
+
+This closes the Web storage and HTTP items. Still open: native replay per host (Desktop/Mobile commit bodies use `deny_unknown_fields` and carry no `rebase_policy`) and the owner decisions in the blocked section. The candidate stays disabled by default.

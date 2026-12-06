@@ -19,7 +19,8 @@ final class MobileSignIn {
  NativeIdentityClient? _identity;
  MobileCredentials? _credentials;
  ManagedClient? _catalog;
- bool get catalogReady=>signedIn&&_catalog!=null;
+ // Online reads refresh an expiring access token in the transport; local offline state still needs signedIn.
+ bool get catalogReady=>_credentials!=null&&_catalog!=null;
  String? get deviceId=>_device;
  String? _device;
  Uri? _origin;
@@ -127,8 +128,37 @@ final class MobileSignIn {
  void _attach(MobileCredentials c){
   _credentials=c;
   final client=clientFactory();
-  try{_catalog=ManagedClient(c.scope,ScopedMobileTransport(scope:c.scope,credentials:c,rotate:(_)async=>throw StateError('REAUTHENTICATE'),client:client,dedicatedReadOnly:true));}
+  try{_catalog=ManagedClient(c.scope,ScopedMobileTransport(scope:c.scope,credentials:c,rotate:_rotate,client:client,dedicatedReadOnly:true));}
   catch(_){client.close();_credentials=null;rethrow;}
+ }
+ /// In-session refresh (single-flight in the transport). A remembered session keeps only the
+ /// replacement token; any failure or uncertain outcome ends the session: sign in again.
+ Future<MobileCredentials> _rotate(String refresh)async{
+  final identity=_identity,old=_credentials,device=_device,epoch=_epoch;
+  if(identity==null||old==null||device==null||old.refresh!=refresh)throw StateError('REAUTHENTICATE');
+  MobileCredentials? next;
+  try{
+   next=await identity.rotate(old,device:device);
+   // The transport refuses an already-expiring rotation; never keep or persist it.
+   if(next.expiring)throw StateError('INVALID_ROTATION');
+   if(epoch!=_epoch)throw StateError('SCOPE_CLOSED');
+   if(_remember)await _persist(next,device);
+   if(epoch!=_epoch)throw StateError('SCOPE_CLOSED');
+   _credentials=next;
+   return next;
+  }catch(_){
+   // The failed client is closed. If the outcome is unknown the old refresh token still names the session.
+   try{await NativeIdentityClient(old.scope.origin,clientFactory()).revoke(next??old);}catch(_){}
+   if(epoch==_epoch){
+    _identity=null;_credentials=null;
+    if(_remember){
+     _remember=false;
+     try{await vault.delete(old.scope,device);}catch(_){}
+     try{await (await SharedPreferences.getInstance()).remove(_resumeKey);}catch(_){}
+    }
+   }
+   rethrow;
+  }
  }
  Future<void> restore(Uri origin)async{
   if(!restoreEnabled||_busy||_pending||_credentials!=null)throw StateError('RESTORE_UNAVAILABLE');

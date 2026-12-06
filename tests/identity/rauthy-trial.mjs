@@ -10,6 +10,7 @@ import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium } from "@playwright/test";
+import { nativeTrial } from "./native-trial.mjs";
 
 assert.equal(process.env.OPENVIETGIS_ENVIRONMENT, "test", "never run against a live environment");
 const API = "http://127.0.0.1:8010";
@@ -164,6 +165,24 @@ try {
   const restored = await signIn(alice);
   assert.ok(restored.status < 400, restored.body);
 
+  // 4b. Desktop/Mobile on a browser session Rauthy really issued (bob, so alice's session
+  // stays for the rollback check). Needs the API built with the native candidate features.
+  let nativeChecks = null;
+  if (process.env.OVG_NATIVE_API_BINARY) {
+    const bobOrganization = randomUUID();
+    sql(`INSERT INTO org.organizations (id, name, slug, status, created_by_actor_type, created_by_actor_id, created_at, updated_at) VALUES ('${bobOrganization}', 'Native org', 'native-${bobOrganization.slice(0, 8)}', 'active', 'human', '${bob.userId}', now(), now())`);
+    sql(`INSERT INTO org.organization_memberships (id, organization_id, user_id, role, status, created_at, activated_at) VALUES ('${randomUUID()}', '${bobOrganization}', '${bob.userId}', 'owner', 'active', now(), now())`);
+    const bobSession = await signIn(bob);
+    assert.ok(bobSession.status < 400, bobSession.body);
+    const cookie = (await bobSession.context.cookies()).find((c) => c.name === "ovg_session");
+    assert.ok(cookie, "Rauthy sign-in sets the session cookie");
+    nativeChecks = await timed("native_ms", () => nativeTrial({
+      binary: path.resolve(process.env.OVG_NATIVE_API_BINARY), env: apiEnv, cookie: `${cookie.name}=${cookie.value}`,
+      userId: bob.userId, organization: bobOrganization, foreignOrganization: organization, foreignOwner: alice.userId,
+      sql, waitFor, evidence,
+    }));
+  }
+
   // 5. Rollback removes only the migrated links and ends sessions issued through them.
   const receiptFile = path.join(work, "receipt.json");
   writeFileSync(receiptFile, JSON.stringify(receipt));
@@ -174,7 +193,7 @@ try {
   assert.equal(Number(sql(`SELECT count(*) FROM identity.identity_links WHERE issuer = '${LEGACY}'`)), 3, "legacy links stay");
   assert.equal(userCount(), before);
 
-  writeFileSync(path.join(evidence, "summary.json"), JSON.stringify({ result: "passed", commit: process.env.GITHUB_SHA ?? null, timings }, null, 2));
+  writeFileSync(path.join(evidence, "summary.json"), JSON.stringify({ result: "passed", commit: process.env.GITHUB_SHA ?? null, timings, native_checks: nativeChecks?.length ?? null }, null, 2));
   console.log("Rauthy migration rehearsal passed", timings);
 } catch (error) {
   try { writeFileSync(path.join(evidence, "rauthy.log"), docker("logs", "--no-color", "--tail", "200", "rauthy")); } catch { /* container never started */ }

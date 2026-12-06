@@ -281,11 +281,14 @@ async function audit() {
     expected((await issueCode(owner, fixture.audit_device_a, { redirect_uri: origin + '/mobile/callback' })).response, 403, 'Other redirect denied');
     const issued = await issueCode(owner, fixture.audit_device_a);
     const code = expected(issued.response, 200, 'PKCE grant').code;
-    expected(await exchangeCode(code, randomBytes(32).toString('base64url')), 401, 'Wrong verifier denied');
     expected(await exchangeCode(code, issued.verifier, {}, { Origin: origin }), 401, 'Browser origin denied at exchange');
     expected(await exchangeCode(code, issued.verifier, { client_id: 'openvietgis-mobile' }), 401, 'Other exchange audience denied');
-    const a = expected(await exchangeCode(code, issued.verifier), 200, 'PKCE exchange');
-    expected(await exchangeCode(code, issued.verifier), 401, 'Grant replay denied');
+    expected(await exchangeCode(code, randomBytes(32).toString('base64url')), 401, 'Wrong verifier denied');
+    expected(await exchangeCode(code, issued.verifier), 401, 'Wrong verifier burns the code');
+    const reissued = await issueCode(owner, fixture.audit_device_a);
+    const fresh = expected(reissued.response, 200, 'PKCE grant').code;
+    const a = expected(await exchangeCode(fresh, reissued.verifier), 200, 'PKCE exchange');
+    expected(await exchangeCode(fresh, reissued.verifier), 401, 'Grant replay denied');
     assert.equal(a.aud, client); assert.equal(a.sub, owner.id); assert.equal(a.device_id, fixture.audit_device_a);
     const b = await login(owner, fixture.audit_device_b);
     const c = await login(owner, fixture.audit_device_a);
