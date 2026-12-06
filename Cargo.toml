@@ -45,8 +45,10 @@ serde_json = "1"
 sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres"] }
 # Enable value codecs on Postgres only to keep other drivers out of Cargo.lock.
-sqlx-postgres = { version = "0.8", default-features = false, features = ["uuid", "chrono", "json"] }
+sqlx-postgres = { version = "0.8", default-features = false, features = ["uuid", "chrono", "time", "json"] }
 thiserror = "2"
+# Replaces chrono (RUSTSEC-2026-0543); ovg_core::Timestamp keeps the old wire formats.
+time = { version = "0.3.47", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "net"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["cors", "trace", "request-id", "util"] }
