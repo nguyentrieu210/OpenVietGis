@@ -3,8 +3,8 @@
 //! Production callers must verify external signatures and persist events,
 //! state, ledger and entitlement outbox in one serializable transaction.
 use crate::release_v2::canonical;
-use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signature, VerifyingKey};
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_core::AppError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -24,7 +24,7 @@ pub struct Quote {
     pub gross_minor: i64,
     pub tax_minor: i64,
     pub publisher_bps: u16,
-    pub access_until: DateTime<Utc>,
+    pub access_until: Timestamp,
 }
 impl Quote {
     pub fn validate(&self) -> Result<(), AppError> {
@@ -68,7 +68,7 @@ pub struct SandboxEvent {
     pub kind: EventKind,
     pub currency: String,
     pub amount_minor: i64,
-    pub occurred_at: DateTime<Utc>,
+    pub occurred_at: Timestamp,
 }
 #[derive(Serialize)]
 struct SignedSandbox<'a> {
@@ -87,7 +87,7 @@ pub fn verify_sandbox(
     event: SandboxEvent,
     key: &VerifyingKey,
     signature: &Signature,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<VerifiedSandbox, AppError> {
     if event.provider_event_id.is_empty()
         || event.provider_event_id.len() > 128
@@ -95,7 +95,7 @@ pub fn verify_sandbox(
             .provider_event_id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-        || event.occurred_at > now + chrono::Duration::minutes(5)
+        || event.occurred_at > now + Duration::minutes(5)
     {
         return Err(invalid("invalid sandbox event"));
     }
@@ -157,7 +157,7 @@ impl OrderLedger {
     pub fn event_count(&self) -> usize {
         self.events.len()
     }
-    pub fn entitlement(&self, now: DateTime<Utc>) -> EntitlementState {
+    pub fn entitlement(&self, now: Timestamp) -> EntitlementState {
         if !self.captured {
             EntitlementState::Pending
         } else if self.reversed_minor == self.quote.gross_minor {
@@ -286,10 +286,8 @@ impl OrderLedger {
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
-    fn fixture() -> (OrderLedger, SigningKey, DateTime<Utc>) {
-        let now = DateTime::parse_from_rfc3339("2026-11-29T00:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+    fn fixture() -> (OrderLedger, SigningKey, Timestamp) {
+        let now = Timestamp::parse_rfc3339("2026-11-29T00:00:00Z").unwrap();
         let order = OrderLedger::new(Quote {
             order_id: Uuid::new_v4(),
             organization_id: Uuid::new_v4(),
@@ -298,7 +296,7 @@ mod tests {
             gross_minor: 101,
             tax_minor: 7,
             publisher_bps: 7000,
-            access_until: now + chrono::Duration::days(30),
+            access_until: now + Duration::days(30),
         })
         .unwrap();
         (order, SigningKey::from_bytes(&[7; 32]), now)
@@ -306,7 +304,7 @@ mod tests {
     fn event(
         o: &OrderLedger,
         key: &SigningKey,
-        now: DateTime<Utc>,
+        now: Timestamp,
         id: &str,
         kind: EventKind,
         amount: i64,
@@ -341,7 +339,7 @@ mod tests {
         assert!(o.apply(&conflict).is_err());
         assert_eq!(o.entitlement(t), EntitlementState::Active);
         assert_eq!(
-            o.entitlement(t + chrono::Duration::days(31)),
+            o.entitlement(t + Duration::days(31)),
             EntitlementState::Expired
         );
         let mut receipts = vec![receipt];

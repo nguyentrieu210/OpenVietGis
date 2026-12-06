@@ -1,8 +1,8 @@
 //! Offline trust-authority policy, distinct from the online catalog operator.
 //! A verified policy is required before admitting a configured V2 catalog.
 use crate::{entitlement::valid_hash, release_v2::canonical};
-use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::{Signature, VerifyingKey};
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_core::AppError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -101,15 +101,11 @@ pub fn verify_policy(
     operator: &VerifyingKey,
     epoch: u64,
     membership: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<VerifiedTrust, AppError> {
     let p = &policy;
-    let issued = DateTime::parse_from_rfc3339(&p.issued_at)
-        .map_err(|_| denied())?
-        .with_timezone(&Utc);
-    let expires = DateTime::parse_from_rfc3339(&p.expires_at)
-        .map_err(|_| denied())?
-        .with_timezone(&Utc);
+    let issued = Timestamp::parse_rfc3339(&p.issued_at).map_err(|_| denied())?;
+    let expires = Timestamp::parse_rfc3339(&p.expires_at).map_err(|_| denied())?;
     if root == operator
         || root.is_weak()
         || operator.is_weak()
@@ -125,7 +121,7 @@ pub fn verify_policy(
         || issued > now
         || expires <= now
         || expires <= issued
-        || expires.signed_duration_since(issued) > Duration::days(30)
+        || (expires - issued) > Duration::days(30)
         || p.commercial.as_ref().is_some_and(|c| {
             !c.validate()
                 || c.authority_key_id == p.operator_key_id
@@ -157,9 +153,7 @@ mod tests {
         let root = SigningKey::from_bytes(&[61; 32]);
         let operator = SigningKey::from_bytes(&[62; 32]);
         let next = SigningKey::from_bytes(&[63; 32]);
-        let now = DateTime::parse_from_rfc3339("2026-11-29T01:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let now = Timestamp::parse_rfc3339("2026-11-29T01:00:00Z").unwrap();
         let mut p = TrustPolicy {
             schema: "openvietgis.trust.policy.v1".into(),
             sequence: 1,

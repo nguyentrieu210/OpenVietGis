@@ -1,8 +1,8 @@
 use std::{ffi::OsString, path::Path};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signature, Signer, VerifyingKey};
+use ovg_core::Timestamp;
 use ovg_module_sdk::{
     entitlement::CommercialPolicy,
     trust::{fingerprint, verify_policy, TrustPolicy},
@@ -127,9 +127,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
         return Err("invalid revocation fields".into());
     }
     let issued = issued.to_str().ok_or("invalid issued timestamp")?;
-    let now = DateTime::parse_from_rfc3339(issued)
-        .map_err(|_| "invalid issued timestamp")?
-        .with_timezone(&Utc);
+    let now = Timestamp::parse_rfc3339(issued).map_err(|_| "invalid issued timestamp")?;
     let policy = TrustPolicy {
         schema: "openvietgis.trust.policy.v1".into(),
         sequence: sequence

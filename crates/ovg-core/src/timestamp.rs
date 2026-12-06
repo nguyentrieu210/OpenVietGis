@@ -98,6 +98,12 @@ impl Timestamp {
         out
     }
 
+    /// chrono's `to_rfc3339`: `AutoSi` digits and `+00:00`.
+    #[must_use]
+    pub fn to_rfc3339(self) -> String {
+        self.to_rfc3339_opts(SecondsFormat::AutoSi, false)
+    }
+
     /// Python `datetime.isoformat()` of a UTC datetime: `+00:00`, with six
     /// fraction digits unless the microseconds are zero.
     #[must_use]
@@ -414,6 +420,7 @@ mod tests {
                     serde_json::to_string(&c).unwrap()
                 );
                 assert_eq!(format!("{t:?}"), format!("{c:?}"));
+                assert_eq!(t.to_rfc3339(), c.to_rfc3339());
                 assert_eq!(chrono::DateTime::<Utc>::from(t), c);
                 for digits in [0, 3, 6, 9] {
                     use chrono::SubsecRound;

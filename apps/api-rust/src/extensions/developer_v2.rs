@@ -345,7 +345,7 @@ mod tests {
                 status: "approved".into(),
                 review_note: None,
                 reviewed_at: None,
-                created_at: chrono::Utc::now(),
+                created_at: Timestamp::now(),
                 publisher_name: "Fixture".into(),
                 public_key: v["publishers"][0]["public_key"].as_str().unwrap().into(),
             };

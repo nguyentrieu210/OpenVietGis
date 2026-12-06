@@ -317,7 +317,7 @@ fn load_all(config: &AppConfig) -> Result<(Vec<VerifiedRelease>, Option<Verified
         &operator,
         epoch,
         &membership,
-        chrono::Utc::now(),
+        Timestamp::now(),
     )?;
     let legacy = load_catalog(config)?;
     if legacy.iter().any(|r| {
@@ -475,11 +475,10 @@ impl Snapshot {
     }
     fn current(&self) -> Result<(), AppError> {
         if let Some(t) = &self.trust {
-            let now = chrono::Utc::now();
+            let now = Timestamp::now();
             let p = t.policy();
-            let start =
-                chrono::DateTime::parse_from_rfc3339(&p.issued_at).map_err(|_| invalid())?;
-            let end = chrono::DateTime::parse_from_rfc3339(&p.expires_at).map_err(|_| invalid())?;
+            let start = Timestamp::parse_rfc3339(&p.issued_at).map_err(|_| invalid())?;
+            let end = Timestamp::parse_rfc3339(&p.expires_at).map_err(|_| invalid())?;
             if now < start || now >= end {
                 return Err(invalid());
             }
@@ -799,15 +798,15 @@ mod tests {
         let key =
             decode_ed25519_public_key(cfg.marketplace_operator_public_key.as_deref().unwrap())
                 .unwrap();
-        let now = chrono::Utc::now();
+        let now = Timestamp::now();
         let mut policy = TrustPolicy {
             schema: "openvietgis.trust.policy.v1".into(),
             sequence: 1,
             catalog_epoch: 2,
             catalog_membership_digest: hash(&catalog_membership(&c).unwrap()),
             operator_key_id: hash(key.as_bytes()),
-            issued_at: (now - chrono::Duration::seconds(1)).to_rfc3339(),
-            expires_at: (now + chrono::Duration::days(1)).to_rfc3339(),
+            issued_at: (now - Duration::seconds(1)).to_rfc3339(),
+            expires_at: (now + Duration::days(1)).to_rfc3339(),
             revoked_release_digests: vec![hash(&canonical(&c.releases[0].envelope).unwrap())],
             revoked_publisher_keys: vec![],
             revoked_operator_keys: vec![],

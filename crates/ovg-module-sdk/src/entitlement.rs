@@ -1,7 +1,7 @@
 //! Authority-signed commercial grants, independent of permission grants and sandbox payments.
 use crate::{release_v2::canonical, trust::fingerprint};
-use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::{Signature, VerifyingKey};
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_core::AppError;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -121,10 +121,10 @@ pub struct LicenseGrant {
     pub release_digest: String,
     pub sequence: u64,
     pub kind: GrantKind,
-    pub issued_at: DateTime<Utc>,
-    pub valid_from: DateTime<Utc>,
-    pub valid_until: DateTime<Utc>,
-    pub grace_until: DateTime<Utc>,
+    pub issued_at: Timestamp,
+    pub valid_from: Timestamp,
+    pub valid_until: Timestamp,
+    pub grace_until: Timestamp,
 }
 pub struct VerifiedLicense {
     grant: LicenseGrant,
@@ -139,7 +139,7 @@ impl VerifiedLicense {
     }
 }
 impl LicenseGrant {
-    pub fn state(&self, now: DateTime<Utc>) -> LicenseState {
+    pub fn state(&self, now: Timestamp) -> LicenseState {
         if self.kind == GrantKind::Revoked {
             return LicenseState::Revoked;
         }
@@ -165,7 +165,7 @@ pub fn verify_grant(
     key: &VerifyingKey,
     policy: &CommercialPolicy,
     org: Uuid,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<VerifiedLicense, AppError> {
     let deny = || AppError::forbidden("invalid commercial license");
     if !policy.validate()
@@ -190,26 +190,26 @@ pub fn verify_grant(
     {
         return Err(deny());
     }
-    let term = g.valid_until.signed_duration_since(g.valid_from);
-    let grace = g.grace_until.signed_duration_since(g.valid_until);
+    let term = g.valid_until - g.valid_from;
+    let grace = g.grace_until - g.valid_until;
     if match g.kind {
         GrantKind::Trial => {
-            term <= Duration::zero() || term > Duration::days(30) || grace != Duration::zero()
+            term <= Duration::ZERO || term > Duration::days(30) || grace != Duration::ZERO
         }
         GrantKind::Subscription => {
-            term <= Duration::zero()
+            term <= Duration::ZERO
                 || term > Duration::days(366)
-                || grace < Duration::zero()
+                || grace < Duration::ZERO
                 || grace > Duration::days(7)
         }
         GrantKind::Revoked => {
-            g.valid_from != g.issued_at || term != Duration::zero() || grace != Duration::zero()
+            g.valid_from != g.issued_at || term != Duration::ZERO || grace != Duration::ZERO
         }
     } {
         return Err(deny());
     }
     // Bound scheduled starts; do not let a certificate reserve arbitrary future access.
-    if g.valid_from.signed_duration_since(g.issued_at) > Duration::days(30) {
+    if (g.valid_from - g.issued_at) > Duration::days(30) {
         return Err(deny());
     }
     let data = canonical(&g)?;
@@ -226,9 +226,7 @@ mod tests {
     #[test]
     fn signed_license_boundaries() {
         let k = SigningKey::from_bytes(&[101; 32]);
-        let now = DateTime::parse_from_rfc3339("2026-11-29T00:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let now = Timestamp::parse_rfc3339("2026-11-29T00:00:00Z").unwrap();
         let p = CommercialPolicy {
             audience: "fixture-installation".into(),
             authority_key_id: fingerprint(k.verifying_key().as_bytes()),

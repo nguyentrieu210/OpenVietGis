@@ -8,7 +8,7 @@ use crate::release_v2::{
 };
 use crate::trust::{fingerprint, VerifiedTrust};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use chrono::{DateTime, Utc};
+use ovg_core::Timestamp;
 use ovg_core::{ActorType, AppError, TenantScope};
 use semver::Version;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,7 +31,7 @@ pub struct GuestAdmission<'a> {
     pub policies: &'a BTreeMap<String, CommandPolicy>,
     pub command: &'a str,
     pub human_confirmed: bool,
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
 }
 
 /// One admitted invocation. Private fields and no `Clone`: it can only come from
@@ -76,8 +76,7 @@ pub fn admit(a: &GuestAdmission<'_>) -> Result<AdmittedGuest, AppError> {
     let digest = verify_bundle(a.bundle, a.release, a.platform, a.api)?;
     let publisher = fingerprint(a.release.publisher_key.as_bytes());
     let policy = a.trust.policy();
-    let fresh = DateTime::parse_from_rfc3339(&policy.expires_at)
-        .is_ok_and(|expires| expires.with_timezone(&Utc) > a.now);
+    let fresh = Timestamp::parse_rfc3339(&policy.expires_at).is_ok_and(|expires| expires > a.now);
     // Licensed releases stay denied: no entitlement check is wired for guests.
     if !fresh
         || a.bundle.epoch != policy.catalog_epoch
