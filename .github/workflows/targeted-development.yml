@@ -1,7 +1,7 @@
-name: Focused development checks
+name: CI Core - focused development
 on:
   pull_request:
-    types: [opened, synchronize, reopened, converted_to_draft]
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
   workflow_dispatch:
 permissions:
   contents: read
