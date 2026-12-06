@@ -88,3 +88,18 @@
 .ovg-adaptive-frame.qgis-studio .qgis-map-region>.core-command form>button{color:var(--color-text-2)!important}
 .ovg-adaptive-frame.qgis-studio .qgis-map-region{--ovg-map-mode-bottom:42px}
 .ovg-adaptive-frame.qgis-studio .qgis-map-region .ovg-map-mode{bottom:var(--ovg-map-mode-bottom)!important}
+
+/* Context tools: compact groups rather than one flat strip of every command. */
+.ovg-adaptive-frame .ovg-context-toolbar{min-width:0;gap:0;scrollbar-width:thin}
+.ovg-context-command-group{display:flex;align-items:center;gap:2px;flex:none;padding:0 5px;border-inline-end:1px solid var(--ovg-ui-line)}
+.ovg-context-command-group:last-child{border-inline-end:0}
+.ovg-context-command{display:inline-flex;flex:none}
+.ovg-context-command-label{max-width:156px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovg-context-toolbar .ovg-context-more{color:var(--ovg-ui-muted);gap:4px}
+.ovg-context-more .arco-icon{font-size:11px}
+.ovg-context-overflow{min-width:220px;max-width:min(420px,calc(100vw - 24px))}
+.ovg-context-overflow-item{display:flex;align-items:center;justify-content:space-between;gap:12px;white-space:normal}
+.ovg-context-overflow-item code{font-size:10px;flex:none;color:var(--ovg-ui-muted)}
+@media(max-width:780px){.ovg-context-toolbar .ovg-context-note{display:none}.ovg-context-command-group{padding-inline:3px}.ovg-context-command-label{max-width:132px}}
+
+.ovg-adaptive-frame .qgis-dock[data-tabs=browser] .qgis-browser:not(.ovg-browser-collapsed):has(.qgis-browser-list){height:auto;max-height:none;flex:1;min-height:0}

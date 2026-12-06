@@ -47,7 +47,7 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
  const activeScope={...scope,workspace:catalog.active};
  const dynamic=studioDockPanels(contribution);
  // Wave 20: one registry, sized for the work area; each area keeps its own saved layout.
- const panels=areaPanels([...corePanels,...dynamic.map(p=>p.spec)],area);
+ const panels=areaPanels([...corePanels,...dynamic.map(p=>p.spec)],mode==="3d"?"3d":area);
  const shownArea=useRef(area);
  const areaKey=(id:string,a:string|undefined=shownArea.current)=>layoutKey({...scope,workspace:areaWorkspace(id,a)});
  const panelsRef=useRef(panels);panelsRef.current=panels;

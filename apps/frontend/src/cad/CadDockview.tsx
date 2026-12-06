@@ -1,6 +1,6 @@
 import {type ReactNode} from "react";
 import {Workbench,type PanelSpec,type Scope} from "@openvietgis/ui-react/workbench";
-import {projectPanel} from "@openvietgis/ui-react/workbench/project-panels";
+import {projectPanel,areaPanels} from "@openvietgis/ui-react/workbench/project-panels";
 import {WorkbenchSlots,useWorkbenchSlot} from "@openvietgis/ui-react/workbench/panel-slots";
 type Comparison={id:string;title:string;content:ReactNode};
 function Drawing(){return <div className="ovg-cad-dock-content" data-testid="cad-dock-drawing">{useWorkbenchSlot("map")}</div>}
@@ -13,5 +13,5 @@ const panels:PanelSpec[]=[
 export default function CadDockview({scope,drawing,links,comparisons=[],locked}:{scope:Scope;drawing:ReactNode;links:ReactNode;comparisons?:readonly Comparison[];locked:boolean}){
  const registry:PanelSpec[]=[...panels,...comparisons.map((d,i):PanelSpec=>({id:d.id,title:d.title,render:Preview,document:true,placement:i===0?"below":"within",referencePanel:i===0?"map":comparisons[0]?.id,initialHeight:300}))];
  const content=new Map<string,ReactNode>([["map",drawing],["cad-links",links],...comparisons.map(d=>[d.id,d.content] as const)]);
- return <WorkbenchSlots content={content}><div className="ovg-cad-dockview" data-testid="cad-dockview"><Workbench scope={scope} panels={registry} preset="map" locale="vi" managed locked={locked} visiblePanels={registry.map(p=>p.id)}/></div></WorkbenchSlots>
+ return <WorkbenchSlots content={content}><div className="ovg-cad-dockview" data-testid="cad-dockview"><Workbench scope={scope} panels={areaPanels(registry,"cad")} preset="map" locale="vi" managed locked={locked} visiblePanels={registry.map(p=>p.id)}/></div></WorkbenchSlots>
 }

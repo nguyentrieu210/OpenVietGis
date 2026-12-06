@@ -420,3 +420,15 @@ test('switching work areas keeps the mounted map and restores each saved layout'
  await expect(map.getByRole('button',{name:'Edit 1'})).toBeVisible();
  await expect(page.getByTestId('attributes-panel')).toBeVisible();
 });
+
+test('context toolbar executes registered primary and overflow commands only',async({page})=>{
+ await page.goto('/?frame&contextToolbar');
+ await expect(page.getByRole('toolbar',{name:'Công cụ dữ liệu'})).toBeVisible();
+ await expect(page.getByText('UNAVAILABLE',{exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'Lớp',exact:true}).click();
+ await expect(page.getByTestId('frame-event')).toHaveText('LAYERS');
+ await page.getByRole('button',{name:'Thêm công cụ Nguồn dữ liệu'}).click();
+ await expect(page.getByText('Tạo lớp',{exact:true})).toBeVisible();
+ await page.getByText('Tạo lớp',{exact:true}).click();
+ await expect(page.getByTestId('frame-event')).toHaveText('NEWLAYER');
+});

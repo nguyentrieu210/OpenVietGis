@@ -4,6 +4,7 @@ import type { CoreCommand } from "../CoreCommandBar";
 import {
   filterProcessingToolboxEntries,
   processingToolboxEntries,
+  groupProcessingToolboxEntries,
   searchProcessingToolboxEntries
 } from "./processing-toolbox-registry";
 
@@ -100,4 +101,13 @@ it("maps every SPEC 089/095 registry id to its analysis command",()=>{
  const ids=["symmetric_difference","merge_layers","centroids","convex_hull","simplify","smooth","densify","line_intersections","count_points_in_polygon","nearest_neighbour","points_along_lines","locate_points_on_lines","dbscan","kmeans","voronoi","delaunay","distance_matrix","hotspot","kde_heatmap","idw","kriging","split_by_attribute","topology_check"] as const;
  const aliases=["SYMDIFF","MERGELAYERS","CENTROIDS","CONVEXHULL","SIMPLIFYLAYER","SMOOTH","DENSIFY","LINEINTERSECT","COUNTPOINTS","NEARESTJOIN","POINTSALONG","LOCATEALONG","DBSCAN","KMEANS","VORONOI","DELAUNAY","DISTMATRIX","HOTSPOT","HEATMAP","IDW","KRIGING","SPLITLAYER","TOPOCHECK"];
  expect(processingToolboxEntries(aliases.map(a=>command(a)),ids.map(id=>algorithm(id))).map(e=>e.command.alias)).toEqual(aliases);
+});
+
+
+it("groups the advertised algorithms once by workflow without inventing capabilities",()=>{
+ const entries=processingToolboxEntries([command("BUFFER"),command("IDW"),command("REPROJECT"),command("TOPOCHECK")],[algorithm("buffer"),algorithm("idw"),algorithm("reproject"),algorithm("topology_check")]);
+ const groups=groupProcessingToolboxEntries(entries);
+ expect(groups.map(g=>g.id)).toEqual(["overlay","layers","surface","quality"]);
+ expect(groups.flatMap(g=>g.entries).map(e=>e.algorithm.id).sort()).toEqual(entries.map(e=>e.algorithm.id).sort());
+ expect(groupProcessingToolboxEntries([])).toEqual([]);
 });

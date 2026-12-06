@@ -19,11 +19,12 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect,onActivity
  const [rendering,setRendering]=useState(false);
  const [resultLimit,setResultLimit]=useState(12);
  const [steps,setSteps]=useState<PhotoStepState|null>(null),root=useRef<HTMLElement>(null);
+ const [selectedStep,setSelectedStep]=useState<string|null>(null);
  const [pipelineBusy,setPipelineBusy]=useState(false);
  const [draftDirty,setDraftDirty]=useState(false);
  useEffect(()=>{onActivity?.({busy:busy||pipelineBusy,dirty:draftDirty});return()=>onActivity?.({busy:false,dirty:false})},[busy,pipelineBusy,draftDirty,onActivity]);
  useEffect(()=>{
-  alive.current=true;let active=true;setLoading(true);setDataset(null);setReferenceMode(null);setNotice("");setError("");setResultLimit(12);
+  alive.current=true;let active=true;setLoading(true);setDataset(null);setReferenceMode(null);setNotice("");setError("");setResultLimit(12);setSelectedStep(null);
   void desktop.capabilities().then(c=>{if(active)setReferenceMode(!!c.photo_reference)}).catch(()=>{if(active)setReferenceMode(false)});
   void desktop.photoPreviews(handle).then(v=>{if(active)setRenders(v)}).catch(e=>{if(active)setError(String(e))});
   void desktop.photoDataset(handle).then(d=>{if(active)setDataset(d)}).catch(e=>{if(active)setError(String(e))}).finally(()=>{if(active)setLoading(false)});
@@ -77,13 +78,15 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect,onActivity
   {id:"align",label:"Căn chỉnh",done:!!steps?.aligned,blocked:!dataset?"Cần ảnh nguồn":reason(steps?.sparse,"Máy này chưa hỗ trợ căn chỉnh")},
   {id:"locate",label:"Định vị · GCP",done:!!steps?.located||renders.some(r=>!!r.quick),blocked:!steps?.aligned?"Cần căn chỉnh ảnh":""},
   {id:"surface",label:"Bề mặt · DSM",done:!!steps?.products,blocked:!steps?.aligned?"Cần căn chỉnh ảnh":reason(steps?.dense,"Máy này chưa hỗ trợ dựng bề mặt")},
-  {id:"products",label:"Sản phẩm",done:false,blocked:steps?.products?"":"Chưa có sản phẩm"},
+  {id:"products",label:"Sản phẩm",done:!!steps?.products||renders.length>0,blocked:steps?.products||renders.length?"":"Chưa có sản phẩm"},
  ];
  const next=bar.find(x=>!x.done&&!x.blocked)?.id;
- const go=(id:string)=>root.current?.querySelector<HTMLElement>("[data-photo-step="+id+"]")?.scrollIntoView({block:"start",behavior:"smooth"});
+ const activeStep=selectedStep??next??"products";
+ const go=(id:string)=>{setSelectedStep(id);const target=id==="products"&&!steps?.products&&renders.length?"quick-results":id;root.current?.querySelector<HTMLElement>("[data-photo-step="+target+"]")?.scrollIntoView({block:"start",behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"})};
  return <section ref={root} className="ovg-photo-workspace" aria-label="Quy trình xử lý ảnh Flycam" aria-busy={busy||pipelineBusy}>
   <nav className="studio-photo-stepbar" aria-label="Các bước xử lý ảnh">
-   <ol>{bar.map((x,i)=><li key={x.id} data-state={x.done?"done":x.id===next?"current":x.blocked?"blocked":"ready"}><button type="button" aria-current={x.id===next?"step":undefined} title={x.blocked||undefined} onClick={()=>go(x.id)}><span aria-hidden>{x.done?"✓":i+1}</span>{x.label}{x.blocked&&<span style={{position:"absolute",width:1,height:1,overflow:"hidden",clip:"rect(0 0 0 0)",whiteSpace:"nowrap"}}>: {x.blocked}</span>}</button></li>)}</ol>
+   <div className="studio-photo-workflow-summary"><strong>Quy trình Flycam</strong><small>{bar.filter(x=>x.done).length}/{bar.length} mốc có kết quả</small></div>
+   <ol>{bar.map((x,i)=><li key={x.id} data-state={x.done?"done":x.id===next?"current":x.blocked?"blocked":"ready"} data-selected={x.id===activeStep||undefined}><button type="button" aria-current={x.id===activeStep?"step":undefined} title={x.blocked||undefined} onClick={()=>go(x.id)}><span className="studio-photo-step-number" aria-hidden>{x.done?"✓":i+1}</span><span className="studio-photo-step-label">{x.label}<small>{x.done?"Có kết quả":x.blocked||(x.id===next?"Bước tiếp theo":"Sẵn sàng")}</small></span></button></li>)}</ol>
    {(busy||pipelineBusy)&&<p role="status">{steps?.stage?"Đang chạy: "+steps.stage:busy?"Đang xử lý ảnh nguồn…":"Đang xử lý…"}</p>}
   </nav>
   <section className="studio-photo-import" data-photo-step="source">
@@ -111,7 +114,7 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect,onActivity
    </dl></details>}
   </section>
   <PhotoPipeline onSteps={setSteps} handle={handle} hasDataset={!!dataset} blocked={busy} onBusy={setPipelineBusy} onDraftDirty={setDraftDirty} onDraftLifecycle={onLifecycle} onPreview={r=>{setRenders(v=>[...v.filter(x=>x.job_id!==r.job_id),r]);onSelect(r.job_id);}}/>
-  <section className="studio-photo-results">
+  <section className="studio-photo-results" data-photo-step="quick-results">
    <h3>Kết quả bình đồ ảnh (CPU)</h3>
    <details className="studio-photo-note"><summary>Nâng cao: render bộ dữ liệu đã chuẩn bị</summary>
     <p>Chọn thư mục bộ dữ liệu đã chuẩn bị (manifest.json, camera pinhole, DEM và ảnh đã khử méo). Không nhận trực tiếp ảnh flycam thô.</p>

@@ -1,6 +1,6 @@
-import {areaQuickCommands,type MapArea} from "./adaptive-workbench";
-import {DockableWorkbenchToolbar} from "@openvietgis/ui-react/toolbar";
-import {Button as ArcoButton,Tooltip as ArcoTooltip} from "@openvietgis/ui-react/arco";
+import {areaCommandSections,type MapArea} from "./adaptive-workbench";
+import {DockableWorkbenchToolbar,WorkbenchContextToolbar} from "@openvietgis/ui-react/toolbar";
+
 import {IconDragArrow,IconPrinter} from "@openvietgis/ui-react/arco-icons";
 import {AttributeEditAction} from "./attributes/AttributeEditor";
 import {LayerFilter, LayerName, LayerVisibility as Check, ProjectLayerRow, ProjectLayerWindow, useProjectLayerWindow, layerSearchText as n, AttributeGrid, AttributePager, AttributeTableToolbar} from "@openvietgis/ui-react/gis";
@@ -51,12 +51,8 @@ export function QgisTools({area,storageKey,mapHost,commands,mouseMode,mode,table
  // a separate command registry or a replacement for the saved GIS toolbar.
  let replacement:React.ReactNode;
  if(area&&area!=="gis"){
-  const quick=areaQuickCommands(area).flatMap(alias=>commands.filter(c=>c.alias===alias));
-  replacement=<div className="ovg-context-toolbar" aria-label={"Công cụ "+area} data-context-area={area}>
-   {area==="flycam"&&<span className="ovg-context-note">Ảnh Flycam / Raster · công cụ Web hiện có</span>}
-   {area==="ai"&&<span className="ovg-context-note">AI Copilot · sử dụng dữ liệu theo quyền dự án</span>}
-   {quick.map(c=><ArcoTooltip key={c.alias} content={c.disabled?commandDisabledReason(c):c.label}><span><ArcoButton size="small" type="text" disabled={c.disabled} onClick={()=>window.dispatchEvent(new CustomEvent("ovg:menu-command",{detail:c.alias}))}><span>{c.label}</span><code>{c.alias}</code></ArcoButton></span></ArcoTooltip>)}
-  </div>
+  replacement=<WorkbenchContextToolbar label={"Công cụ "+area} area={area} groups={areaCommandSections(area)} commands={commands} onCommand={alias=>window.dispatchEvent(new CustomEvent("ovg:menu-command",{detail:alias}))}
+   note={area==="flycam"?"Ảnh / Raster":area==="ai"?"AI · theo quyền dự án":undefined}/>;
  }
  return <DockableWorkbenchToolbar storageKey={storageKey} mapHost={mapHost} groupIds={TOOL_IDS} groupNames={TOOL_NAMES} groups={groups} replacement={replacement}/>;
 }
@@ -158,7 +154,7 @@ export function QgisLayerDock(p:DockProps){
  const detail=browserSources?.find(s=>s.id===sourceDetail);
 
  return <aside className="qgis-dock live-left" aria-label="Quản lý lớp" style={{width:p.width}} data-tabs={p.tabs?dockTab:undefined}>
- {p.tabs&&<div className="qgis-dock-tabs" role="tablist" aria-label="Khung Lớp">{([["layers","Lớp"],["browser","Trình duyệt"],["legend","Chú giải"]] as const).map(([k,t])=><button key={k} type="button" role="tab" aria-selected={dockTab===k} className={dockTab===k?"active":""} onClick={()=>setDockTab(k)}>{t}</button>)}</div>}<section className={"qgis-browser"+(!browser?" ovg-browser-collapsed":"")}><Splitter disabled={!browser||p.tabs} storageKey={p.preferenceScope+":"+ "browser-h"} cssVar="--ovg-browser-h" axis="y" edge="end" min={60} max={600} label="Chiều cao Trình duyệt"/><div className="qgis-dock-title"><button className="qgis-title-toggle" onClick={()=>setBrowser(v=>!v)} aria-expanded={browser}><GisIcon name="chevron" size={12}/><b>{p.adaptive?(p.area==="flycam"?"Trình duyệt · Ảnh / Raster":p.area==="data"?"Trình duyệt · Dữ liệu":"Trình duyệt · Nguồn dữ liệu"):"Trình duyệt"}</b></button><GisButton icon="add" label="Thêm nguồn dữ liệu" disabled={p.restricted} run={p.add}/></div>{browser&&!p.restricted&&<div className="qgis-browser-list"><button onClick={p.catalog}><GisIcon name="folder" size={16}/><span>Dự án hiện tại</span><small>GIS</small></button>{p.adaptive&&p.openSource&&<div className="ovg-browser-providers">
+ {p.tabs&&<div className="qgis-dock-tabs" role="tablist" aria-label="Khung Lớp">{([["layers","Lớp"],["browser","Trình duyệt"],["legend","Chú giải"]] as const).map(([k,t])=><button key={k} type="button" role="tab" aria-selected={dockTab===k} className={dockTab===k?"active":""} onClick={()=>{setDockTab(k);if(k==="browser"&&!browser)setBrowser(()=>true);if(k==="legend"&&!legend)setLegend(()=>true)}}>{t}</button>)}</div>}<section className={"qgis-browser"+(!browser?" ovg-browser-collapsed":"")}><Splitter disabled={!browser||p.tabs} storageKey={p.preferenceScope+":"+ "browser-h"} cssVar="--ovg-browser-h" axis="y" edge="end" min={60} max={600} label="Chiều cao Trình duyệt"/><div className="qgis-dock-title"><button className="qgis-title-toggle" onClick={()=>setBrowser(v=>!v)} aria-expanded={browser}><GisIcon name="chevron" size={12}/><b>{p.adaptive?(p.area==="flycam"?"Trình duyệt · Ảnh / Raster":p.area==="data"?"Trình duyệt · Dữ liệu":"Trình duyệt · Nguồn dữ liệu"):"Trình duyệt"}</b></button><GisButton icon="add" label="Thêm nguồn dữ liệu" disabled={p.restricted} run={p.add}/></div>{browser&&!p.restricted&&<div className="qgis-browser-list"><button onClick={p.catalog}><GisIcon name="folder" size={16}/><span>Dự án hiện tại</span><small>GIS</small></button>{p.adaptive&&p.openSource&&<div className="ovg-browser-providers">
  <button onClick={()=>p.openSource?.("file")}><GisIcon name="folder" size={15}/><span>Vector / GeoPackage</span><span>›</span></button>
  <button onClick={()=>p.openSource?.("csv")}><GisIcon name="table" size={15}/><span>CSV / Văn bản</span><span>›</span></button>
  <button onClick={()=>p.openSource?.("raster")}><GisIcon name="layer" size={15}/><span>Raster / GeoTIFF</span><span>›</span></button>

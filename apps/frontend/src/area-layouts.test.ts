@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import {areaPanels,areaWorkspace,AREA_LAYOUTS,projectPanel} from "@openvietgis/ui-react/workbench/project-panels";
-import {areaHasCommand,areaQuickCommands} from "./adaptive-workbench";
+import {areaHasCommand,areaQuickCommands,areaCommandSections} from "./adaptive-workbench";
 
 describe("Wave 20 area layouts",()=>{
  it("GIS keeps the key existing users already have; other areas get their own",()=>{
@@ -33,4 +33,14 @@ describe("Canonical workbench panel roles",()=>{
   expect(projectPanel("processing",render).placement).toBe("right");
   expect(projectPanel("photo",render,{id:"inspector"})).toMatchObject({id:"inspector",document:true,referencePanel:"map",placement:"within"});
  });
+});
+it("keeps every contextual command discoverable and makes Layers a primary action",()=>{
+ for(const area of ["flycam","data","layout","plugin","ai"] as const){
+  const groups=areaCommandSections(area);
+  const aliases=groups.flatMap(g=>[...g.primary,...g.more]);
+  expect(aliases).toEqual(areaQuickCommands(area));
+  expect(new Set(aliases).size).toBe(aliases.length);
+  expect(groups.flatMap(g=>g.primary)).toContain("LAYERS");
+  expect(aliases.every(alias=>areaHasCommand(area,{alias}))).toBe(true);
+ }
 });

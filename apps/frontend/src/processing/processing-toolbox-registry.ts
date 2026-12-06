@@ -93,3 +93,26 @@ export function searchProcessingToolboxEntries(
     ].join(" ")).includes(term)
   );
 }
+
+// Presentation categories for the actual registered algorithms, not a second capability registry.
+const toolboxGroups=[
+ {id:"overlay",label:"Chồng lớp và khoảng đệm",algorithms:["buffer","clip","dissolve","difference","intersection","union","symmetric_difference","spatial_join"]},
+ {id:"geometry",label:"Hình học vector",algorithms:["centroids","convex_hull","simplify","smooth","densify","line_intersections","points_along_lines","locate_points_on_lines"]},
+ {id:"layers",label:"Lớp và hệ tọa độ",algorithms:["merge_layers","reproject","split_by_attribute"]},
+ {id:"distance",label:"Khoảng cách và đếm đối tượng",algorithms:["count_points_in_polygon","nearest_neighbour","distance_matrix"]},
+ {id:"statistics",label:"Phân cụm và thống kê",algorithms:["dbscan","kmeans","hotspot","kde_heatmap"]},
+ {id:"surface",label:"Lưới và nội suy",algorithms:["voronoi","delaunay","idw","kriging"]},
+ {id:"quality",label:"Kiểm tra dữ liệu",algorithms:["topology_check"]},
+] satisfies readonly {id:string;label:string;algorithms:readonly ProcessingAlgorithm["id"][]}[];
+
+export function groupProcessingToolboxEntries(entries:readonly ProcessingToolboxEntry[]){
+ const seen=new Set<ProcessingToolboxEntry>();
+ const groups=toolboxGroups.map(({id,label,algorithms})=>{
+  const matches=entries.filter(entry=>(algorithms as readonly string[]).includes(entry.algorithm.id)&&!seen.has(entry));
+  matches.forEach(entry=>seen.add(entry));
+  return {id,label,entries:matches};
+ }).filter(group=>group.entries.length>0);
+ const remaining=entries.filter(entry=>!seen.has(entry));
+ if(remaining.length)groups.push({id:"other",label:"Thuật toán khác",entries:remaining});
+ return groups;
+}

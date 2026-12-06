@@ -4,11 +4,10 @@ import {Button,Input} from "@openvietgis/ui-react/arco";
 import {IconClose,IconSearch} from "@openvietgis/ui-react/arco-icons";
 import {commandDisabledReason,type CoreCommand} from "../CoreCommandBar";
 import {GisIcon} from "@openvietgis/ui-react/toolbar/gis-icons";
-import {searchProcessingToolboxEntries,filterProcessingToolboxEntries,processingToolboxEntries,type ProcessingToolboxEntry} from "./processing-toolbox-registry";
+import {searchProcessingToolboxEntries,filterProcessingToolboxEntries,processingToolboxEntries,groupProcessingToolboxEntries,type ProcessingToolboxEntry} from "./processing-toolbox-registry";
 import {readCommandIds,recordRecent} from "@openvietgis/ui-react/workbench/preferences";
 import "./processing-toolbox.css";
 
-const groups=[["Phân tích","Xử lý không gian"],["CAD","Hình học / CAD"],["Biên tập","Biên tập dữ liệu"],["Đo đạc","Đo đạc"],["Layer","Quản lý dữ liệu"],["Xuất bản","Nhập, xuất và trình bày"]];
 const read=(key:string)=>{try{return readCommandIds(localStorage.getItem(key))}catch{return []}};
 const write=(key:string,ids:string[])=>{try{localStorage.setItem(key,JSON.stringify(ids))}catch{/* storage unavailable */}};
 
@@ -34,6 +33,7 @@ export function ProcessingToolbox({client,commands,close,storageKey,organization
   const ids=view==="favorites"?favorites:recent;
   return ids.flatMap(id=>matches.filter(x=>x.command.alias===id));
  },[query,available,provider,category,capability,registered,view,favorites,recent]);
+ const groupedItems=useMemo(()=>groupProcessingToolboxEntries(items),[items]);
  const activeFilters=[provider,category,capability].filter(Boolean).length+(available?1:0);
  const toggleFavorite=(id:string)=>{const next=favorites.includes(id)?favorites.filter(x=>x!==id):[...favorites,id].slice(0,50);setFavorites(next);write(storageKey+":favorites",next)};
  const run=(c:CoreCommand)=>{if(c.disabled)return;const next=recordRecent(recent,c.alias);setRecent(next);write(storageKey+":recent",next);close();window.dispatchEvent(new CustomEvent("ovg:menu-command",{detail:c.alias}))};
@@ -52,7 +52,7 @@ export function ProcessingToolbox({client,commands,close,storageKey,organization
    {!catalogError&&algorithms!==null&&<small role="status">{items.length} thuật toán · {items.filter(x=>!x.command.disabled).length} khả dụng</small>}
   </section>
   <div className="processing-list">
-   {catalogError?<div className="processing-catalog-error" role="alert"><span>{catalogError}</span><button type="button" onClick={()=>setReload(x=>x+1)}>Thử lại</button></div>:algorithms===null?<p className="ovg-state" role="status">Đang tải danh mục xử lý…</p>:!algorithms.length?<p className="ovg-state">Máy chủ chưa đăng ký thuật toán xử lý.</p>:items.length?(view==="all"?groups.map(([g,label])=>{const matched=items.filter(x=>x.command.group===g);return matched.length?<details key={g} open><summary>{label} <span>{matched.length}</span></summary>{matched.map(row)}</details>:null}):items.map(row)):<p className="ovg-state">{view==="favorites"&&!favorites.length?"Chưa có công cụ yêu thích. Bấm ☆ để ghim.":view==="recent"&&!recent.length?"Chưa mở công cụ nào gần đây.":"Không có thuật toán phù hợp."}</p>}
+   {catalogError?<div className="processing-catalog-error" role="alert"><span>{catalogError}</span><button type="button" onClick={()=>setReload(x=>x+1)}>Thử lại</button></div>:algorithms===null?<p className="ovg-state" role="status">Đang tải danh mục xử lý…</p>:!algorithms.length?<p className="ovg-state">Máy chủ chưa đăng ký thuật toán xử lý.</p>:items.length?(view==="all"?groupedItems.map((group,index)=><details key={group.id} open={!!query.trim()||activeFilters>0||index===0}><summary>{group.label} <span>{group.entries.length}</span></summary>{group.entries.map(row)}</details>):items.map(row)):<p className="ovg-state">{view==="favorites"&&!favorites.length?"Chưa có công cụ yêu thích. Bấm ☆ để ghim.":view==="recent"&&!recent.length?"Chưa mở công cụ nào gần đây.":"Không có thuật toán phù hợp."}</p>}
   </div>
  </aside>
 }
