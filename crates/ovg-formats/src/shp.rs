@@ -671,9 +671,14 @@ pub fn write_zip(name: &str, features: &[Feature], epsg: i32) -> Result<Vec<u8>,
         (format!("{stem}.dbf"), db),
         (format!("{stem}.cpg"), b"UTF-8".to_vec()),
     ];
-    if let Some((_, _, wkt)) = crs_definitions().find(|(c, _, _)| *c == epsg) {
-        members.push((format!("{stem}.prj"), wkt.as_bytes().to_vec()));
-    }
+    // A Shapefile without .prj opens with an unknown CRS, so refuse rather than drop it.
+    let (_, _, wkt) = crs_definitions()
+        .find(|(c, _, _)| *c == epsg)
+        .ok_or(Error::invalid(
+            "CRS_UNSUPPORTED",
+            "No .prj definition for this CRS; export in another CRS or format.",
+        ))?;
+    members.push((format!("{stem}.prj"), wkt.as_bytes().to_vec()));
     archive::zip(&members)
 }
 
@@ -744,6 +749,10 @@ mod tests {
             properties: Map::new(),
         };
         let limits = crate::Limits::DESKTOP;
+        assert_eq!(
+            write_zip("p", &[point(1.0)], 32647).unwrap_err().code,
+            "CRS_UNSUPPORTED"
+        );
         let zip = write_zip("p", &[point(1.0), point(f64::NAN)], 4326).unwrap();
         let err = read_zip(&zip, None, limits).unwrap_err();
         assert_eq!((err.code, err.record), ("INVALID_GEOMETRY", Some(1)));
