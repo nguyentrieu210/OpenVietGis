@@ -193,6 +193,24 @@ fn map_edits_keep_untouched_vertices_and_undo_exactly() {
     // Attribute edits keep the stored geometry bit for bit.
     s.update_attributes(id, 4, json!({"so_thua": 13})).unwrap();
     assert_eq!(coords(&s.page_native(0, 1).unwrap()[0].1.wkb), after);
+    // A new parcel snapped to two corners of this one stores exactly the same VN-2000 coordinates.
+    let shown = f["geometry"]["coordinates"][0].clone();
+    let corner = |i: usize| [shown[i][0].as_f64().unwrap(), shown[i][1].as_f64().unwrap()];
+    let (a, b) = (corner(0), corner(3));
+    let next = Uuid::new_v4();
+    s.commit_edit(
+        Uuid::new_v4(),
+        &[ovg_local_storage::editing::Edit {
+            feature_id: next,
+            expected_revision: 0,
+            wkb: Some(polygon(&[(a[0], a[1]), (b[0], b[1]), (b[0] - 0.001, b[1]), (a[0] - 0.001, a[1]), (a[0], a[1])])),
+            attributes: json!({}),
+        }],
+    )
+    .unwrap();
+    let snapped = s.page_native(0, 10).unwrap().into_iter().find(|(_, f)| f.feature_id == next).unwrap();
+    let c = coords(&snapped.1.wkb);
+    assert_eq!((c[0], c[1]), (after[0], after[3]));
     // A sketch outside the route area is refused.
     let mut far = f["geometry"]["coordinates"][0].clone();
     far[2][0] = json!(120.0);

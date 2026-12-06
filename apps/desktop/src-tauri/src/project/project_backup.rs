@@ -54,7 +54,8 @@ pub fn restore_bundle(source:&Path,stage:&Path)->Result<()>{
  if manifest.version!=1||manifest.layers.len()>32||zip.len()!=manifest.layers.len()+2{return Err("INVALID_PROJECT")}
  let mut allowed=HashSet::from(["manifest.json".to_owned(),"workspace.gpkg".to_owned()]);
  for l in &manifest.layers{
-   if l.id.is_nil()||l.name.trim().is_empty()||l.name.len()>256||!allowed.insert(path_for(l.id)){return Err("INVALID_LAYER")}
+   // layer.json is read back with a 4 KiB bound, so a larger entry would make the layer unreadable.
+   if l.id.is_nil()||l.name.trim().is_empty()||l.name.len()>256||serde_json::to_vec(l).map_or(true,|v|v.len()>4096)||!allowed.insert(path_for(l.id)){return Err("INVALID_LAYER")}
  }
  let mut seen=HashSet::new();let mut total=0u64;
  for i in 0..zip.len(){

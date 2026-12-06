@@ -10,6 +10,8 @@ use uuid::Uuid;
 type R<T> = Result<T, &'static str>;
 /// Shared engine row bound per input side (`processing::ROWS`).
 pub const MAX_FEATURES: usize = 128;
+/// SPEC 101 FR-009: Reproject streams on the host up to the v1.0 QA layer size.
+pub const MAX_REPROJECT_FEATURES: usize = 200_000;
 const MAX_PREVIEW: usize = 2 * 1024 * 1024;
 /// Largest serialized `parameters` object (a split value is at most 4096 characters).
 const MAX_PARAMETERS: usize = 20 * 1024;
@@ -83,7 +85,8 @@ impl Request {
         if name.is_empty() || name.len() > 256 {
             return Err("INVALID_LAYER_NAME");
         }
-        if (self.left.is_empty() && self.layer.is_none()) || self.left.len() > MAX_FEATURES || self.right.len() > MAX_FEATURES {
+        let left_max = if self.operation == AlgorithmId::Reproject { MAX_REPROJECT_FEATURES } else { MAX_FEATURES };
+        if (self.left.is_empty() && self.layer.is_none()) || self.left.len() > left_max || self.right.len() > MAX_FEATURES {
             return Err("PROCESSING_INPUT_LIMIT");
         }
         if self.layer.is_some() && (self.operation != AlgorithmId::Reproject || !self.left.is_empty()) {
@@ -162,7 +165,8 @@ pub fn registry() -> Value {
                 let mut v = json!({
                     "id": a.id, "enabled": enabled, "name": a.name,
                     "input": a.description, "required_inputs": a.required_inputs,
-                    "parameters_schema": a.parameters_schema, "max_features": MAX_FEATURES,
+                    "parameters_schema": a.parameters_schema,
+                    "max_features": if a.id == AlgorithmId::Reproject { MAX_REPROJECT_FEATURES } else { MAX_FEATURES },
                     "coordinate_model": model,
                 });
                 if !enabled {
@@ -429,6 +433,11 @@ mod tests {
         let mut big = req(AlgorithmId::Buffer);
         big.left = vec![FeatureRef { layer: "root".into(), feature: Uuid::new_v4() }; MAX_FEATURES + 1];
         assert_eq!(big.validate().unwrap_err(), "PROCESSING_INPUT_LIMIT");
+        let mut many = with(AlgorithmId::Reproject, json!({"target_srid": 5897}));
+        many.left = big.left.clone();
+        assert!(many.validate().is_ok());
+        many.left = vec![big.left[0].clone(); MAX_REPROJECT_FEATURES + 1];
+        assert_eq!(many.validate().unwrap_err(), "PROCESSING_INPUT_LIMIT");
         big.left.truncate(1);
         big.name = " ".into();
         assert!(big.validate().is_err());

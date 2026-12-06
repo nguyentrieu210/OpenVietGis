@@ -35,14 +35,15 @@ fn national(g:&geo::Geometry<f64>,source:u32,target:u32)->Result<geo::Geometry<f
  g.try_map_coords(|c|ovg_spatial::transform_national(source,target,Coord2D::new(c.x,c.y)).map(|p|geo::Coord{x:p.x,y:p.y}).map_err(|e|Error::Spatial(e.code().to_owned())))
 }
 /// Map geometry (WGS 84) into layer CRS `target` for an edit. A vertex equal, to 1e-9°, to
-/// the WGS 84 image of a vertex of `stored` (the current geometry, in `target`) keeps the
-/// stored coordinates exactly, so vertices the user did not move never drift.
-pub fn edit_to_layer_crs(wkb:&[u8],target:u32,stored:Option<&[u8]>)->Result<Vec<u8>,Error>{
+/// the WGS 84 image of a vertex of `stored` (geometries in `target`: the edited feature first,
+/// then the features it may be snapped to) keeps the stored coordinates exactly, so vertices the
+/// user did not move never drift and snapped vertices coincide.
+pub fn edit_to_layer_crs(wkb:&[u8],target:u32,stored:&[&[u8]])->Result<Vec<u8>,Error>{
  use geo::{CoordsIter,MapCoords};
  let limits=ovg_spatial::ValidationLimits::default();
  let key=|c:geo::Coord<f64>|((c.x*1e9).round() as i64,(c.y*1e9).round() as i64);
  let mut keep=std::collections::HashMap::new();
- if let Some(s)=stored{
+ for s in stored{
   let native=ovg_spatial::parse_xy_wkb(s,&limits).map_err(|_|Error::InvalidBatch)?.geometry;
   let image=ovg_spatial::parse_xy_wkb(&transform_wkb(s,target,4326)?,&limits).map_err(|_|Error::InvalidBatch)?.geometry;
   for(n,i)in native.coords_iter().zip(image.coords_iter()){keep.entry(key(i)).or_insert(n);}
@@ -110,7 +111,7 @@ mod native_catalog_tests{
   assert!(matches!(reproject_wkb(&far,4326,5897),Err(Error::Spatial(c)) if c=="TRANSFORMATION_OUT_OF_AREA"));
   // Moving one vertex on the map keeps the other stored coordinates bit for bit.
   let mut moved=back.clone();moved[2]+=0.0001;
-  let edited=xy(&edit_to_layer_crs(&crate::edit::draft("polygon",&moved[..8]).unwrap(),5897,Some(&native)).unwrap());
+  let edited=xy(&edit_to_layer_crs(&crate::edit::draft("polygon",&moved[..8]).unwrap(),5897,&[native.as_slice()]).unwrap());
   let stored=xy(&native);
   for i in [0,1,4,5,6,7,8,9]{assert_eq!(edited[i].to_bits(),stored[i].to_bits(),"{i}")}
   assert_ne!(edited[2],stored[2]);

@@ -99,13 +99,25 @@ impl LocalStore{
       let native=edits.iter().map(|e|->Result<Edit,Error>{
         let Some(w)=&e.wkb else{return Ok(e.clone())};
         edit::validate(w).map_err(|_|Error::Invalid)?;
-        let stored=read(&tx,self.srid,e.feature_id)?.1;
-        let wkb=ovg_mobile_engine::crs::edit_to_layer_crs(w,self.srid,stored.as_ref().map(|i|i.wkb.as_slice())).map_err(|_|Error::Invalid)?;
+        let own=read(&tx,self.srid,e.feature_id)?.1;
+        let near=self.neighbours(&tx,w)?;
+        let stored:Vec<&[u8]>=own.iter().map(|i|i.wkb.as_slice()).chain(near.iter().map(Vec::as_slice)).collect();
+        let wkb=ovg_mobile_engine::crs::edit_to_layer_crs(w,self.srid,&stored).map_err(|_|Error::Invalid)?;
         Ok(Edit{wkb:Some(wkb),..e.clone()})
       }).collect::<Result<Vec<_>,_>>()?;
       self.commit_in(&tx,command,&native)?;
     }
     tx.commit()?;Ok(())
+ }
+ /// Stored geometries (store CRS) whose index box meets the sketch `wkb` (WGS 84): the vertices
+ /// a sketch may have snapped to.
+ /// shortcut: the first 512 features in the sketch box only; enough for parcel-scale snapping.
+ fn neighbours(&self,tx:&Transaction<'_>,wkb:&[u8])->Result<Vec<Vec<u8>>,Error>{
+    let b=super::wkb_bbox(wkb)?;
+    let Some([x0,y0,x1,y1])=super::native_envelope(self.srid,[b.min_x,b.min_y,b.max_x,b.max_y])? else{return Ok(Vec::new())};
+    let mut stmt=tx.prepare("SELECT f.geom FROM rtree_features_geom r JOIN features f ON f.fid=r.id WHERE r.maxx>=?1 AND r.minx<=?2 AND r.maxy>=?3 AND r.miny<=?4 LIMIT 512")?;
+    let blobs=stmt.query_map(params![x0,x1,y0,y1],|r|r.get::<_,Vec<u8>>(0))?.collect::<Result<Vec<_>,_>>()?;
+    blobs.iter().map(|g|->Result<Vec<u8>,Error>{Ok(unpack(self.srid,g)?.to_vec())}).collect()
  }
  /// One undo step from geometry already in the store CRS.
  fn commit_stored(&self,command:Uuid,edits:&[Edit])->Result<(),Error>{
