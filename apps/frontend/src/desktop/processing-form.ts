@@ -1,4 +1,5 @@
 import type {ProcessingCapability, ProcessingRef, ProcessingRequest, ProcessingOp} from "../platform/desktop";
+import {analysisParameters, analysisTool, paramHint, type AnalysisAlgorithm} from "../workbenches/features/platform/processing-request";
 
 const requiresRight = new Set<ProcessingOp>(["clip", "intersect", "intersection", "difference", "union", "spatial_join"]);
 const forbidsRight = new Set<ProcessingOp>(["buffer", "dissolve", "reproject"]);
@@ -18,7 +19,14 @@ export function processingRequest(
   name: string,
   distance: string,
   field = "",
+  values: Record<string, string> = {},
 ): ProcessingRequest {
+  const tool = analysisTool(operation);
+  // Same conversion as the Web workbench: text values are exact, numbers and field ids trimmed.
+  const parameters = tool && Object.fromEntries(tool.params.flatMap(p => {
+    const raw = values[p.key] ?? "", v = p.kind === "text" ? raw : raw.trim();
+    return v ? [[p.key, p.kind === undefined ? Number(v) : v] as const] : [];
+  }));
   return {
     operation,
     left,
@@ -26,6 +34,7 @@ export function processingRequest(
     distance: operation === "buffer" ? validProcessingDistance(distance) : null,
     name: name.trim(),
     ...(operation === "dissolve" && field.trim() ? {field: field.trim()} : {}),
+    ...(parameters ? {parameters} : {}),
   };
 }
 
@@ -57,10 +66,11 @@ export function validateProcessingRequest(request: ProcessingRequest, capability
   if (hasRepeatedFeatures(request.left) || hasRepeatedFeatures(request.right)) {
     return "Danh sách đầu vào có đối tượng bị lặp.";
   }
-  if (requiresRight.has(request.operation) && !request.right.length) {
+  const tool = analysisTool(request.operation);
+  if ((requiresRight.has(request.operation) || !!tool?.overlay) && !request.right.length) {
     return "Thuật toán này cần ít nhất một đối tượng B.";
   }
-  if (forbidsRight.has(request.operation) && request.right.length) {
+  if ((forbidsRight.has(request.operation) || !!tool && !tool.overlay) && request.right.length) {
     return "Thuật toán này không nhận đối tượng B.";
   }
   if (request.operation === "buffer" && (request.distance === null ||
@@ -73,7 +83,10 @@ export function validateProcessingRequest(request: ProcessingRequest, capability
   if (request.field !== undefined && !supportsGroupField(capability)) {
     return "Thuật toán này không nhận trường nhóm.";
   }
-  return null;
+  if (!tool) {
+    return request.parameters === undefined ? null : "Thuật toán này không nhận tham số phân tích.";
+  }
+  return analysisParameters(request.operation as AnalysisAlgorithm, request.parameters ?? {}) ? null : tool.params.map(paramHint).join("; ") + ".";
 }
 
 /** Adds rows to a processing set without duplicates and within the host bound. */

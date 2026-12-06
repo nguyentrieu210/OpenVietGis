@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {desktop,unified,nativeProviders,type ProcessingRef,type ProcessingOp,type ProcessingCapability,type ProcessingRequest,type ProcessingResult} from "../platform/desktop";
 import {addProcessingRefs,maxProcessingFeatures,processingRequest,processingSignature,supportsGroupField,validateProcessingRequest} from "./processing-form";
+import {analysisTool} from "../workbenches/features/platform/processing-request";
 
 /** One panel, two native stores: the advanced SQLite store and GeoPackage projects. */
 export type ProcessingBackend={
@@ -26,23 +27,26 @@ export const localProcessing=(root:string,revision:string,layerFeatures?:()=>Pro
 });
 
 const knownOperations: ProcessingOp[]=["buffer","clip","union","intersect","intersection","difference","dissolve","spatial_join","reproject"];
+/** R008 ids plus the SPEC 089/095 tools whose parameters the shared Web table describes. */
+const known=(id:string)=>knownOperations.includes(id as ProcessingOp)||!!analysisTool(id);
 const emptyPreview: GeoJSON.FeatureCollection={type:"FeatureCollection",features:[]};
 
 export default function ProcessingPanel({backend,revision,picked,onPreview,onCommit,open}:{backend:ProcessingBackend;revision:string;picked?:ProcessingRef;onPreview:(data:GeoJSON.FeatureCollection)=>void;onCommit:(layer:string)=>Promise<void>;open?:boolean}){
  const [caps,setCaps]=useState<ProcessingCapability[]>([]);
  const [op,setOp]=useState<ProcessingOp>("buffer");
  const [left,setLeft]=useState<ProcessingRef[]>([]),[right,setRight]=useState<ProcessingRef[]>([]);
- const [name,setName]=useState("Processing result"),[distance,setDistance]=useState("100"),[field,setField]=useState("");
+ const [name,setName]=useState("Processing result"),[distance,setDistance]=useState("100"),[field,setField]=useState(""),[values,setValues]=useState<Record<string,string>>({});
  const [preview,setPreview]=useState<{value:ProcessingResult;signature:string}|null>(null);
  const [error,setError]=useState(""),[job,setJob]=useState<string|null>(null);
  const active=useRef<{id:string;signature:string}|null>(null),live=useRef(true);
  const backendRef=useRef(backend);backendRef.current=backend;
 
- const listed=caps.filter(c=>knownOperations.includes(c.id as ProcessingOp));
+ const listed=caps.filter(c=>known(c.id));
  const available=listed.filter(c=>c.enabled);
  const cap=available.find(c=>c.id===op);
  const groupField=supportsGroupField(cap);
- const request=processingRequest(op,left,right,name,distance,groupField?field:"");
+ const tool=analysisTool(op);
+ const request=processingRequest(op,left,right,name,distance,groupField?field:"",values);
  const signature=processingSignature(backend.key,revision,request);
  const signatureRef=useRef(signature);
  signatureRef.current=signature;
@@ -61,7 +65,7 @@ export default function ProcessingPanel({backend,revision,picked,onPreview,onCom
    if(!current)return;
    setCaps(items);
    setOp(old=>items.some(c=>c.id===old&&c.enabled)?old:
-     (items.find(c=>c.enabled&&knownOperations.includes(c.id as ProcessingOp))?.id as ProcessingOp|undefined)??"buffer");
+     (items.find(c=>c.enabled&&known(c.id))?.id as ProcessingOp|undefined)??"buffer");
   }).catch(e=>{if(current)setError(String(e))});
   return()=>{
    current=false;live.current=false;
@@ -117,13 +121,13 @@ export default function ProcessingPanel({backend,revision,picked,onPreview,onCom
   void read().then(rows=>{if(live.current)add(side,rows)}).catch(e=>{if(live.current)setError(String(e))});
  };
  const cancel=()=>{const pending=active.current;if(pending)void backend.cancel(pending.id).catch(e=>setError(String(e)))};
- const noRight=op==="buffer"||op==="dissolve"||op==="reproject";
+ const noRight=op==="buffer"||op==="dissolve"||op==="reproject"||!!tool&&!tool.overlay;
 
  return <details open={open}><summary>Processing Engine cục bộ</summary>
  <p>Chọn đối tượng trên bản đồ{backend.layerFeatures?" hoặc thêm cả lớp đang làm việc":""} rồi đưa vào tập A/B. Tối đa {max} đối tượng mỗi tập. Kết quả tạo lớp mới, không sửa nguồn; không nằm trong Undo tương tác.</p>
  <label>Thuật toán
   <select aria-label="Thuật toán" value={op} disabled={!!job||!available.length}
-   onChange={e=>{setOp(e.target.value as ProcessingOp);setRight([])}}>
+   onChange={e=>{setOp(e.target.value as ProcessingOp);setRight([]);setValues({})}}>
    {listed.map(c=><option key={c.id} value={c.id} disabled={!c.enabled}>{c.name??c.id}{c.enabled?"":" · "+(c.reason??"chưa hỗ trợ")}</option>)}
   </select>
  </label>
@@ -141,6 +145,16 @@ export default function ProcessingPanel({backend,revision,picked,onPreview,onCom
  {op==="buffer"&&<label>Khoảng đệm (m chiếu EPSG:3857, không phải mét mặt đất)
   <input value={distance} disabled={!!job} onChange={e=>setDistance(e.target.value)} type="number" min="0.01" max="100000" step="any"/>
  </label>}
+ {tool&&<><p>{tool.about} Kho dự án lưu EPSG:4326 nên độ dài, dung sai và khoảng cách tính bằng độ, không phải mét.</p>
+  {tool.params.map(p=><label key={p.key}>{p.label}{p.kind===undefined?` (${p.min}–${p.max}${p.integer?", số nguyên":""})`:""}
+   {p.kind==="choice"
+    ?<select value={values[p.key]??p.default} disabled={!!job} onChange={e=>setValues(v=>({...v,[p.key]:e.target.value}))}>
+      {p.choices.map(([c,label])=><option key={c} value={c}>{label}</option>)}
+     </select>
+    :<input value={values[p.key]??(p.kind===undefined&&p.default!==undefined?String(p.default):"")} disabled={!!job}
+      onChange={e=>setValues(v=>({...v,[p.key]:e.target.value}))}
+      {...(p.kind===undefined?{type:"number",min:p.min,max:p.max,step:p.integer?1:"any"}:{maxLength:p.max,spellCheck:false,autoCorrect:"off",autoCapitalize:"none"})}/>}
+  </label>)}</>}
  {groupField&&<label>Trường nhóm (để trống: gộp tất cả)
   <input value={field} disabled={!!job} maxLength={128} onChange={e=>setField(e.target.value)}/>
  </label>}

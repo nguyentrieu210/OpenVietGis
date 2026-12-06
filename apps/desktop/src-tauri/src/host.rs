@@ -308,9 +308,9 @@ impl Host {
         };
         let rows=crate::local_processing::execute(&req,&left,&right,cancel)?;
         if cancel.load(std::sync::atomic::Ordering::Acquire){return Err("CANCELLED")}
-        if !publish{return Ok(json!({"count":rows.len(),"data":crate::local_processing::preview(&rows)?}))}
+        if !publish{return Ok(json!({"count":rows.len(),"data":crate::local_processing::preview(req.operation,&rows)?}))}
         if rows.is_empty(){return Err("EMPTY_PROCESSING_RESULT")}
-        let count=rows.len();let batch=crate::local_processing::mutations(rows);
+        let count=rows.len();let batch=crate::local_processing::mutations(req.operation,rows);
         let info=self.create_layer_with(root,req.name.trim().to_owned(),None,|store|store.apply_batch(&batch).map(|_|()).map_err(store_err))?;
         Ok(json!({"layer":info.id,"count":count}))
     }
@@ -799,6 +799,33 @@ mod tests{
         let r=h.open_layer(w.handle,id).unwrap();
         assert_eq!(h.attributes(r.handle,"0".into(),10,"".into()).unwrap()["rows"].as_array().unwrap().len(),1);
         assert_eq!(h.process(o.handle,req(),false,&cancel).unwrap_err(),"ROOT_WORKSPACE_REQUIRED");
+        h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn analysis_tool_publishes_web_schema_layer_from_open_layers(){
+        let root=std::env::temp_dir().join(format!("ovg-pa-{}",Uuid::new_v4()));
+        let h=Host::new(root.clone()).unwrap();let p=h.create().unwrap();let w=h.open(p.id).unwrap();
+        let poly=Uuid::new_v4();
+        h.edit(w.handle,Uuid::new_v4(),poly,"0".into(),Some("polygon".into()),vec![106.,10.,106.02,10.,106.02,10.02,106.,10.02],json!({"name":"A"})).unwrap();
+        let pts=h.create_layer(w.handle,"pts".into(),None).unwrap();let o=h.open_layer(w.handle,pts.id).unwrap();
+        let ids:Vec<Uuid>=(0..3).map(|_|Uuid::new_v4()).collect();
+        for (i,id) in ids.iter().enumerate(){h.edit(o.handle,Uuid::new_v4(),*id,"0".into(),Some("point".into()),vec![106.005+i as f64*0.005,10.01],json!({"n":i})).unwrap();}
+        let cancel=std::sync::atomic::AtomicBool::new(false);
+        let right:Vec<Value>=ids.iter().map(|id|json!({"layer":pts.id,"feature":id})).collect();
+        let req=|params:Value|serde_json::from_value::<crate::local_processing::Request>(json!({"operation":"count_points_in_polygon","left":[{"layer":"root","feature":poly}],"right":right,"distance":null,"parameters":params,"name":"counts"})).unwrap();
+        assert_eq!(h.process(w.handle,req(json!({"x":1})),false,&cancel).unwrap_err(),"INVALID_PARAMETERS");
+        let preview=h.process(w.handle,req(json!({})),false,&cancel).unwrap();
+        assert_eq!(preview["count"],1);assert_eq!(preview["data"]["features"][0]["properties"]["point_count"],3);
+        assert_eq!(h.list_layers(w.handle).unwrap().len(),1);
+        let done=h.process(w.handle,req(json!({})),true,&cancel).unwrap();
+        assert_eq!(h.list_layers(w.handle).unwrap().len(),2);
+        let id:Uuid=serde_json::from_value(done["layer"].clone()).unwrap();
+        let r=h.open_layer(w.handle,id).unwrap();
+        let rows=h.attributes(r.handle,"0".into(),10,"".into()).unwrap();
+        let attrs=&rows["rows"][0]["attributes"];
+        assert_eq!((attrs["point_count"].clone(),attrs["input_name"].clone()),(json!(3),json!("A")));
+        assert_eq!(attrs["source_feature_id"],json!(poly.to_string()));
+        // Sources are unchanged: the root layer still holds its one polygon.
+        assert_eq!(h.attributes(w.handle,"0".into(),10,"".into()).unwrap()["rows"].as_array().unwrap().len(),1);
         h.close(w.handle).unwrap();drop(h);fs::remove_dir_all(root).unwrap();
     }
     #[test] fn split_and_merge_lines_are_single_undo_steps(){

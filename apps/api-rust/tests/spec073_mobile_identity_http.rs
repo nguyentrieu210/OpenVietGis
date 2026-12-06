@@ -30,11 +30,28 @@ async fn isolated_http_grant_exchange_rotation_revocation() {
     let pool = ovg_storage::DbPool::connect(&db, ovg_storage::DbPoolConfig::default())
         .await
         .unwrap();
-    let mut cfg = AppConfig::default();
-    cfg.api_public_base_url = "https://gis.example.invalid".into();
-    cfg.session_cookie_secure = true;
-    cfg.csrf_secret = Some("fixture-csrf-secret".into());
-    let app = build_router(AppState::new(cfg, Some(pool)).unwrap());
+    // The fixture browser session came through upstream issuer "fixture".
+    let router = |issuer: &str| {
+        let mut cfg = AppConfig::default();
+        cfg.api_public_base_url = "https://gis.example.invalid".into();
+        cfg.session_cookie_secure = true;
+        cfg.csrf_secret = Some("fixture-csrf-secret".into());
+        cfg.oidc_providers.insert(
+            "fixture".into(),
+            openvietgis_api_rust::config::OidcProvider {
+                issuer: issuer.into(),
+                display_name: "Fixture".into(),
+                client_id: "ovg".into(),
+                client_secret: None,
+                require_existing_link: false,
+                development_loopback_ca_file: None,
+            },
+        );
+        build_router(AppState::new(cfg, Some(pool.clone())).unwrap())
+    };
+    let app = router("fixture");
+    // The same deployment after cutover to another issuer.
+    let retired = router("https://idm.replacement.invalid");
     let cookie = "ovg_session=ovgs_11111111-1111-4111-8111-111111111111.fixture-secret";
     async fn body(res: axum::response::Response) -> Value {
         let b = axum::body::to_bytes(res.into_body(), 8192).await.unwrap();
@@ -68,6 +85,9 @@ async fn isolated_http_grant_exchange_rotation_revocation() {
     };
     let res = app.clone().oneshot(grant_req("wrong")).await.unwrap();
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    // A browser session from an issuer no longer configured cannot mint a grant.
+    let res = retired.clone().oneshot(grant_req(&csrf)).await.unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     let res = app.clone().oneshot(grant_req(&csrf)).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(res.headers()["cache-control"], "private, no-store");
@@ -160,6 +180,7 @@ async fn isolated_http_grant_exchange_rotation_revocation() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     let res = app
+        .clone()
         .oneshot(
             Request::builder()
                 .uri("/api/v1/mobile/auth/session")
@@ -170,6 +191,69 @@ async fn isolated_http_grant_exchange_rotation_revocation() {
                 .body(Body::empty())
                 .unwrap(),
         )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    // Retired issuer: a valid access token stops working, refresh is refused.
+    let res = app.clone().oneshot(grant_req(&csrf)).await.unwrap();
+    let code = body(res).await["code"].as_str().unwrap().to_owned();
+    let mut payload = payload.clone();
+    payload["code"] = json!(code);
+    let res = app
+        .clone()
+        .oneshot(req("/api/v1/mobile/auth/exchange", &payload))
+        .await
+        .unwrap();
+    let c = body(res).await;
+    let session = |token: &Value| {
+        Request::builder()
+            .uri("/api/v1/mobile/auth/session")
+            .header(
+                "authorization",
+                format!("Bearer {}", token.as_str().unwrap()),
+            )
+            .body(Body::empty())
+            .unwrap()
+    };
+    let res = retired
+        .clone()
+        .oneshot(session(&c["access_token"]))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let refresh_c = json!({"client_id":"openvietgis-mobile","refresh_token":c["refresh_token"]});
+    let res = retired
+        .clone()
+        .oneshot(req("/api/v1/mobile/auth/refresh", &refresh_c))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    // Logout with only the refresh token (access expired or lost) ends the session.
+    let res = app
+        .clone()
+        .oneshot(req("/api/v1/mobile/auth/revoke", &refresh_c))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["cache-control"], "private, no-store");
+    let res = app
+        .clone()
+        .oneshot(session(&c["access_token"]))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let res = app
+        .clone()
+        .oneshot(req("/api/v1/mobile/auth/refresh", &refresh_c))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    // A refresh token presented for another client is refused.
+    let wrong = json!({"client_id":"openvietgis-desktop","refresh_token":c["refresh_token"]});
+    let res = app
+        .oneshot(req("/api/v1/mobile/auth/revoke", &wrong))
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);

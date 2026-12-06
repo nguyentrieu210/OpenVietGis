@@ -86,8 +86,9 @@ export async function startOnlineQa(profile,tlsDir){
    }
    if(req.method==="POST"&&u.pathname==="/api/v1/desktop/auth/exchange"){
     const x=await body(req),g=grants.get(x.code);
-    if(!g||g.deadline<Date.now()||x.client_id!==client||x.redirect_uri!==profile.origin+"/desktop/callback"||
-      typeof x.code_verifier!=="string"||challenge(x.code_verifier)!==g.code_challenge){reject(res,401);return}
+    const valid=g&&g.deadline>=Date.now()&&x.client_id===client&&x.redirect_uri===profile.origin+"/desktop/callback";
+    // Like the server, a wrong verifier for a valid code burns it.
+    if(!valid||typeof x.code_verifier!=="string"||challenge(x.code_verifier)!==g.code_challenge){if(valid)grants.delete(x.code);reject(res,401);return}
     grants.delete(x.code);
     const native=randomUUID(),device=g.device_id;
     const scope={origin:profile.origin,issuer:profile.origin,subject,organization:org,project,device,session:managedId(profile.origin,[native,device,subject,org,project])};
