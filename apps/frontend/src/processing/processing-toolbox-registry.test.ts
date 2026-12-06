@@ -95,3 +95,9 @@ it("routes all native processing commands only when advertised",()=>{
  expect(processingToolboxEntries(commands,[algorithm("union"),algorithm("reproject"),algorithm("spatial_join")]).map(e=>e.command.alias)).toEqual(["UNION","REPROJECT","SPATIALJOIN"]);
  expect(processingToolboxEntries(commands,[algorithm("union")]).map(e=>e.command.alias)).toEqual(["UNION"]);
 });
+
+it("maps every SPEC 089/095 registry id to its analysis command",()=>{
+ const ids=["symmetric_difference","merge_layers","centroids","convex_hull","simplify","smooth","densify","line_intersections","count_points_in_polygon","nearest_neighbour","points_along_lines","locate_points_on_lines","dbscan","kmeans","voronoi","delaunay","distance_matrix","hotspot","kde_heatmap","idw","kriging","split_by_attribute","topology_check"] as const;
+ const aliases=["SYMDIFF","MERGELAYERS","CENTROIDS","CONVEXHULL","SIMPLIFYLAYER","SMOOTH","DENSIFY","LINEINTERSECT","COUNTPOINTS","NEARESTJOIN","POINTSALONG","LOCATEALONG","DBSCAN","KMEANS","VORONOI","DELAUNAY","DISTMATRIX","HOTSPOT","HEATMAP","IDW","KRIGING","SPLITLAYER","TOPOCHECK"];
+ expect(processingToolboxEntries(aliases.map(a=>command(a)),ids.map(id=>algorithm(id))).map(e=>e.command.alias)).toEqual(aliases);
+});

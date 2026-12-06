@@ -649,6 +649,197 @@ pub fn reference_transformation(
         .find(|edge| edge.source_code == source_code && edge.target_code == target_code)
 }
 
+/// EPSG:6960 area of use (EPSG area 3328, Vietnam onshore). Every national
+/// route checks each vertex against it at the geographic nodes.
+pub const VIETNAM_EXTENT: CoordinateBounds = CoordinateBounds::new(102.14, 8.33, 109.53, 23.4);
+const NATIONAL_AREA: &str = "EPSG:6960 area of use, Vietnam onshore: longitude [102.14, 109.53]°, \
+     latitude [8.33, 23.40]°. Decision 05/2007/QĐ-BTNMT national parameters, EPSG stated \
+     accuracy 1 m; not a survey or cadastral accuracy claim.";
+const DATUM_NATIONAL: TransformationProfile = TransformationProfile {
+    source_code: 4756,
+    target_code: 4326,
+    operation_id: "epsg-6960-national",
+    method: "VN-2000 to WGS 84 (2), EPSG:6960 coordinate-frame Helmert",
+    validated_area: NATIONAL_AREA,
+    tolerance: 1.0,
+    tolerance_unit: CrsUnit::Metre,
+    evidence_id: "epsg-6960-decision-05-2007-national",
+    geographic_bounds: VIETNAM_EXTENT,
+    fixture_requirement: FixtureRequirement::None,
+    steps: &[DATUM_FORWARD_STEP],
+};
+const PROJECTION_NATIONAL: TransformationProfile = TransformationProfile {
+    source_code: 5899,
+    target_code: 4756,
+    operation_id: "same-datum-transverse-mercator",
+    method: "fixed Transverse Mercator conversion, no datum change",
+    validated_area: "Vietnam onshore extent; mathematical conversion within one datum.",
+    tolerance: 0.02,
+    evidence_id: "native-vn2000-proj-mathematical-controls",
+    steps: &[TM3_INVERSE_STEP],
+    ..DATUM_NATIONAL
+};
+const DATUM_NATIONAL_INVERSE: TransformationProfile = TransformationProfile {
+    source_code: 4326,
+    target_code: 4756,
+    method: "inverse EPSG:6960 coordinate-frame Helmert",
+    steps: &[DATUM_INVERSE_STEP],
+    ..DATUM_NATIONAL
+};
+/// National profiles for the fixture-gated registry edges. Reads prefer the
+/// regional evidence profiles and fall back to these when no fixture chain applies.
+static NATIONAL_TRANSFORMATIONS: &[TransformationProfile] = &[
+    DATUM_NATIONAL,
+    DATUM_NATIONAL_INVERSE,
+    TransformationProfile {
+        source_code: 5899,
+        target_code: 4326,
+        method: "inverse TM-3 107-45 then EPSG:6960",
+        steps: &[TM3_INVERSE_STEP, DATUM_FORWARD_STEP],
+        ..DATUM_NATIONAL
+    },
+    TransformationProfile {
+        source_code: 4326,
+        target_code: 5899,
+        method: "inverse EPSG:6960 then TM-3 107-45",
+        steps: &[DATUM_INVERSE_STEP, TM3_FORWARD_STEP],
+        ..DATUM_NATIONAL
+    },
+    PROJECTION_NATIONAL,
+    TransformationProfile {
+        source_code: 4756,
+        target_code: 5899,
+        steps: &[TM3_FORWARD_STEP],
+        ..PROJECTION_NATIONAL
+    },
+];
+
+/// National profile of a direct registry edge between VN-2000 and WGS 84.
+#[must_use]
+pub fn national_transformation(
+    source_code: u32,
+    target_code: u32,
+) -> Option<&'static TransformationProfile> {
+    NATIONAL_TRANSFORMATIONS
+        .iter()
+        .find(|edge| edge.source_code == source_code && edge.target_code == target_code)
+}
+
+/// WGS 84 / UTM zones over Vietnam: accepted for exchange (import source,
+/// export output) but not as a layer storage CRS.
+pub fn is_wgs84_utm_vietnam(code: u32) -> bool {
+    matches!(code, 32648 | 32649)
+}
+/// Import sources and export outputs.
+pub fn is_exchange_crs(code: u32) -> bool {
+    is_processing_crs(code) || is_wgs84_utm_vietnam(code)
+}
+/// Sorted list for messages and pickers.
+#[must_use]
+pub fn exchange_crs_codes() -> Vec<u32> {
+    let mut codes: Vec<u32> = [4326, 3857, 4756, 32648, 32649]
+        .into_iter()
+        .chain(NATIVE_VN2000_ZONES.iter().map(|z| z.code))
+        .collect();
+    codes.sort_unstable();
+    codes
+}
+/// `(central meridian, scale factor)` of a Transverse Mercator exchange CRS.
+#[must_use]
+pub fn transverse_mercator(code: u32) -> Option<(f64, f64)> {
+    match code {
+        32648 => Some((105.0, 0.9996)),
+        32649 => Some((111.0, 0.9996)),
+        _ => NATIVE_VN2000_ZONES
+            .iter()
+            .find(|z| z.code == code)
+            .map(|z| (z.central_meridian, z.scale_factor)),
+    }
+}
+/// Fixed PROJ projection pipeline (geographic -> projected) of an exchange CRS.
+#[must_use]
+pub fn projection_pipeline(code: u32) -> Option<&'static str> {
+    static PIPELINES: std::sync::LazyLock<Vec<(u32, String)>> = std::sync::LazyLock::new(|| {
+        exchange_crs_codes()
+            .into_iter()
+            .filter_map(|code| {
+                let (lon_0, k) = transverse_mercator(code)?;
+                Some((code, format!(
+                    "+proj=pipeline +step +proj=unitconvert +xy_in=deg +xy_out=rad +step +proj=tmerc \
+                     +lat_0=0 +lon_0={lon_0} +k={k} +x_0=500000 +y_0=0 +ellps=WGS84"
+                )))
+            })
+            .collect()
+    });
+    if code == 3857 {
+        return Some(WEB_MERCATOR_PIPELINE);
+    }
+    PIPELINES
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, p)| p.as_str())
+}
+
+/// A composed operation between two exchange CRS: inverse projection, at most
+/// one datum operation, forward projection. Pipelines are registry constants.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CrsRoute {
+    pub source_code: u32,
+    pub target_code: u32,
+    pub steps: Vec<PipelineStep>,
+    /// Operation identity, accuracy, evidence and geographic area of the route.
+    pub profile: &'static TransformationProfile,
+}
+
+impl CrsRoute {
+    #[must_use]
+    pub fn to_wire(&self) -> Value {
+        let mut wire = self.profile.to_wire();
+        wire["source_code"] = json!(self.source_code);
+        wire["target_code"] = json!(self.target_code);
+        wire
+    }
+}
+
+/// Route between two different exchange CRS. VN-2000 <-> WGS 84 always uses
+/// EPSG:6960 inside `VIETNAM_EXTENT`; WGS 84 <-> Web Mercator keeps its world profile.
+#[must_use]
+pub fn crs_route(source_code: u32, target_code: u32) -> Option<CrsRoute> {
+    if source_code == target_code || !is_exchange_crs(source_code) || !is_exchange_crs(target_code)
+    {
+        return None;
+    }
+    let geographic = |code| if is_native_vn2000(code) { 4756 } else { 4326 };
+    let (from, to) = (geographic(source_code), geographic(target_code));
+    let mut steps = Vec::with_capacity(3);
+    if let Some(pipeline) = projection_pipeline(source_code) {
+        steps.push(step(source_code, from, pipeline, true));
+    }
+    let profile = match (from, to) {
+        (4756, 4326) => {
+            steps.push(DATUM_FORWARD_STEP);
+            &DATUM_NATIONAL
+        }
+        (4326, 4756) => {
+            steps.push(DATUM_INVERSE_STEP);
+            &DATUM_NATIONAL_INVERSE
+        }
+        _ if matches!(source_code, 4326 | 3857) && matches!(target_code, 4326 | 3857) => {
+            reference_transformation(source_code, target_code)?
+        }
+        _ => &PROJECTION_NATIONAL,
+    };
+    if let Some(pipeline) = projection_pipeline(target_code) {
+        steps.push(step(to, target_code, pipeline, false));
+    }
+    Some(CrsRoute {
+        source_code,
+        target_code,
+        steps,
+        profile,
+    })
+}
+
 /// Serialize the exact scoped CRS discovery contract after project authorization.
 #[must_use]
 pub fn reference_registry_wire(organization_id: Uuid, project_id: Uuid) -> Value {
@@ -731,6 +922,81 @@ mod tests {
                 .windows(2)
                 .all(|pair| pair[0].target_code == pair[1].source_code));
         }
+    }
+
+    #[test]
+    fn national_routes_chain_fixed_steps_for_every_exchange_pair() {
+        let codes = exchange_crs_codes();
+        assert_eq!(codes.len(), 25);
+        for &source in &codes {
+            for &target in &codes {
+                let Some(route) = crs_route(source, target) else {
+                    assert_eq!(source, target);
+                    continue;
+                };
+                let steps = &route.steps;
+                assert_eq!(steps.first().unwrap().source_code, source);
+                assert_eq!(steps.last().unwrap().target_code, target);
+                assert!(steps.len() <= 3);
+                assert!(steps
+                    .windows(2)
+                    .all(|pair| pair[0].target_code == pair[1].source_code));
+                let datum = is_native_vn2000(source) != is_native_vn2000(target);
+                let shifts = steps
+                    .iter()
+                    .filter(|s| s.pipeline == EPSG_6960_PIPELINE)
+                    .count();
+                assert_eq!(shifts, usize::from(datum), "{source}->{target}");
+                assert_eq!(route.profile.fixture_requirement, FixtureRequirement::None);
+                if datum {
+                    assert_eq!(route.profile.operation_id, "epsg-6960-national");
+                    assert_eq!(route.profile.tolerance, 1.0);
+                    assert_eq!(route.profile.geographic_bounds, VIETNAM_EXTENT);
+                }
+            }
+        }
+        assert!(crs_route(4326, 32650).is_none());
+        assert!(crs_route(9999, 4326).is_none());
+        assert_eq!(
+            crs_route(4326, 3857).unwrap().profile.operation_id,
+            "epsg-1024-forward"
+        );
+        assert!(projection_pipeline(9212)
+            .unwrap()
+            .contains("+lon_0=106.25 +k=0.9999 +x_0=500000"));
+        assert!(projection_pipeline(32649)
+            .unwrap()
+            .contains("+lon_0=111 +k=0.9996"));
+        assert!(projection_pipeline(4756).is_none());
+        let wire = crs_route(9212, 4326).unwrap().to_wire();
+        assert_eq!(wire["source_code"], 9212);
+        assert_eq!(wire["evidence_id"], "epsg-6960-decision-05-2007-national");
+        assert!(!is_processing_crs(32648) && is_exchange_crs(32648));
+    }
+
+    #[test]
+    fn national_profiles_mirror_fixture_gated_edges_and_cover_their_evidence() {
+        let gated: Vec<_> = REFERENCE_TRANSFORMATIONS
+            .iter()
+            .filter(|edge| edge.fixture_requirement != FixtureRequirement::None)
+            .collect();
+        assert_eq!(gated.len(), 6);
+        for edge in gated {
+            let national = national_transformation(edge.source_code, edge.target_code).unwrap();
+            assert_eq!(national.steps, edge.steps);
+            assert_eq!(national.fixture_requirement, FixtureRequirement::None);
+            assert_eq!(national.geographic_bounds, VIETNAM_EXTENT);
+        }
+        for edge in REFERENCE_TRANSFORMATIONS
+            .iter()
+            .chain(REGIONAL_DATUM_TRANSFORMATIONS)
+            .filter(|edge| edge.fixture_requirement != FixtureRequirement::None)
+        {
+            let b = edge.geographic_bounds;
+            assert!(VIETNAM_EXTENT.contains(b.min_x, b.min_y, 0.0));
+            assert!(VIETNAM_EXTENT.contains(b.max_x, b.max_y, 0.0));
+        }
+        assert!(national_transformation(4326, 3857).is_none());
     }
 
     #[test]

@@ -106,6 +106,29 @@ pub(crate) const fn algorithm_str(id: AlgorithmId) -> &'static str {
         AlgorithmId::Union => "union",
         AlgorithmId::Reproject => "reproject",
         AlgorithmId::SpatialJoin => "spatial_join",
+        AlgorithmId::SymmetricDifference => "symmetric_difference",
+        AlgorithmId::MergeLayers => "merge_layers",
+        AlgorithmId::Centroids => "centroids",
+        AlgorithmId::ConvexHull => "convex_hull",
+        AlgorithmId::Simplify => "simplify",
+        AlgorithmId::Smooth => "smooth",
+        AlgorithmId::Densify => "densify",
+        AlgorithmId::LineIntersections => "line_intersections",
+        AlgorithmId::CountPointsInPolygon => "count_points_in_polygon",
+        AlgorithmId::NearestNeighbour => "nearest_neighbour",
+        AlgorithmId::PointsAlongLines => "points_along_lines",
+        AlgorithmId::LocatePointsOnLines => "locate_points_on_lines",
+        AlgorithmId::Dbscan => "dbscan",
+        AlgorithmId::Kmeans => "kmeans",
+        AlgorithmId::Voronoi => "voronoi",
+        AlgorithmId::Delaunay => "delaunay",
+        AlgorithmId::DistanceMatrix => "distance_matrix",
+        AlgorithmId::Hotspot => "hotspot",
+        AlgorithmId::KdeHeatmap => "kde_heatmap",
+        AlgorithmId::Idw => "idw",
+        AlgorithmId::Kriging => "kriging",
+        AlgorithmId::SplitByAttribute => "split_by_attribute",
+        AlgorithmId::TopologyCheck => "topology_check",
     }
 }
 
@@ -364,7 +387,9 @@ mod tests {
     fn registry_matches_the_frozen_python_contract() {
         let body = algorithm_registry_wire();
         let items = body["items"].as_array().unwrap();
-        assert_eq!(items.len(), 8);
+        // The eight R008 entries stay first and frozen; SPEC 089 and 095 tools follow.
+        assert_eq!(items.len(), 31);
+        assert_eq!(items[7]["id"], "spatial_join");
         assert_eq!(items[0]["id"], "buffer");
         assert_eq!(items[0]["parameters_schema"]["quad_segs"]["default"], 8);
         assert_eq!(items[1]["required_inputs"][1], "overlay_layer_id");
@@ -372,5 +397,15 @@ mod tests {
             items[2]["parameters_schema"]["group_by_field"]["nullable"],
             true
         );
+    }
+
+    #[test]
+    fn algorithm_str_matches_the_registry_wire_id() {
+        for descriptor in ovg_processing::registry::algorithm_registry() {
+            assert_eq!(
+                serde_json::to_value(descriptor.id).unwrap(),
+                algorithm_str(descriptor.id)
+            );
+        }
     }
 }

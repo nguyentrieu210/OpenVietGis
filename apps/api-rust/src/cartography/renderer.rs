@@ -455,47 +455,17 @@ fn render_print_canvas(
     };
 
     for layer in layers_payload {
-        let label_field = layer
-            .style
-            .as_ref()
-            .and_then(|s| s.get("label_field"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty());
-
+        let style = layer.style.as_ref();
         for feat in &layer.features {
-            let Some(gtype) = feat.geometry.get("type").and_then(Value::as_str) else {
-                continue;
-            };
-            let Some(coords) = feat.geometry.get("coordinates") else {
-                continue;
-            };
-            let (fill_hex, stroke_hex) =
-                resolve_feature_color(layer.style.as_ref(), &feat.attributes);
-            let fill_rgb = hex_to_rgb(&fill_hex);
-            let stroke_rgb = hex_to_rgb(&stroke_hex);
-
-            let anchor = paint_geometry(
+            paint_feature(
                 &mut canvas,
-                gtype,
-                coords,
-                fill_rgb,
-                stroke_rgb,
+                style,
+                &feat.geometry,
+                &feat.attributes,
                 frame.width,
                 clip,
                 &to_px,
             )?;
-            if let (Some(lf), Some((ax, ay))) = (label_field, anchor) {
-                if let Some(val) = feat.attributes.get(lf).filter(|v| !v.is_null()) {
-                    let label = pythonish_str(val);
-                    canvas.draw_text_clipped(
-                        ax.round() as i32,
-                        ay.round() as i32,
-                        &label,
-                        [15, 23, 42],
-                        Some(clip),
-                    );
-                }
-            }
         }
     }
 
@@ -704,6 +674,84 @@ fn encode_atlas_pdf(width: u32, height: u32, dpi: u16, title: &str, pages: &[Vec
     );
     pdf.extend_from_slice(xref.as_bytes());
     pdf
+}
+
+/// Paint one feature with its layer style and the style's label (print and WMS share this).
+fn paint_feature(
+    canvas: &mut Canvas,
+    style: Option<&Value>,
+    geometry: &Value,
+    attributes: &Value,
+    page_width: u32,
+    clip: [i32; 4],
+    to_px: &dyn Fn(f64, f64) -> (f64, f64),
+) -> Result<(), AppError> {
+    let (Some(kind), Some(coords)) = (
+        geometry.get("type").and_then(Value::as_str),
+        geometry.get("coordinates"),
+    ) else {
+        return Ok(());
+    };
+    let (fill_hex, stroke_hex) = resolve_feature_color(style, attributes);
+    let anchor = paint_geometry(
+        canvas,
+        kind,
+        coords,
+        hex_to_rgb(&fill_hex),
+        hex_to_rgb(&stroke_hex),
+        page_width,
+        clip,
+        to_px,
+    )?;
+    let label_field = style
+        .and_then(|s| s.get("label_field"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    if let (Some(field), Some((ax, ay))) = (label_field, anchor) {
+        if let Some(value) = attributes.get(field).filter(|v| !v.is_null()) {
+            canvas.draw_text_clipped(
+                ax.round() as i32,
+                ay.round() as i32,
+                &pythonish_str(value),
+                [15, 23, 42],
+                Some(clip),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// SPEC 090 WMS GetMap: `layers` are `(style, feature rows)` already in the map CRS, painted
+/// bottom-up into `bbox` (x/y). A transparent map keys its white background out.
+pub(crate) fn render_wms_png(
+    width: u32,
+    height: u32,
+    bbox: [f64; 4],
+    layers: &[(Option<Value>, Vec<Value>)],
+    transparent: bool,
+) -> Result<Vec<u8>, AppError> {
+    let mut canvas = Canvas::new(width, height, [255, 255, 255]);
+    let clip = [0, 0, width as i32 - 1, height as i32 - 1];
+    let (sx, sy) = (
+        f64::from(width) / (bbox[2] - bbox[0]),
+        f64::from(height) / (bbox[3] - bbox[1]),
+    );
+    let to_px = |x: f64, y: f64| ((x - bbox[0]) * sx, (bbox[3] - y) * sy);
+    for (style, features) in layers {
+        for feature in features {
+            paint_feature(
+                &mut canvas,
+                style.as_ref(),
+                &feature["geometry"],
+                &feature["attributes"],
+                width,
+                clip,
+                &to_px,
+            )?;
+        }
+    }
+    let key = transparent.then_some([255, 255, 255]);
+    Ok(encode_png_keyed(width, height, 72, &canvas.rgb, key))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1282,6 +1330,17 @@ pub(crate) fn push_png_chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
 }
 
 pub(crate) fn encode_png(width: u32, height: u32, dpi: u16, rgb: &[u8]) -> Vec<u8> {
+    encode_png_keyed(width, height, dpi, rgb, None)
+}
+
+/// RGB PNG; `key` adds a tRNS chunk that makes that one color fully transparent.
+pub(crate) fn encode_png_keyed(
+    width: u32,
+    height: u32,
+    dpi: u16,
+    rgb: &[u8],
+    key: Option<[u8; 3]>,
+) -> Vec<u8> {
     let row_bytes = width as usize * 3;
     let mut scanlines = Vec::with_capacity((row_bytes + 1) * height as usize);
     for row in rgb.chunks_exact(row_bytes) {
@@ -1306,6 +1365,9 @@ pub(crate) fn encode_png(width: u32, height: u32, dpi: u16, rgb: &[u8]) -> Vec<u
     phys[4..8].copy_from_slice(&ppm.to_be_bytes());
     phys[8] = 1; // meter
     push_png_chunk(&mut out, b"pHYs", &phys);
+    if let Some([r, g, b]) = key {
+        push_png_chunk(&mut out, b"tRNS", &[0, r, 0, g, 0, b]);
+    }
 
     push_png_chunk(&mut out, b"IDAT", &idat);
     push_png_chunk(&mut out, b"IEND", &[]);

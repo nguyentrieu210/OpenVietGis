@@ -20,7 +20,7 @@ export function attachSpacePanController(host:SpacePanHost){
   const flush=()=>{frame=0;const m=heldMap;if(m&&(dx||dy)){const canvas=m.getCanvas(),c=m.unproject([canvas.clientWidth/2-dx,canvas.clientHeight/2-dy]);dx=dy=0;host.preserveView();m.jumpTo({center:c})}else{dx=dy=0}};
   const endDrag=()=>{if(frame){cancelAnimationFrame(frame);flush()}drag=null;if(held)delete document.body.dataset.ovgSpaceDragging};
   const release=()=>{if(!held)return;endDrag();held=false;delete document.body.dataset.ovgSpacePan;const m=heldMap;heldMap=null;if(m){if(previous)m.dragPan.enable();else m.dragPan.disable();m.getCanvas().style.cursor=host.cursor()}};
-  const mapTarget=(target:EventTarget|null)=>{const m=host.map();return !!m&&target instanceof Element&&host.target(m,target)&&!target.closest(".maplibregl-ctrl,button:not(.advanced-vertex),input,textarea,a,.core-command,.ovg-map-mode,.ovg-chat-pane,.core-workbench,.live-modal")};
+  const mapTarget=(target:EventTarget|null)=>{const m=host.map();return !!m&&target instanceof Element&&host.target(m,target)&&!target.closest("button:not(.advanced-vertex),input,textarea,a,.core-command,.ovg-map-mode,.ovg-chat-pane,.core-workbench,.live-modal")};
   const onMap=(e:MouseEvent)=>mapTarget(e.target);
   const pointerOnMap=()=>!!pointer&&mapTarget(document.elementFromPoint(pointer.x,pointer.y));
   const track=(e:PointerEvent)=>{pointer={x:e.clientX,y:e.clientY}};
