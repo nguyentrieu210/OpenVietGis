@@ -4865,7 +4865,6 @@ name = "ovg-module-sdk"
 version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
- "chrono",
  "ed25519-dalek",
  "hex",
  "ovg-core",
@@ -4881,7 +4880,6 @@ name = "ovg-native-accelerator-candidates"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "chrono",
  "cubecl",
  "datafusion",
  "ed25519-dalek",

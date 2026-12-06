@@ -1,8 +1,8 @@
 //! Signed sandbox price offer contract. The browser cannot choose the price.
 //! This verifier is not a checkout session or live provider adapter.
 use crate::{commerce::Quote, release_v2::canonical, trust::fingerprint};
-use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::{Signature, VerifyingKey};
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_core::AppError;
 use serde::{Deserialize, Serialize};
 
@@ -14,8 +14,8 @@ pub struct PriceOffer {
     pub release_digest: String,
     pub publisher_id: String,
     pub quote: Quote,
-    pub issued_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub issued_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 pub struct VerifiedOffer {
     offer: PriceOffer,
@@ -34,7 +34,7 @@ pub fn verify_offer(
     sig: &Signature,
     key: &VerifyingKey,
     audience: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<VerifiedOffer, AppError> {
     let deny = || AppError::validation("INVALID_PRICE_OFFER", "invalid signed sandbox price offer");
     o.quote.validate()?;
@@ -75,7 +75,7 @@ mod tests {
     #[test]
     fn signed_price_and_scope() {
         let k = SigningKey::from_bytes(&[105; 32]);
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut o = PriceOffer {
             schema: "openvietgis.checkout.sandbox.offer.v1".into(),
             audience: "fixture".into(),

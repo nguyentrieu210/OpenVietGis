@@ -1987,7 +1987,6 @@ name = "ovg-module-sdk"
 version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
- "chrono",
  "ed25519-dalek",
  "hex",
  "ovg-core",
@@ -2247,9 +2246,9 @@ name = "plugin-key-rotation"
 version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
- "chrono",
  "ed25519-dalek",
  "getrandom 0.4.3",
+ "ovg-core",
  "ovg-module-sdk",
  "pkcs8",
  "serde",

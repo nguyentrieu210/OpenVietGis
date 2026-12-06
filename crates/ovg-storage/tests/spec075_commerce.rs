@@ -1,7 +1,7 @@
 //! Only run against a freshly created disposable database with commerce_fixture.sql
 //! and exact migration 0055. Never run against shared/production databases.
-use chrono::{Duration, Utc};
 use ed25519_dalek::{Signer, SigningKey};
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_module_sdk::{
     commerce::{EventKind, Quote, SandboxEvent},
     release_v2::canonical,
@@ -23,7 +23,7 @@ async fn persistent_replay_refund_and_tenant_denial() {
     let other = id("11000000-0000-0000-0000-000000000002");
     let user = id("51000000-0000-0000-0000-000000000001");
     let session = id("71000000-0000-0000-0000-000000000001");
-    let now = Utc::now() - Duration::seconds(1);
+    let now = Timestamp::now() - Duration::seconds(1);
     let order = Uuid::new_v4();
     let key = SigningKey::from_bytes(&[51; 32]);
     let pubkey = key.verifying_key();
@@ -44,7 +44,7 @@ async fn persistent_replay_refund_and_tenant_denial() {
     tx.create_sandbox_order(&quote, &digest).await.unwrap();
     tx.create_sandbox_order(&quote, &digest).await.unwrap();
     let empty = tx
-        .sandbox_settlement(order, &pubkey, Utc::now())
+        .sandbox_settlement(order, &pubkey, Timestamp::now())
         .await
         .unwrap();
     assert_eq!(empty.clearing_minor, 0);
@@ -70,7 +70,7 @@ async fn persistent_replay_refund_and_tenant_denial() {
         .await
         .unwrap();
     let r = tx
-        .record_sandbox_event(capture.clone(), &sig, &pubkey, Utc::now())
+        .record_sandbox_event(capture.clone(), &sig, &pubkey, Timestamp::now())
         .await
         .unwrap();
     assert_eq!(r["entitlement"], "active");
@@ -81,7 +81,7 @@ async fn persistent_replay_refund_and_tenant_denial() {
             .await
             .unwrap();
         let result = tx
-            .record_sandbox_event(capture.clone(), &sig, &pubkey, Utc::now())
+            .record_sandbox_event(capture.clone(), &sig, &pubkey, Timestamp::now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -96,7 +96,7 @@ async fn persistent_replay_refund_and_tenant_denial() {
         .unwrap();
     let (changed, changed_sig) = make("capture", EventKind::Refund, 1);
     assert!(tx
-        .record_sandbox_event(changed, &changed_sig, &pubkey, Utc::now())
+        .record_sandbox_event(changed, &changed_sig, &pubkey, Timestamp::now())
         .await
         .is_err());
     drop(tx);
@@ -104,11 +104,11 @@ async fn persistent_replay_refund_and_tenant_denial() {
         .await
         .unwrap();
     let (e, s) = make("refund", EventKind::Refund, 41);
-    tx.record_sandbox_event(e, &s, &pubkey, Utc::now())
+    tx.record_sandbox_event(e, &s, &pubkey, Timestamp::now())
         .await
         .unwrap();
     let report = tx
-        .sandbox_settlement(order, &pubkey, Utc::now())
+        .sandbox_settlement(order, &pubkey, Timestamp::now())
         .await
         .unwrap();
     assert_eq!(report.clearing_minor, 60);
@@ -124,7 +124,7 @@ async fn persistent_replay_refund_and_tenant_denial() {
         .await
         .unwrap();
     let (e, s) = make("chargeback", EventKind::Chargeback, 60);
-    tx.record_sandbox_event(e, &s, &pubkey, Utc::now())
+    tx.record_sandbox_event(e, &s, &pubkey, Timestamp::now())
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -137,14 +137,14 @@ async fn persistent_replay_refund_and_tenant_denial() {
         .await
         .unwrap();
     let v = tx
-        .sandbox_snapshot(order, &pubkey, Utc::now())
+        .sandbox_snapshot(order, &pubkey, Timestamp::now())
         .await
         .unwrap();
     assert_eq!(v["entitlement"], "revoked");
     assert_eq!(v["event_count"], 3);
     assert_eq!(v["outstanding_minor"], 0);
     let report = tx
-        .sandbox_settlement(order, &pubkey, Utc::now())
+        .sandbox_settlement(order, &pubkey, Timestamp::now())
         .await
         .unwrap();
     assert_eq!(report.event_count, 3);
@@ -162,7 +162,7 @@ async fn persistent_replay_refund_and_tenant_denial() {
         .await
         .unwrap();
     assert!(tx
-        .sandbox_snapshot(order, &pubkey, Utc::now())
+        .sandbox_snapshot(order, &pubkey, Timestamp::now())
         .await
         .is_err());
     drop(tx);
@@ -175,7 +175,7 @@ async fn persistent_replay_refund_and_tenant_denial() {
     .await
     .unwrap();
     assert!(tx
-        .sandbox_snapshot(order, &pubkey, Utc::now())
+        .sandbox_snapshot(order, &pubkey, Timestamp::now())
         .await
         .is_err());
     drop(tx);

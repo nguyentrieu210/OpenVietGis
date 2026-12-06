@@ -1,6 +1,6 @@
 //! Actual checkpoint concurrency and persistence test against a disposable DB.
-use chrono::Utc;
 use ed25519_dalek::{Signer, SigningKey};
+use ovg_core::timestamp::{Duration, Timestamp};
 use ovg_module_sdk::{
     release_v2::canonical,
     trust::{fingerprint, verify_policy, TrustPolicy, VerifiedTrust},
@@ -14,7 +14,7 @@ fn signed(p: &TrustPolicy, root: &SigningKey, op: &SigningKey) -> VerifiedTrust 
         &op.verifying_key(),
         p.catalog_epoch,
         &p.catalog_membership_digest,
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap()
 }
@@ -28,15 +28,15 @@ async fn global_checkpoint_survives_restart_and_denies_rollback() {
     let root = SigningKey::from_bytes(&[71; 32]);
     let op = SigningKey::from_bytes(&[72; 32]);
     let next = SigningKey::from_bytes(&[73; 32]);
-    let now = Utc::now();
+    let now = Timestamp::now();
     let mut p = TrustPolicy {
         schema: "openvietgis.trust.policy.v1".into(),
         sequence: 1,
         catalog_epoch: 2,
         catalog_membership_digest: "a".repeat(64),
         operator_key_id: fingerprint(op.verifying_key().as_bytes()),
-        issued_at: (now - chrono::Duration::seconds(1)).to_rfc3339(),
-        expires_at: (now + chrono::Duration::days(1)).to_rfc3339(),
+        issued_at: (now - Duration::seconds(1)).to_rfc3339(),
+        expires_at: (now + Duration::days(1)).to_rfc3339(),
         revoked_release_digests: vec![],
         revoked_publisher_keys: vec![],
         revoked_operator_keys: vec![],

@@ -1,8 +1,8 @@
 #![cfg(all(feature = "signed-guest-candidate", any(windows, target_os = "linux")))]
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use ovg_core::Timestamp;
 use ovg_core::{ActorContext, ActorType, AppError, TenantScope};
 use ovg_module_sdk::declarative::{ActiveGrant, CommandPolicy, Consent};
 use ovg_module_sdk::release_v2::{
@@ -187,10 +187,8 @@ impl Fixture {
     }
 }
 
-fn now() -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339("2026-12-02T00:00:00Z")
-        .unwrap()
-        .with_timezone(&Utc)
+fn now() -> Timestamp {
+    Timestamp::parse_rfc3339("2026-12-02T00:00:00Z").unwrap()
 }
 
 #[test]

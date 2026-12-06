@@ -14,8 +14,8 @@ pub mod validation;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use chrono::{DateTime, SecondsFormat, Utc};
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use serde_json::{json, Map, Number, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Row, Transaction};
@@ -48,18 +48,13 @@ pub(crate) fn db_error(error: sqlx::Error) -> AppError {
 
 /// FastAPI (Pydantic) serializes some timestamps as UTC `Z`, e.g. `2026-11-26T10:24:09.331155Z`.
 #[must_use]
-pub fn iso_z(value: DateTime<Utc>) -> String {
+pub fn iso_z(value: Timestamp) -> String {
     iso(value).replacen("+00:00", "Z", 1)
 }
 
 #[must_use]
-pub fn iso(value: DateTime<Utc>) -> String {
-    let format = if value.timestamp_subsec_micros() == 0 {
-        SecondsFormat::Secs
-    } else {
-        SecondsFormat::Micros
-    };
-    value.to_rfc3339_opts(format, false)
+pub fn iso(value: Timestamp) -> String {
+    value.isoformat()
 }
 
 fn canonicalize_portable(value: &Value) -> Result<Value, AppError> {
@@ -207,7 +202,7 @@ impl ManifestContractRow {
 pub struct ManifestRecord {
     pub contract: ManifestContractRow,
     pub organization_id: Uuid,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 impl ManifestRecord {
@@ -509,7 +504,7 @@ impl<'a> OrgExtensionScope<'a> {
 
         let dname: String = trimmed_name.chars().take(200).collect();
         let desc: String = input.description.trim().chars().take(500).collect();
-        let now = Utc::now();
+        let now = Timestamp::now();
         let row = sqlx::query(
             "INSERT INTO extensions.manifests (
                 id, organization_id, extension_key, version, api_compatibility,
@@ -573,7 +568,7 @@ pub async fn list_activations(
             let extension_key: String = row.try_get("extension_key").map_err(db_error)?;
             let version: String = row.try_get("version").map_err(db_error)?;
             let disabled_at = row
-                .try_get::<Option<DateTime<Utc>>, _>("disabled_at")
+                .try_get::<Option<Timestamp>, _>("disabled_at")
                 .map_err(db_error)?
                 .map(iso);
             let wire = json!({
@@ -582,9 +577,9 @@ pub async fn list_activations(
                 "extension_key": extension_key,
                 "status": row.try_get::<String, _>("status").map_err(db_error)?,
                 "revision": row.try_get::<i64, _>("revision").map_err(db_error)?,
-                "activated_at": iso(row.try_get::<DateTime<Utc>, _>("activated_at").map_err(db_error)?),
+                "activated_at": iso(row.try_get::<Timestamp, _>("activated_at").map_err(db_error)?),
                 "disabled_at": disabled_at,
-                "updated_at": iso(row.try_get::<DateTime<Utc>, _>("updated_at").map_err(db_error)?),
+                "updated_at": iso(row.try_get::<Timestamp, _>("updated_at").map_err(db_error)?),
             });
             let manifest_contract = json!({
                 "extension_key": extension_key,
@@ -648,7 +643,7 @@ pub(crate) async fn activation_history_items(
                 "status": row.try_get::<String, _>("status").map_err(db_error)?,
                 "actor_id": row.try_get::<Uuid, _>("actor_id").map_err(db_error)?,
                 "occurred_at": iso(
-                    row.try_get::<DateTime<Utc>, _>("occurred_at")
+                    row.try_get::<Timestamp, _>("occurred_at")
                         .map_err(db_error)?
                 ),
             }))
@@ -764,9 +759,9 @@ fn activation_wire(row: &sqlx::postgres::PgRow) -> Result<Value, AppError> {
         "extension_key": row.try_get::<String,_>("extension_key").map_err(db_error)?,
         "status": row.try_get::<String,_>("status").map_err(db_error)?,
         "revision": row.try_get::<i64,_>("revision").map_err(db_error)?,
-        "activated_at": iso(row.try_get::<DateTime<Utc>,_>("activated_at").map_err(db_error)?),
-        "disabled_at": row.try_get::<Option<DateTime<Utc>>,_>("disabled_at").map_err(db_error)?.map(iso),
-        "updated_at": iso(row.try_get::<DateTime<Utc>,_>("updated_at").map_err(db_error)?),
+        "activated_at": iso(row.try_get::<Timestamp,_>("activated_at").map_err(db_error)?),
+        "disabled_at": row.try_get::<Option<Timestamp>,_>("disabled_at").map_err(db_error)?.map(iso),
+        "updated_at": iso(row.try_get::<Timestamp,_>("updated_at").map_err(db_error)?),
     }))
 }
 
@@ -793,7 +788,7 @@ async fn activation_event(
     .bind(row.try_get::<String, _>("status").map_err(db_error)?)
     .bind(actor_id)
     .bind(
-        row.try_get::<DateTime<Utc>, _>("updated_at")
+        row.try_get::<Timestamp, _>("updated_at")
             .map_err(db_error)?,
     )
     .execute(&mut **edit.transaction())
@@ -811,7 +806,7 @@ pub(crate) async fn append_project_audit(
     resource_type: &str,
     resource_id: Uuid,
     metadata: Value,
-    occurred_at: DateTime<Utc>,
+    occurred_at: Timestamp,
 ) -> Result<(), AppError> {
     let actor_type = edit.actor_type();
     sqlx::query(
@@ -859,7 +854,7 @@ pub async fn activate(
             "version transitions require a verified migration; implicit replacement is blocked",
         ));
     }
-    let now = Utc::now();
+    let now = Timestamp::now();
     let row = sqlx::query(
         "INSERT INTO extensions.project_activations (
            id,organization_id,project_id,manifest_id,extension_key,status,revision,
@@ -905,7 +900,7 @@ pub async fn disable(
     actor_display: &str,
     extension_key: &str,
 ) -> Result<Value, AppError> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let changed = sqlx::query(
         "UPDATE extensions.project_activations
          SET status='disabled',revision=revision+1,disabled_by_actor_id=$4,
@@ -963,7 +958,7 @@ pub async fn deactivate(
     actor_display: &str,
     activation_id: Uuid,
 ) -> Result<Value, AppError> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let row = sqlx::query(
         "UPDATE extensions.project_activations
          SET status='disabled',revision=revision+1,updated_at=$4
@@ -1025,7 +1020,7 @@ pub async fn transition(
             "activation version changed",
         ));
     }
-    let now = Utc::now();
+    let now = Timestamp::now();
     let row = sqlx::query(
         "UPDATE extensions.project_activations
          SET manifest_id=$4,revision=revision+1,updated_at=$5
@@ -1074,19 +1069,13 @@ mod tests {
 
     #[test]
     fn python_isoformat_uses_explicit_utc_offset() {
-        let value = DateTime::parse_from_rfc3339("2026-11-26T03:04:05.123456+00:00")
-            .unwrap()
-            .with_timezone(&Utc);
+        let value = Timestamp::parse_rfc3339("2026-11-26T03:04:05.123456+00:00").unwrap();
         assert_eq!(iso(value), "2026-11-26T03:04:05.123456+00:00");
 
-        let zero = DateTime::parse_from_rfc3339("2026-11-26T03:04:05+00:00")
-            .unwrap()
-            .with_timezone(&Utc);
+        let zero = Timestamp::parse_rfc3339("2026-11-26T03:04:05+00:00").unwrap();
         assert_eq!(iso(zero), "2026-11-26T03:04:05+00:00");
 
-        let millis = DateTime::parse_from_rfc3339("2026-11-26T03:04:05.123000+00:00")
-            .unwrap()
-            .with_timezone(&Utc);
+        let millis = Timestamp::parse_rfc3339("2026-11-26T03:04:05.123000+00:00").unwrap();
         assert_eq!(iso(millis), "2026-11-26T03:04:05.123000+00:00");
     }
 

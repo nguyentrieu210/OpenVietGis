@@ -1,9 +1,9 @@
 use super::{db_error, OrgExtensionScope};
 use crate::catalog::ProjectRead;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signature, VerifyingKey};
 use ovg_core::AppError;
+use ovg_core::Timestamp;
 use ovg_module_sdk::entitlement::{
     verify_grant, CommercialPolicy, GrantKind, LicenseGrant, LicenseState, VerifiedLicense,
 };
@@ -26,7 +26,7 @@ async fn latest(
     key: &str,
     policy: &CommercialPolicy,
     authority: &VerifyingKey,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<LicenseState, AppError> {
     let row=sqlx::query("SELECT certificate,signature,grant_digest,sequence,extension_key,grant_id FROM extensions.plugin_license_grants WHERE organization_id=$1 AND release_digest=$2 ORDER BY sequence DESC LIMIT 1")
   .bind(org).bind(digest).fetch_optional(&mut **tx).await.map_err(db_error)?;
@@ -85,7 +85,7 @@ impl OrgExtensionScope<'_> {
                     && row.try_get::<String, _>("signature").map_err(db_error)? == sig
                 {
                     return Ok(
-                        json!({"grant_id":g.grant_id,"sequence":g.sequence,"state":g.state(Utc::now()),"replayed":true}),
+                        json!({"grant_id":g.grant_id,"sequence":g.sequence,"state":g.state(Timestamp::now()),"replayed":true}),
                     );
                 }
                 return Err(conflict());
@@ -117,7 +117,7 @@ impl OrgExtensionScope<'_> {
             return Err(conflict());
         }
         Ok(
-            json!({"grant_id":g.grant_id,"sequence":g.sequence,"state":g.state(Utc::now()),"replayed":false}),
+            json!({"grant_id":g.grant_id,"sequence":g.sequence,"state":g.state(Timestamp::now()),"replayed":false}),
         )
     }
     pub async fn license_status(
@@ -135,7 +135,7 @@ impl OrgExtensionScope<'_> {
             key,
             policy,
             authority,
-            Utc::now(),
+            Timestamp::now(),
         )
         .await
     }
@@ -158,7 +158,7 @@ pub async fn project_license(
         key,
         policy,
         authority,
-        Utc::now(),
+        Timestamp::now(),
     )
     .await
 }
