@@ -336,9 +336,11 @@ await withStudio(async page => {
   await page.getByLabel("Đối chiếu với").selectOption(runs[1]);
   await expect(page.getByText(/Báo cáo này chỉ lưu số liệu tổng hợp/)).toBeVisible();
   await errors.getByRole("row").nth(1).scrollIntoViewIfNeeded();
-  const overDock=await errors.evaluate(table=>table.getBoundingClientRect().width>
-    document.querySelector(".ovg-photo-workspace").getBoundingClientRect().width);
-  assert.ok(overDock,"The report must use the Studio window rather than the inspector's width");
+  // Flycam now fills the workbench, so "wider than the dock" no longer proves anything: the report must be a
+  // top-layer window sized from the Studio window (min(52rem, 100vw - 24px)), not from the panel it was opened in.
+  const windowSized=await errors.evaluate(table=>{const d=table.closest("dialog");if(!d?.matches(":modal"))return false;
+    const want=Math.min(52*parseFloat(getComputedStyle(document.documentElement).fontSize),innerWidth-24);return Math.abs(d.getBoundingClientRect().width-want)<=2});
+  assert.ok(windowSized,"The report must use the Studio window rather than the inspector's width");
   if(process.env.OVG_STUDIO_RESIDUAL_SCREENSHOT)await page.screenshot({path:process.env.OVG_STUDIO_RESIDUAL_SCREENSHOT});
   console.log("PASS native Flycam report: reopened named checkpoint errors from disk and compared a legacy receipt");
 });

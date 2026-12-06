@@ -23,7 +23,6 @@ function PhotoDock(){return <div className="studio-dock-panel">{useContext(Studi
 function ProcessingDock(){return <div className="studio-dock-panel">{useContext(StudioPanels).processing}</div>}
 function AttributesDock(){return <div className="studio-dock-panel studio-attribute-host" ref={useContext(StudioPanels).attributeRef}/>}
 const defaultPanels=["map","layers","inspector"];
-const FLYCAM_WIDTH=480;
 const panels:PanelSpec[]=[
  ...projectMapPanels(MapDock,LayersDock,AttributesDock,true),
  {id:"inspector",title:"Xử lý ảnh Flycam",render:PhotoDock,persistent:true,placement:"within",referencePanel:"layers"},
@@ -33,20 +32,14 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  const [toolbarHost,setToolbarHost]=useState<HTMLDivElement|null>(null);
  const [controlsHost,setControlsHost]=useState<HTMLDivElement|null>(null);
  const workbenchApi=useRef<Parameters<NonNullable<ComponentProps<typeof Workbench>["onReady"]>>[0]|null>(null);
- // Flycam steps need room: while in Flycam the column that holds the Flycam tab widens, and the user's own
- // width comes back afterwards. The panel stays mounted (its draft GCPs and running jobs are never dropped).
- const widenedFrom=useRef<number|null>(null);
- useEffect(()=>{
-  const api=workbenchApi.current;api?.getPanel(mode==="photo"?"inspector":"layers")?.api.setActive();
-  const group=api?.getPanel("inspector")?.group;
-  if(!group||group.api.location.type!=="grid"||group===api?.getPanel("map")?.group)return;
-  if(mode==="photo"){
-   const widen=()=>{const want=Math.min(FLYCAM_WIDTH,Math.round(innerWidth*.45));if(widenedFrom.current===null&&group.api.width<want){widenedFrom.current=group.api.width;group.api.setSize({width:want})}};
-   // Mounted straight into Flycam, the grid has no width before its first layout: capturing 0 would collapse the column later.
-   if(group.api.width>0)widen();else{const once=api!.onDidLayoutChange(()=>{if(group.api.width>0){once.dispose();widen()}});return()=>once.dispose()}
-  }
-  else if(widenedFrom.current!==null){if(widenedFrom.current>0)group.api.setSize({width:widenedFrom.current});widenedFrom.current=null}
+ // Flycam is its own workspace, like CAD: in Flycam mode its panel fills the workbench (the map and layers step aside),
+ // and GIS mode brings the user's layout back. Maximising keeps the panel mounted, so draft GCPs and running jobs survive.
+ const applyMode=useCallback((api:NonNullable<typeof workbenchApi.current>)=>{
+  const flycam=api.getPanel("inspector");
+  if(mode==="photo"){flycam?.api.setActive();if(flycam&&flycam.group.api.location.type==="grid"&&!flycam.api.isMaximized())api.maximizeGroup(flycam)}
+  else{if(api.hasMaximizedGroup())api.exitMaximizedGroup();api.getPanel("layers")?.api.setActive()}
  },[mode]);
+ useEffect(()=>{if(workbenchApi.current)applyMode(workbenchApi.current)},[applyMode]);
  const showAttributes=useCallback(()=>{
   const api=workbenchApi.current,map=api?.getPanel("map");
   if(!api||!map)return;
@@ -301,5 +294,5 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  const processingPanel=presentation?<ProcessingPanel open backend={localProcessing(rootHandle,processingRevision,activeFeatures)} revision={processingRevision} picked={pickedFeature?{layer:active,feature:pickedFeature}:undefined} onPreview={setProcessingPreview} onCommit={async id=>{await reload();try{await ensure(id);setVisible(v=>v.includes(id)?v:[...v,id])}catch{/* The layer stays listed when the open-layer limit is reached. */}}}/>:null;
  const photoPanel=presentation?<PhotoWorkspacePanel key={rootHandle} handle={rootHandle} selected={photoPreview} onSelect={setPhotoPreview} expanded={mode==="photo"} onActivity={setPhotoActivity} onLifecycle={api=>{photoLifecycle.current=api}}/>:null;
  const mapPanel=presentation&&handles[active]?<><nav className="studio-layer-tabs" aria-label="Lớp đang mở">{ordered.filter(id=>!!handles[id]).map(id=><button key={id} aria-pressed={id===active} disabled={busy||(mapActivity.busy||mapActivity.dirty)&&id!==active} onClick={()=>void run(()=>select(id))}>{id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id}</button>)}</nav><LocalWorkbench key={handles[active]} projectId={projectId} handle={handles[active]!} activeName={active==="root"?"Lớp mặc định":layers.find(l=>l.id===active)?.name??active} overlays={overlays} photoPreview={photoPreview?{handle:rootHandle,id:photoPreview}:undefined} attributeHost={attributeHost} toolbarHost={toolbarHost} onActivity={setMapActivity} onLifecycle={api=>{mapLifecycle.current=api}} onStatus={onStatus} initialView={view.current} onView={v=>{view.current=v;layerViews.current[active]=v}} onSelect={setPickedFeature} preview={processingPreview} layerStyle={styleFor(active)} symbology={symbology} jumpTo={jumpTo} layerOrder={ordered.map(id=>id===active?"active":handles[id]).filter((id):id is string=>!!id)}/></>:<p role="status">Đang mở bản đồ…</p>;
- return <StudioPanels.Provider value={{layers:layerPanel,map:mapPanel,photo:photoPanel,processing:processingPanel,attributeRef:setAttributeHost}}><div className="studio-project-frame"><div className="studio-toolstrip"><div className="studio-global-toolbar" ref={setToolbarHost}/><div className="studio-panel-shortcuts"><button onClick={()=>workbenchApi.current?.getPanel("layers")?.api.setActive()}>Lớp</button><button onClick={()=>workbenchApi.current?.getPanel("inspector")?.api.setActive()}>Flycam</button><button onClick={showAttributes}>Bảng thuộc tính</button><div ref={setControlsHost}/></div></div><Workbench scope={{account:"local",project:projectId,workspace:"studio-qgis-v2"}} panels={panels} visiblePanels={defaultPanels} preset="studio" locale="vi" compact controlsHost={controlsHost} locked={mapActivity.busy||photoActivity.busy||busy} canReset={()=>!mapActivity.busy&&!photoActivity.busy&&!busy} onReady={api=>{workbenchApi.current=api;api.getPanel(mode==="photo"?"inspector":"layers")?.api.setActive()}}/></div></StudioPanels.Provider>;
+ return <StudioPanels.Provider value={{layers:layerPanel,map:mapPanel,photo:photoPanel,processing:processingPanel,attributeRef:setAttributeHost}}><div className="studio-project-frame"><div className="studio-toolstrip"><div className="studio-global-toolbar" ref={setToolbarHost}/><div className="studio-panel-shortcuts"><button onClick={()=>workbenchApi.current?.getPanel("layers")?.api.setActive()}>Lớp</button><button onClick={()=>workbenchApi.current?.getPanel("inspector")?.api.setActive()}>Flycam</button><button onClick={showAttributes}>Bảng thuộc tính</button><div ref={setControlsHost}/></div></div><Workbench scope={{account:"local",project:projectId,workspace:"studio-qgis-v2"}} panels={panels} visiblePanels={defaultPanels} preset="studio" locale="vi" compact controlsHost={controlsHost} locked={mapActivity.busy||photoActivity.busy||busy} canReset={()=>!mapActivity.busy&&!photoActivity.busy&&!busy} onReady={api=>{workbenchApi.current=api;applyMode(api)}}/></div></StudioPanels.Provider>;
 }

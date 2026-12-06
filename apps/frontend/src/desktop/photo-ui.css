@@ -23,3 +23,14 @@
 .ovg-photo-workspace [data-photo-step] h3{margin:0;font-size:13px}
 .studio-photo-note>summary{cursor:pointer;font-size:12px;color:var(--ovg-ui-muted)}
 .studio-photo-note[open]>summary{margin-bottom:4px}
+/* Flycam workspace (owner: Flycam is its own workspace like CAD). In Flycam mode its panel fills the workbench;
+ * once it is wide the steps become a sticky rail on the left and the content keeps a readable measure. */
+:has(>.ovg-photo-workspace){container-type:inline-size}
+@container (min-width:900px){
+ .ovg-photo-workspace{grid-template-columns:190px minmax(0,980px);justify-content:center;column-gap:20px;row-gap:0;align-items:start}
+ .ovg-photo-workspace>.studio-photo-stepbar{grid-column:1;grid-row:1/span 20;align-self:start;top:0;margin:0;padding:4px 14px 4px 0;border:0;border-inline-end:1px solid var(--ovg-ui-line);background:transparent}
+ .ovg-photo-workspace>:not(.studio-photo-stepbar){grid-column:2;margin-bottom:12px}
+ .studio-photo-stepbar ol{flex-direction:column;overflow:visible}
+ .studio-photo-stepbar li{flex:none}
+ .studio-photo-stepbar button{min-height:36px;font-size:13px}
+}
