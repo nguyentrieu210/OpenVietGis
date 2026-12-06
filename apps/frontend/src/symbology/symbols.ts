@@ -30,7 +30,7 @@ export const MARKERS={
 export type MarkerId=keyof typeof MARKERS;
 export const FILL_PATTERNS={solid:"Tô đặc",none:"Rỗng (chỉ viền)",horizontal:"Gạch ngang",vertical:"Gạch đứng","diagonal-up":"Gạch chéo /","diagonal-down":"Gạch chéo \\",cross:"Lưới ô vuông","diagonal-cross":"Lưới chéo",dots:"Chấm"} as const;
 export type FillPattern=keyof typeof FILL_PATTERNS;
-/** Dash and gap lengths in multiples of the line width, the MapLibre `line-dasharray` unit. */
+/** Dash and gap lengths in multiples of the line width, the map renderer's `line-dasharray` unit. */
 export const LINE_DASHES={solid:{label:"Liền",dash:[] as number[]},dash:{label:"Gạch",dash:[4,3]},dot:{label:"Chấm",dash:[1,2]},"dash-dot":{label:"Gạch chấm",dash:[4,2,1,2]},"dash-dot-dot":{label:"Gạch hai chấm",dash:[4,2,1,2,1,2]},"long-dash":{label:"Gạch dài",dash:[8,3]}} as const;
 export type LineDash=keyof typeof LINE_DASHES;
 export const isMarker=(x:unknown):x is MarkerId=>typeof x==="string"&&Object.hasOwn(MARKERS,x);
@@ -99,7 +99,7 @@ export function countImage(label:string,pixelRatio=1){
 }
 
 type ImageMap={addImage(id:string,image:ImageData|{width:number;height:number;data:Uint8Array},options?:{pixelRatio?:number}):unknown;hasImage(id:string):boolean;setMissingStyleImageResolver?:(resolver:(id:string)=>void)=>unknown};
-/** Builds OVG symbol images on demand for any MapLibre map (live, print capture, Desktop). Other ids stay unresolved. */
+/** Builds OVG symbol images on demand for any map renderer instance (live, print capture, Desktop). Other ids stay unresolved. */
 export function installSymbolImages(map:ImageMap,pixelRatio=typeof devicePixelRatio==="number"?devicePixelRatio:1){
  map.setMissingStyleImageResolver?.(id=>{
   const req=parseSymbolImageId(id);if(!req||map.hasImage(id))return;

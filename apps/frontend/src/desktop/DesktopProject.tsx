@@ -271,7 +271,10 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
      </details>
      {properties&&<LayerProperties key={properties.layer.id} layer={properties.layer} rows={properties.rows} style={mapStyle(styleFor(active))} view={viewOf(active)??emptyLayerView} canWrite={!!presentation} busy={busy}
       close={()=>setProperties(null)}
-      apply={(style,next)=>{changeStyle(active,layerStyle(style,styleFor(active)),cleanLayerView(next));setProperties(null)}}
+      apply={(style,next)=>{const v=cleanLayerView(next);
+       // The host refuses a layer view over 16 KiB (project_state.rs MAX_STYLE_DOC), which would block every later save.
+       if(new TextEncoder().encode(JSON.stringify(v)).length>16*1024)return"Kiểu lớp vượt 16 KiB nên không lưu được vào dự án; hãy xóa bớt kiểu đã lưu hoặc nhóm phân loại.";
+       changeStyle(active,layerStyle(style,styleFor(active)),v);setProperties(null)}}
       rename={next=>void run(()=>rename(next))}
       retire={()=>void run(()=>remove(active))}/>}
      <p>CRS lưu trữ: EPSG:4326 · WGS 84. {layers.find(l=>l.id===active)?.source_epsg?`CRS nguồn: EPSG:${layers.find(l=>l.id===active)?.source_epsg}`:'CRS nguồn: không có thông tin.'}</p>
@@ -279,7 +282,7 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
      {error&&<span role="alert">{error}</span>}
    </div>;
 // Whole-layer input reads one bounded attribute page; the engine accepts at most 128 rows per side.
- const activeFeatures=async():Promise<ProcessingRef[]>=>{const handle=current.current[active];if(!handle)throw Error("Lớp đang làm việc chưa mở.");const page=await desktop.attributes(handle,"0",128,"");if(page.next)throw Error("Lớp vượt 128 đối tượng; hãy chọn từng đối tượng.");return page.rows.map(r=>({layer:active,feature:r.id}))};
+ const activeFeatures=async():Promise<ProcessingRef[]>=>{const handle=current.current[active];if(!handle)throw Error("Lớp đang làm việc chưa mở.");const page=await desktop.attributes(handle,"0",128,"");if(page.next)throw Error("Lớp vượt 128 đối tượng hoặc 1 MiB thuộc tính; hãy chọn từng đối tượng.");return page.rows.map(r=>({layer:active,feature:r.id}))};
  const processingPanel=presentation?<ProcessingPanel open backend={localProcessing(rootHandle,processingRevision,activeFeatures)} revision={processingRevision} picked={pickedFeature?{layer:active,feature:pickedFeature}:undefined} onPreview={setProcessingPreview} onCommit={async id=>{await reload();try{await ensure(id);setVisible(v=>v.includes(id)?v:[...v,id])}catch{/* The layer stays listed when the open-layer limit is reached. */}}}/>:null;
  const photoPanel=presentation?<PhotoWorkspacePanel key={rootHandle} handle={rootHandle} selected={photoPreview} onSelect={setPhotoPreview} expanded={mode==="photo"} onActivity={setPhotoActivity} onLifecycle={api=>{photoLifecycle.current=api}}/>:null;
  const mapPanel=presentation&&handles[active]?<><nav className="studio-layer-tabs" aria-label="Lớp đang mở">{ordered.filter(id=>!!handles[id]).map(id=><button key={id} aria-pressed={id===active} disabled={busy||(mapActivity.busy||mapActivity.dirty)&&id!==active} onClick={()=>void run(()=>select(id))}>{id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id}</button>)}</nav><LocalWorkbench key={handles[active]} projectId={projectId} handle={handles[active]!} activeName={active==="root"?"Lớp mặc định":layers.find(l=>l.id===active)?.name??active} overlays={overlays} photoPreview={photoPreview?{handle:rootHandle,id:photoPreview}:undefined} attributeHost={attributeHost} toolbarHost={toolbarHost} onActivity={setMapActivity} onLifecycle={api=>{mapLifecycle.current=api}} onStatus={onStatus} initialView={view.current} onView={v=>{view.current=v;layerViews.current[active]=v}} onSelect={setPickedFeature} preview={processingPreview} layerStyle={styleFor(active)} symbology={symbology} jumpTo={jumpTo} layerOrder={ordered.map(id=>id===active?"active":handles[id]).filter((id):id is string=>!!id)}/></>:<p role="status">Đang mở bản đồ…</p>;
