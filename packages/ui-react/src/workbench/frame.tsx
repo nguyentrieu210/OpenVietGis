@@ -13,7 +13,9 @@ export function WorkbenchFrame({as:Root="div",className,brand,project,tools,stor
  // Phone width (CSS-gated): the same tool nodes open under a disclosure instead of wrapping the header; nothing is duplicated or remounted.
  const collapsible=adaptive&&compactHeader&&tools!=null;
  const toggle=collapsible?<WorkbenchHeaderAction className="ovg-header-tools-toggle" label={toolsLabel} icon={<IconMore/>} aria-expanded={toolsOpen} aria-controls="ovg-workspace-topbar" onClick={()=>setToolsOpen(v=>!v)}/>:null;
- const closeTools=collapsible?(e:KeyboardEvent<HTMLDivElement>)=>{if(e.key!=="Escape"||!toolsOpen||e.defaultPrevented)return;setToolsOpen(false);e.currentTarget.parentElement?.querySelector<HTMLElement>(".ovg-header-tools-toggle")?.focus()}:undefined;
+ const closeTools=collapsible?(e:KeyboardEvent<HTMLDivElement>)=>{const t=e.currentTarget.parentElement?.querySelector<HTMLElement>(".ovg-header-tools-toggle");
+  // Wide screens hide the toggle and show the row inline; Escape must not drop focus to <body> there.
+  if(e.key!=="Escape"||!toolsOpen||e.defaultPrevented||!t?.offsetParent)return;setToolsOpen(false);t.focus()}:undefined;
  const header=<header className="top ovg-project-header" data-header-layout={compactHeader?"compact":undefined}>{brand}{project}{storage}{toggle}<div id="ovg-workspace-topbar" data-open={collapsible&&toolsOpen?"":undefined} onKeyDown={closeTools}>{tools}</div><div className="top-right">{!adaptive&&actions}</div></header>;
  if(!adaptive)return <Root className={className+" ovg-workbench-frame"}>{header}{children}</Root>;
  return <Root className={className+" ovg-workbench-frame ovg-adaptive-frame"}>
