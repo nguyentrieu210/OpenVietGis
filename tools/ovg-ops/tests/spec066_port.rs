@@ -226,10 +226,42 @@ fn full_ci_is_not_path_filtered_for_prs_or_main() {
     let pull_request = &triggers["pull_request"];
     assert_eq!(
         pull_request["types"].strs(),
-        vec!["opened", "synchronize", "reopened", "ready_for_review"]
+        vec![
+            "opened",
+            "synchronize",
+            "reopened",
+            "ready_for_review",
+            "converted_to_draft"
+        ]
     );
     assert!(!pull_request.has("paths"));
     assert!(triggers["push"]["branches"].strs().contains(&"main"));
+}
+
+#[test]
+fn desktop_installers_are_explicit_release_jobs() {
+    for name in ["spec074-cad-sidecar.yml", "spec076-desktop-package.yml"] {
+        let triggers = yaml_top(&workflow(name), "on");
+        assert!(triggers.has("workflow_call"), "{name}");
+        assert!(triggers.has("workflow_dispatch"), "{name}");
+        assert!(!triggers.has("pull_request"), "{name}");
+        assert!(!triggers.has("push"), "{name}");
+    }
+    let release = yaml_top(&workflow("release-desktop.yml"), "on");
+    assert!(release.has("workflow_dispatch"));
+    assert!(!release.has("pull_request"));
+    let platform = yaml_top(&workflow("ci-platform.yml"), "jobs");
+    assert!(platform.has("platform-gate"));
+    for name in [
+        "spec074-wave0.yml",
+        "spec074-wave1.yml",
+        "spec074-wave4-managed.yml",
+        "spec077-ui.yml",
+    ] {
+        let triggers = yaml_top(&workflow(name), "on");
+        assert!(triggers.has("workflow_call"), "{name}");
+        assert!(!triggers.has("pull_request"), "{name}");
+    }
 }
 
 #[test]
