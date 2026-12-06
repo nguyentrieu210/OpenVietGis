@@ -412,7 +412,8 @@ pub fn build(
         }
         let shp_path = r.out.join("Contours.shp");
         let (bytes, sha256) = file_sha(&shp_path)?;
-        let head = fs::read(&shp_path)?;
+        let mut head = Vec::with_capacity(100);
+        File::open(&shp_path)?.take(100).read_to_end(&mut head)?;
         if head.len() < 100
             || u64::from(u32::from_be_bytes(head[24..28].try_into().expect("4"))) * 2 != bytes
         {
@@ -597,8 +598,10 @@ property uchar red\nproperty uchar green\nproperty uchar blue\nproperty uchar cl
             }
             Ok(())
         })
-        .map_err(|e| match (e, &bad) {
+        .map_err(|e| match (e, bad) {
             (_, Some(las14::Error::Coordinate)) => Error::Limit,
+            // Disk full or a failed write of DenseCloud.las/.ply is storage, not a bad cloud.
+            (_, Some(las14::Error::Io(e))) | (fused_ply::Error::Io(e), _) => Error::Io(e),
             (fused_ply::Error::Cancelled, _) => Error::Cancelled,
             _ => Error::Cloud,
         })?;
