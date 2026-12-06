@@ -4880,7 +4880,6 @@ name = "ovg-native-accelerator-candidates"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "chrono",
  "cubecl",
  "datafusion",
  "ed25519-dalek",

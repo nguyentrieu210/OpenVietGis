@@ -48,7 +48,6 @@ windows-sys = { version = "0.61", optional = true, features = ["Win32_Foundation
 
 [dev-dependencies]
 base64 = "0.22"
-chrono = "0.4"
 ed25519-dalek = "3"
 ovg-core = { path = "../../ovg-core" }
 semver = "1"
