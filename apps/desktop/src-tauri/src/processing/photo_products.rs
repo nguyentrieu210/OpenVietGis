@@ -2,14 +2,15 @@
 //! LAS/LAZ/PLY built inside the project from a dense product, exported as a
 //! copy, and contours added to the project as a vector layer.
 use super::{
-    acquire, active, alignment_path, product, qualify_gcp, read_json, sparse_receipt, write_new,
-    AlignmentReceipt, GcpFile, JobKind, SparseProgress, ALIGNMENT_RECEIPT_LIMIT,
+    acquire, active, alignment_path, cloud_path, georef, product, qualify_gcp, read_json,
+    sparse_receipt, write_new, AlignmentReceipt, GcpFile, JobKind, SparseProgress,
+    ALIGNMENT_RECEIPT_LIMIT,
 };
 use crate::{
     host::{Host, LayerInfo},
     Reply,
 };
-use ovg_processing::photogrammetry::{ortho::Grid, products};
+use ovg_processing::photogrammetry::{flight, ortho::Grid, products};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -293,8 +294,9 @@ pub fn desktop_photo_products_status(
 }
 
 /// Build the deliverables of one dense product into `photogrammetry-products/<id>`.
-/// The GCP alignment is requalified first; nothing is kept unless every file
-/// was read back.
+/// The GCP alignment is requalified first, or the "Tối ưu camera" run is checked
+/// against the dense receipt (SPEC 100); nothing is kept unless every file was
+/// read back.
 #[tauri::command]
 pub async fn desktop_photo_build_products(
     window: WebviewWindow,
@@ -313,21 +315,69 @@ pub async fn desktop_photo_build_products(
         let guard = acquire(handle, id, JobKind::Product)?;
         let job = &guard.0;
         let (root, p) = product(&project, product_id)?;
-        let aroot = alignment_path(&project, p.alignment_id)?;
-        let a: AlignmentReceipt = read_json(&aroot.join("receipt.json"), ALIGNMENT_RECEIPT_LIMIT)?;
-        let q: GcpFile = read_json(&aroot.join("gcp.json"), 2 << 20)?;
-        if a.job_id != p.alignment_id
-            || a.model_sha256 != p.model_sha256
-            || q.epsg != p.epsg
-            || q.vertical_datum != p.vertical_datum
-        {
-            return Err("PHOTO_MODEL_MISMATCH");
-        }
-        let sparse = sparse_receipt(&project, a.sparse_id)?;
+        let (sparse_id, gcp, run) = match (p.alignment_id, p.optimized_id) {
+            (Some(aid), None) => {
+                let aroot = alignment_path(&project, aid)?;
+                let a: AlignmentReceipt =
+                    read_json(&aroot.join("receipt.json"), ALIGNMENT_RECEIPT_LIMIT)?;
+                let q: GcpFile = read_json(&aroot.join("gcp.json"), 2 << 20)?;
+                if a.job_id != aid
+                    || a.model_sha256 != p.model_sha256
+                    || q.epsg != p.epsg
+                    || q.vertical_datum != p.vertical_datum
+                {
+                    return Err("PHOTO_MODEL_MISMATCH");
+                }
+                (a.sparse_id, Some(q), None)
+            }
+            (None, Some(oid)) => {
+                // The run must still be the one the dense job recorded.
+                let o = georef::optimized_run(&project, oid)?;
+                if p.georef_sha256.as_ref() != Some(&o.georef_sha256)
+                    || o.model_sha256 != p.model_sha256
+                    || o.epsg != p.epsg
+                    || o.vertical_datum != p.vertical_datum
+                {
+                    return Err("PHOTO_MODEL_MISMATCH");
+                }
+                (o.sparse_id, None, Some(o))
+            }
+            _ => return Err("INVALID_PHOTO_RECEIPT"),
+        };
+        let sparse = sparse_receipt(&project, sparse_id)?;
         let model_root = project
             .join("photogrammetry-reconstruction")
-            .join(a.sparse_id.to_string());
-        let aligned = qualify_gcp(&model_root, &sparse, &q, &job.cancel)?;
+            .join(sparse_id.to_string());
+        let aligned = match &gcp {
+            Some(q) => Some(qualify_gcp(&model_root, &sparse, q, &job.cancel)?),
+            None => None,
+        };
+        let views = match &run {
+            Some(o) => {
+                let (views, sha) = flight::text_views(&o.text, sparse.registered)
+                    .map_err(|_| "PHOTO_MODEL_REOPEN_FAILED")?;
+                // The ortho must use the cameras the dense cloud and DSM were made with.
+                if p.cameras_sha256.as_ref() != Some(&sha) {
+                    return Err("PHOTO_MODEL_MISMATCH");
+                }
+                views
+            }
+            None => Vec::new(),
+        };
+        let run_id = p.optimized_id.map(|v| v.to_string()).unwrap_or_default();
+        let georef = match (&aligned, &run, p.cloud_offset) {
+            (Some(a), None, None) => products::Georef::Gcp(a),
+            (None, Some(o), Some(offset)) => products::Georef::Optimized {
+                id: &run_id,
+                georef_sha256: &o.georef_sha256,
+                model_sha256: &o.model_sha256,
+                views: &views,
+                ground: &o.ground,
+                offset,
+                vertical_datum: &o.vertical_datum,
+            },
+            _ => return Err("INVALID_PHOTO_RECEIPT"),
+        };
         let base = project.join(RUNS);
         fs::create_dir_all(&base).map_err(|_| "STORAGE_UNAVAILABLE")?;
         if !fs::symlink_metadata(&base)
@@ -354,10 +404,10 @@ pub async fn desktop_photo_build_products(
         }
         let g = &p.grid;
         let request = products::Request {
-            aligned: &aligned,
+            georef,
             model_root: &model_root,
             registered: sparse.registered,
-            cloud: &root.join("worker/dense/fused.ply"),
+            cloud: &cloud_path(&root, &p),
             cloud_sha256: &p.cloud_sha256,
             cloud_bytes: p.cloud_bytes,
             points: p.points,
@@ -626,6 +676,7 @@ mod tests {
                 },
                 products,
                 contours_geojson: false,
+                optimized: None,
             },
         }
     }

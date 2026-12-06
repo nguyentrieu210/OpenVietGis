@@ -149,7 +149,7 @@ export default function LandingPage({account, preferences, onPreferences}: Props
               </figcaption>
             </figure>)}
           </div>
-          <p className="landing-section-note">Natural Earth · {t("Dữ liệu công khai · Ảnh chụp OpenVietGIS 30/11/2026 · API kiểm thử.", "Public data · OpenVietGIS captures, 30 Nov 2026 · test API.")} <a href={repository + "/blob/main/apps/frontend/public/brand/product/README.md"}>{t("Nguồn ảnh","Provenance")} <IconLaunch /></a></p>
+          <p className="landing-section-note">Natural Earth · {t("Dữ liệu công khai · Ảnh chụp OpenVietGIS 06/12/2026 · API kiểm thử.", "Public data · OpenVietGIS captures, 6 Dec 2026 · test API.")} <a href={repository + "/blob/main/apps/frontend/public/brand/product/README.md"}>{t("Nguồn ảnh","Provenance")} <IconLaunch /></a></p>
         </div>
       </section>
 

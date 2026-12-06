@@ -16,6 +16,9 @@ pub enum Error {
     Invalid,
     Limit,
     Cancelled,
+    SourceChanged,
+    SourceBusy,
+    NoCopyUnsupported,
     Timeout,
     Failed(u32),
     Io(std::io::Error),
@@ -88,7 +91,66 @@ pub fn sparse_candidate(
     limits: Limits,
     approved_manifest: &str,
     max_processes: u32,
+    cancelled: impl FnMut() -> bool,
+) -> Result<(), Error> {
+    sparse_candidate_profile(
+        root,
+        pack,
+        config,
+        limits,
+        approved_manifest,
+        max_processes,
+        None,
+        cancelled,
+        |_, _| {},
+    )
+}
+/// A verified read-only view lives outside the writable job root. The host
+/// keeps the source read leases and sandbox alive across all processing steps.
+#[cfg(windows)]
+pub(super) struct DirectInput<'a> {
+    pub images: &'a Path,
+    pub scratch_cap: u64,
+    pub view: &'a super::windows_input_view::ReadOnlyView,
+    pub sandbox: &'a super::windows_sandbox::Container,
+}
+#[cfg(not(windows))]
+pub(super) type DirectInput<'a> = &'a ();
+pub fn sparse_candidate_profile(
+    root: &Path,
+    pack: &ApprovedPack,
+    config: &colmap::Config,
+    limits: Limits,
+    approved_manifest: &str,
+    max_processes: u32,
+    profile: Option<&colmap::QualityProfile>,
+    cancelled: impl FnMut() -> bool,
+    progress: impl FnMut(u64, u64),
+) -> Result<(), Error> {
+    sparse_candidate_profile_inner(
+        root,
+        pack,
+        config,
+        limits,
+        approved_manifest,
+        max_processes,
+        profile,
+        None,
+        cancelled,
+        progress,
+    )
+}
+pub(super) fn sparse_candidate_profile_inner(
+    root: &Path,
+    pack: &ApprovedPack,
+    config: &colmap::Config,
+    limits: Limits,
+    approved_manifest: &str,
+    max_processes: u32,
+    profile: Option<&colmap::QualityProfile>,
+    direct: Option<&DirectInput<'_>>,
     mut cancelled: impl FnMut() -> bool,
+    mut progress: impl FnMut(u64, u64),
 ) -> Result<(), Error> {
     if config.device != Device::Cpu || config.gpu_index.is_some() {
         return Err(Error::Unsupported);
@@ -102,7 +164,14 @@ pub fn sparse_candidate(
     }
     #[cfg(not(windows))]
     {
-        let _ = (pack, approved_manifest, &mut cancelled);
+        let _ = (
+            pack,
+            approved_manifest,
+            profile,
+            direct,
+            &mut cancelled,
+            &mut progress,
+        );
         Err(Error::Unsupported)
     }
     #[cfg(windows)]
@@ -114,43 +183,69 @@ pub fn sparse_candidate(
         {
             return Err(Error::Invalid);
         }
-        for n in ["images", "sparse"] {
-            let m = fs::symlink_metadata(root.join(n))?;
-            if !m.file_type().is_dir() {
-                return Err(Error::Invalid);
-            }
-        }
+        plain_path(&root, &root.join("sparse"), true)?;
         if fs::read_dir(root.join("sparse"))?.next().is_some() {
             return Err(Error::Invalid);
         }
-        let hash = super::ingest::verify_staged(
-            &root,
-            config.image_count,
-            limits.input_bytes,
-            &mut cancelled,
-        )
-        .map_err(|_| Error::Invalid)?;
-        if hash != approved_manifest {
-            return Err(Error::Invalid);
-        }
-        let mut count = 0u32;
-        for e in fs::read_dir(root.join("images"))? {
-            let e = e?;
-            if !e.file_type()?.is_file() {
-                return Err(Error::Invalid);
+        let layout = if let Some(input) = direct {
+            input.view.check()?;
+            colmap::Layout::with_input_root(root.clone(), input.images.to_path_buf())
+                .map_err(|_| Error::Invalid)?
+        } else {
+            check_input(
+                &root,
+                config.image_count,
+                limits.input_bytes,
+                approved_manifest,
+                &mut cancelled,
+            )?;
+            colmap::Layout::from_host_root(root.clone()).map_err(|_| Error::Invalid)?
+        };
+        // The preselection list is generated only from verified, normalized image names.
+        // Keep the same geometric verification as the normal COLMAP matcher.
+        let preselected = if let Some(p) = profile {
+            use std::io::{Read, Write};
+            let mut gps = Vec::with_capacity(config.image_count as usize);
+            for i in 1..=config.image_count {
+                if cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                let path = layout.images().join(format!("image_{i:06}.jpg"));
+                let mut data = Vec::new();
+                fs::File::open(path)?.take(1 << 20).read_to_end(&mut data)?;
+                gps.push(
+                    super::exif::jpeg(&data, 1 << 20)
+                        .ok()
+                        .flatten()
+                        .and_then(|m| m.gps)
+                        .map(|g| (g.latitude, g.longitude)),
+                );
             }
-            count = count.checked_add(1).ok_or(Error::Limit)?;
-            if count > config.image_count {
-                return Err(Error::Invalid);
+            let ordered = matches!(config.pairing, colmap::Pairing::Sequential { .. });
+            if let Some(pairs) =
+                colmap::candidate_pairs(&gps, ordered, p).map_err(|_| Error::Invalid)?
+            {
+                let mut f = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(root.join("match-pairs.txt"))?;
+                for (i, j) in pairs {
+                    writeln!(f, "image_{:06}.jpg image_{:06}.jpg", i + 1, j + 1)?;
+                }
+                f.sync_all()?;
+                true
+            } else {
+                false
             }
-        }
-        if count != config.image_count {
-            return Err(Error::Invalid);
-        }
-        let layout = colmap::Layout::from_host_root(root.clone()).map_err(|_| Error::Invalid)?;
-        let plan = colmap::sparse_plan(&layout, config).map_err(|_| Error::Invalid)?;
+        } else {
+            false
+        };
+        let plan = colmap::sparse_plan_profile(&layout, config, profile, preselected)
+            .map_err(|_| Error::Invalid)?;
         let start = Instant::now();
-        for s in plan {
+        let total = plan.len() as u64;
+        for (index, s) in plan.into_iter().enumerate() {
+            progress(index as u64, total);
             let remaining = limits
                 .timeout
                 .checked_sub(start.elapsed())
@@ -165,9 +260,20 @@ pub fn sparse_candidate(
                 limits.address_space_bytes,
                 max_processes,
                 remaining,
+                direct.map_or(
+                    limits
+                        .input_bytes
+                        .saturating_add(profile.map_or(1 << 30, |p| p.scratch_extra)),
+                    |d| d.scratch_cap,
+                ),
+                direct.map(|d| d.sandbox),
                 &mut cancelled,
             )?;
         }
+        if let Some(input) = direct {
+            input.view.check()?;
+        }
+        progress(total, total);
         let found = fs::read_dir(root.join("sparse"))?
             .filter_map(Result::ok)
             .any(|e| {
@@ -487,6 +593,58 @@ pub fn prepare_ortho_candidate(
     max_processes: u32,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<PreparedCandidate, Error> {
+    prepare_ortho_candidate_profile(
+        root,
+        pack,
+        config,
+        limits,
+        approved_manifest,
+        model_index,
+        approved_sparse,
+        max_processes,
+        None,
+        cancel,
+    )
+}
+pub fn prepare_ortho_candidate_profile(
+    root: &Path,
+    pack: &ApprovedPack,
+    config: &colmap::Config,
+    limits: Limits,
+    approved_manifest: &str,
+    model_index: u32,
+    approved_sparse: &str,
+    max_processes: u32,
+    profile: Option<&colmap::QualityProfile>,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<PreparedCandidate, Error> {
+    prepare_ortho_candidate_inner(
+        root,
+        pack,
+        config,
+        limits,
+        approved_manifest,
+        model_index,
+        approved_sparse,
+        max_processes,
+        profile,
+        None,
+        cancel,
+    )
+}
+pub(super) fn prepare_ortho_candidate_inner(
+    root: &Path,
+    pack: &ApprovedPack,
+    config: &colmap::Config,
+    limits: Limits,
+    approved_manifest: &str,
+    model_index: u32,
+    approved_sparse: &str,
+    max_processes: u32,
+    profile: Option<&colmap::QualityProfile>,
+    direct: Option<&DirectInput<'_>>,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<PreparedCandidate, Error> {
     use std::sync::atomic::Ordering;
     if config.device != Device::Cpu || config.gpu_index.is_some() {
         return Err(Error::Unsupported);
@@ -505,7 +663,7 @@ pub fn prepare_ortho_candidate(
     }
     #[cfg(not(windows))]
     {
-        let _ = (pack, model_index);
+        let _ = (pack, model_index, profile, direct);
         Err(Error::Unsupported)
     }
     #[cfg(windows)]
@@ -527,19 +685,28 @@ pub fn prepare_ortho_candidate(
                 _ => return Err(Error::Invalid),
             }
         }
-        check_input(
-            &root,
-            config.image_count,
-            limits.input_bytes,
-            approved_manifest,
-            &mut cancelled,
-        )?;
+        if let Some(input) = direct {
+            input.view.check()?;
+        } else {
+            check_input(
+                &root,
+                config.image_count,
+                limits.input_bytes,
+                approved_manifest,
+                &mut cancelled,
+            )?;
+        }
         if sparse_model_fingerprint(&root, model_index, limits.max_file_bytes, &mut cancelled)?
             != approved_sparse
         {
             return Err(Error::Invalid);
         }
-        let layout = colmap::Layout::from_host_root(root.clone()).map_err(|_| Error::Invalid)?;
+        let layout = if let Some(input) = direct {
+            colmap::Layout::with_input_root(root.clone(), input.images.to_path_buf())
+                .map_err(|_| Error::Invalid)?
+        } else {
+            colmap::Layout::from_host_root(root.clone()).map_err(|_| Error::Invalid)?
+        };
         let plan =
             colmap::ortho_prepare_plan(&layout, config, model_index).map_err(|_| Error::Invalid)?;
         fs::create_dir(root.join("dense"))?;
@@ -557,17 +724,28 @@ pub fn prepare_ortho_candidate(
                 limits.address_space_bytes,
                 max_processes,
                 remaining,
+                direct.map_or(
+                    limits
+                        .input_bytes
+                        .saturating_add(profile.map_or(1 << 30, |p| p.scratch_extra)),
+                    |d| d.scratch_cap,
+                ),
+                direct.map(|d| d.sandbox),
                 &mut cancelled,
             )?;
         }
         let model = validate_prepared_output(&root, config.image_count, limits, &mut cancelled)?;
-        check_input(
-            &root,
-            config.image_count,
-            limits.input_bytes,
-            approved_manifest,
-            &mut cancelled,
-        )?;
+        if let Some(input) = direct {
+            input.view.check()?;
+        } else {
+            check_input(
+                &root,
+                config.image_count,
+                limits.input_bytes,
+                approved_manifest,
+                &mut cancelled,
+            )?;
+        }
         if sparse_model_fingerprint(&root, model_index, limits.max_file_bytes, &mut cancelled)?
             != approved_sparse
         {
@@ -633,6 +811,8 @@ fn run_step(
     memory: u64,
     max_processes: u32,
     timeout: std::time::Duration,
+    scratch_cap: u64,
+    sandbox: Option<&super::windows_sandbox::Container>,
     cancelled: &mut impl FnMut() -> bool,
 ) -> Result<(), Error> {
     run_step_inner(
@@ -645,6 +825,8 @@ fn run_step(
         None,
         None,
         None,
+        Some(scratch_cap),
+        sandbox,
         cancelled,
     )
 }
@@ -675,6 +857,8 @@ pub(super) fn run_cuda_step(
         max_processes,
         timeout,
         Some(gpu_uuid),
+        None,
+        None,
         None,
         None,
         cancelled,
@@ -739,6 +923,8 @@ pub(super) fn run_pdal_pipeline(
         limits.timeout,
         None,
         Some(&runtime),
+        None,
+        None,
         None,
         cancelled,
     )
@@ -920,6 +1106,8 @@ pub(super) fn run_gdal(
         None,
         Some(&runtime),
         capture.as_deref(),
+        None,
+        None,
         cancelled,
     )
 }
@@ -935,6 +1123,8 @@ fn run_step_inner(
     gpu_uuid: Option<&str>,
     pdal_runtime: Option<&Path>,
     capture: Option<&Path>,
+    cpu_scratch_cap: Option<u64>,
+    existing_sandbox: Option<&super::windows_sandbox::Container>,
     cancelled: &mut impl FnMut() -> bool,
 ) -> Result<(), Error> {
     use std::{
@@ -960,8 +1150,8 @@ fn run_step_inner(
                 TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NO_WINDOW,
                 CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
                 LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
-                PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-                STARTUPINFOW,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+                STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
             },
         },
     };
@@ -1011,6 +1201,17 @@ fn run_step_inner(
     let temp = root.join("worker-temp");
     std::fs::create_dir_all(&temp)?;
     plain_path(root, &temp, true)?;
+    let owned_isolation = if let Some(cap) = cpu_scratch_cap {
+        super::windows_sandbox::check_scratch(root, cap)?;
+        if existing_sandbox.is_none() {
+            Some(super::windows_sandbox::Container::new(root, binary)?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let isolation = existing_sandbox.or(owned_isolation.as_ref());
     let mut env = Vec::<u16>::new();
     let mut variables = Vec::new();
     if let Some(gpu) = gpu_uuid {
@@ -1063,6 +1264,26 @@ fn run_step_inner(
             ("APPDATA", temp.as_os_str().to_owned()),
             ("LOCALAPPDATA", temp.as_os_str().to_owned()),
             ("PROJ_USER_WRITABLE_DIRECTORY", temp.as_os_str().to_owned()),
+        ]);
+    }
+    // Windows 10 AppContainer launch needs a complete minimal environment.
+    // Do not inherit user credentials, arbitrary PATH or developer settings.
+    if cpu_scratch_cap.is_some() {
+        let path = std::env::join_paths([
+            binary.parent().ok_or(Error::Invalid)?.to_path_buf(),
+            system_path.join("System32"),
+        ])
+        .map_err(|_| Error::Invalid)?;
+        variables.extend([
+            ("USERPROFILE", temp.as_os_str().to_owned()),
+            ("LOCALAPPDATA", temp.as_os_str().to_owned()),
+            ("APPDATA", temp.as_os_str().to_owned()),
+            ("HOME", temp.as_os_str().to_owned()),
+            ("PATH", path),
+            (
+                "SystemDrive",
+                std::env::var_os("SystemDrive").ok_or(Error::Invalid)?,
+            ),
         ]);
     }
     variables.extend([
@@ -1181,6 +1402,39 @@ fn run_step_inner(
             startup.StartupInfo.hStdError = handles[2];
             flags |= EXTENDED_STARTUPINFO_PRESENT;
         }
+        // No unrestricted fallback if sandbox setup or token verification fails.
+        let security = isolation.map(|v| v.capabilities());
+        if let Some(security) = security.as_ref() {
+            if capture.is_some() {
+                return Err(Error::Invalid);
+            }
+            let mut size = 0usize;
+            InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size);
+            if size == 0 || size > 65536 {
+                return Err(err());
+            }
+            attr_storage.resize(size.div_ceil(std::mem::size_of::<usize>()), 0);
+            let list = attr_storage.as_mut_ptr().cast();
+            if InitializeProcThreadAttributeList(list, 1, 0, &mut size) == 0 {
+                return Err(err());
+            }
+            attribute.0 = list;
+            if UpdateProcThreadAttribute(
+                list,
+                0,
+                PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
+                (security as *const _ as *mut core::ffi::c_void).cast(),
+                std::mem::size_of_val(security),
+                null_mut(),
+                null_mut(),
+            ) == 0
+            {
+                return Err(err());
+            }
+            startup.lpAttributeList = list;
+            startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+            flags |= EXTENDED_STARTUPINFO_PRESENT;
+        }
         let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
         if CreateProcessW(
             executable.as_ptr(),
@@ -1207,13 +1461,31 @@ fn run_step_inner(
             WaitForSingleObject(process.0, 5000);
             return Err(e);
         }
+        if let Some(isolation) = isolation {
+            if let Err(error) = isolation.verify_process(process.0) {
+                TerminateJobObject(job.0, 1);
+                WaitForSingleObject(process.0, 5000);
+                return Err(error);
+            }
+        }
         if ResumeThread(thread.0) == u32::MAX {
             let e = err();
             TerminateJobObject(job.0, 1);
             return Err(e);
         }
         let started = Instant::now();
+        let mut last_budget_check = started;
         loop {
+            if let Some(cap) = cpu_scratch_cap {
+                if last_budget_check.elapsed().as_millis() >= 500 {
+                    if let Err(e) = super::windows_sandbox::check_scratch(root, cap) {
+                        TerminateJobObject(job.0, 1);
+                        WaitForSingleObject(process.0, 5000);
+                        return Err(e);
+                    }
+                    last_budget_check = Instant::now();
+                }
+            }
             if capture.is_some_and(|p| {
                 [p.to_owned(), p.with_extension("stderr.log")]
                     .iter()
@@ -1240,6 +1512,9 @@ fn run_step_inner(
                         return Err(err());
                     }
                     return if code == 0 {
+                        if let Some(cap) = cpu_scratch_cap {
+                            super::windows_sandbox::check_scratch(root, cap)?;
+                        }
                         Ok(())
                     } else {
                         Err(Error::Failed(code))

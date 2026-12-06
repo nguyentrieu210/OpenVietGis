@@ -37,10 +37,10 @@ export OPENVIETGIS_API_PUBLIC_BASE_URL=http://127.0.0.1:5173
 pnpm dev:api
 ```
 
-In a second terminal:
+In a second terminal (`pnpm dev:web` defaults to port `8080`, so pass `-- --port 5173` when using the stock Rauthy bootstrap callback `http://127.0.0.1:5173/api/v1/auth/callback/rauthy`):
 
 ```bash
-pnpm dev:web
+pnpm --filter @openvietgis/frontend dev -- --port 5173
 curl -fsS http://127.0.0.1:8000/api/v1/health/ready
 ```
 

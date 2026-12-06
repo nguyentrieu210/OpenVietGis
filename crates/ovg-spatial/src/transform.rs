@@ -399,6 +399,36 @@ fn kruger_constants() -> (f64, [f64; 4], [f64; 4], [f64; 4]) {
     (a_rect, alpha, beta, delta)
 }
 
+/// Mathematical WGS84 -> standard UTM conversion for local GPS previews.
+/// No survey datum/accuracy qualification is implied. Refuse points outside the zone.
+pub fn project_wgs84_utm(epsg: u16, geog: Coord2D) -> Result<Coord2D, AppError> {
+    let (zone, south) = match epsg {
+        32601..=32660 => (epsg - 32600, false),
+        32701..=32760 => (epsg - 32700, true),
+        _ => return Err(AppError::unsupported_crs(u32::from(epsg))),
+    };
+    let center = f64::from(zone) * 6. - 183.;
+    if !geog.x.is_finite()
+        || !geog.y.is_finite()
+        || !(-80. ..=84.).contains(&geog.y)
+        || (geog.x - center).abs() > 3.01
+        || (south && geog.y > 0.)
+        || (!south && geog.y < 0.)
+    {
+        return Err(AppError::transformation_out_of_area(
+            "GPS preview lies outside the selected WGS84 UTM zone.",
+        ));
+    }
+    tmerc_forward(
+        geog,
+        center,
+        0.9996,
+        500000.,
+        if south { 10000000. } else { 0. },
+        0.,
+    )
+}
+
 fn tmerc_forward(
     geog: Coord2D,
     central_meridian_deg: f64,

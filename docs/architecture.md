@@ -11,13 +11,13 @@ move implementation only with its imports, tests, assets and build references up
 
 | Directory | Ownership |
 | --- | --- |
-| `apps/web-next/` | Sole React frontend for Web and Desktop; application composition and browser adapters. |
+| `apps/frontend/` | Sole React frontend for Web and Desktop; application composition and browser adapters (unified from `apps/web-next/` under SPEC 084). |
 | `apps/desktop/` | Native Tauri host, IPC and managed desktop host; no second frontend. |
 | `apps/mobile-flutter/` | Flutter application composition and device adapters. |
 | `apps/api-rust/`, `apps/mcp-rust/` | Rust HTTP and MCP application entry points. |
 | `apps/api/` | SQL schema history under `migrations/sql`, applied by `ovg-migrate`. |
 | `apps/mcp/` | Non-Python MCP assets only (partner plugin and browser smoke scripts); the server is `apps/mcp-rust`. |
-| `crates/` | Reusable Rust platform engines, storage, sync, processing, native adapters and FFI. |
+| `crates/` | Reusable Rust platform engines, storage, sync, processing, multi-format I/O (`ovg-formats`), terrain (`ovg-terrain`), native adapters and FFI. |
 | `packages/design-tokens/` | Canonical design definitions and generated platform tokens. |
 | `packages/ui-react/`, `packages/ui-flutter/` | Platform-specific component implementations sharing the design standard. |
 | `packages/spatial-workspace/` | Reusable spatial workspace and renderer contracts. |
@@ -25,9 +25,9 @@ move implementation only with its imports, tests, assets and build references up
 | `modules/` | Vertical business modules; depend on public platform interfaces. |
 | `providers/`, `integrations/` | Replaceable processing providers and external product connectors. |
 | `infra/`, `tools/` | Deployment definitions and development/build tooling, not canonical engine source. |
-| `tests/`, `fixtures/`, `docs/`, `specs/` | Cross-platform evidence, test data, documentation and requirements. |
+| `tests/`, `fixtures/`, `docs/`, `specs/` | Cross-platform evidence, test data, documentation and active specifications (`084–099`, indexed in `specs/README.md`). |
 
-Within `apps/web-next/src/`, group cohesive features with their adapters and local tests.
+Within `apps/frontend/src/`, group cohesive features with their adapters and local tests.
 The geometry measurement family now resides in `geometry/` (including its worker and
 WASM artifact); the Rust kernel source resides in `crates/ovg-spatial/wasm/` and the
 existing reproducible build entry point remains in `tools/geometry-wasm/`.
@@ -113,17 +113,9 @@ remain available; the retired sample data is not a product domain or a migration
 
 ## Core boundary standardization (Spec 033)
 
-The canonical frontend is web-next. The former parallel apps/web implementation
-has been retired; application-specific workbench code remains in web-next while
-reusable snap, CRS/session and engine contracts live in spatial-workspace or
-client-sdk. Shared browser calculations do not replace authoritative backend
-CRS/geometry validation.
+The canonical frontend is `apps/frontend/`. The former parallel `apps/web/` and `apps/web-next/` paths have been consolidated; application-specific workbench code remains in `apps/frontend/` while reusable snap, CRS/session and engine contracts live in `spatial-workspace` or `client-sdk`. Shared browser calculations do not replace authoritative backend CRS/geometry validation.
 
-Official module discovery is an adapter responsibility: HTTP router discovery
-lives under adapters/http/official_modules.py, and generic browser discovery
-lives in the respective extension registry. Domain code must not import
-transport or persistence frameworks. Reusable frontend runtime packages cannot
-depend on application internals; test fixtures may exercise applications.
+Official module discovery is an adapter responsibility: Rust module registration lives under `crates/ovg-module-sdk` and `apps/api-rust/src/state.rs`, and generic browser discovery lives in the respective extension registry. Domain code must not import transport or persistence frameworks. Reusable frontend runtime packages cannot depend on application internals; test fixtures may exercise applications.
 These constraints are checked by `ovg-ops check-architecture` as part of the
 existing CI architecture gate. The static check is not a substitute for
 security review or real runtime acceptance.

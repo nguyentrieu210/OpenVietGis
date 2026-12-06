@@ -1,16 +1,38 @@
-> **2026-12-02 active SPEC baseline:** [084 — Unified Frontend](specs/084-product-architecture/spec.md) and [085 — Unified Rust Backend & Identity/Kanidm](specs/085-native-identity-kanidm/spec.md). Older roadmap details below are historical and linked to immutable Git revisions for traceability, not active SPECs or evidence of release acceptance.
+> **2026-12-06 active `main` baseline (SPEC 084–099 + Open Core AGPL-3.0):** All 16 active specifications ([`specs/README.md`](specs/README.md)) are now source-integrated on `main`, and the project operates under the **AGPL-3.0-or-later Core + Open Core Enterprise modules + Dual-Licensing** model ([`LICENSING.md`](LICENSING.md) · [`CLA.md`](CLA.md)). Older R001–R015 roadmap details below are historical traceability records linked to immutable Git revisions, not release certification.
 
 # OpenVietGIS — Roadmap tổng thể
 
-**Baseline**: 2026-11-18
+**Baseline hiện tại:** 2026-12-06 (sau khi gộp xong đợt SPEC 084–099)
 
-**Định hướng**: [Product](docs/product.md)
+**Định hướng:** [Product](docs/product.md) · **Giấy phép & Open Core:** [LICENSING.md](LICENSING.md)
 
-**Nguyên tắc**: [Constitution](.specify/memory/constitution.md) · [ADR index](docs/adr/README.md)
+**Nguyên tắc:** [Constitution](.specify/memory/constitution.md) · [ADR index](docs/adr/README.md) · **Danh mục SPEC:** [specs/README.md](specs/README.md)
 
-**Cách lập**: [Spec Kit — spec of specs](https://github.com/github/spec-kit/blob/main/docs/how-to/spec-of-specs.md)
+## Trạng thái `main` hiện tại (2026-12-06) & Lộ trình v1.0
 
-## Mục tiêu phát hành duy nhất: v1.0
+| Nhóm SPEC | Năng lực đã tích hợp trên `main` | Ghi chú hiện trạng thực tế (không nói quá) |
+| --- | --- | --- |
+| **084 + 085** | 1 Frontend thống nhất (`apps/frontend`), Backend 100% Rust (`apps/api-rust` + `crates/`), Rauthy OIDC | 4 cờ server (`desktop-auth`, `mobile-auth`, `spec085-rebase`, `e11-candidate`) đang tắt mặc định trong `Dockerfile.api-rust`; `mlt-tiles-candidate` giữ tắt trên Rust 1.89 (dùng MVT). |
+| **086 + 089 + 092 + 095** *(Nhóm A)* | VN-2000 đầu-cuối, **31 thuật toán Vector**, Domains/Subtypes/Attribute Rules, Expression Engine, Field Calculator | Web (PostGIS) bật đủ 31/31; **Desktop cục bộ hiện bật 7/31** (`Buffer`, `Clip`, `Dissolve`, `Difference`, `Intersection`, `Union`, `SpatialJoin`), 23 thuật toán mới chờ nối tham số IPC sang `ovg-mobile-engine::analysis`. |
+| **087 + 088 + 090 + `#189`** *(Nhóm B)* | Raster/Terrain (`ovg-terrain`, `ovg-raster-worker`), Desktop GIS parity, OGC API Features / WFS 2.0 / WMS 1.3.0, Managed QGIS Sync | Token OGC gửi qua HTTP header. Đồng bộ QGIS cần tiếp tục QA trên dữ liệu thật cỡ lớn. |
+| **091 + 093 + 094** *(Nhóm C)* | Đa định dạng `ovg-formats` (SHP/GPKG/GeoJSON/KML/CSV/FlatGeobuf/GeoParquet/DXF), Cartography PDF/symbols, Point-Cloud 3D analytics | DXF chuyên sâu giao `OpenVietCAD` lo; OpenVietGIS chỉ giữ cầu nối georef và trao đổi DXF R2010 cơ bản. |
+| **096 + 097 + 098 + 099** *(Nhóm D)* | Georef UAV khảo sát, COG DSM/DTM/ortho, đồng mức, LAS 1.4/LAZ/PLY, Mesh 3D có texture (OBJ/GLB/3D Tiles), Báo cáo PDF/JSON kiểu Metashape | COLMAP chạy trên **Linux GPU NVIDIA** (dense CUDA) và **Windows CPU** (căn chỉnh và bình đồ xem trước, bật bằng feature `photo-windows-cpu-preview`, `#219`; chưa bật trong bản phát hành). SPEC 100 đã nối `georef.json` vào báo cáo (`#209`) và sản phẩm (`#211`, `#212`, `#214`, `#217`, `#218`). Dense từ kết quả tối ưu camera hiện chỉ nhận camera PINHOLE và CRS UTM, nên sản phẩm VN-2000 từ đường này còn chờ. |
+
+### Kế hoạch khóa phạm vi & hoàn thiện v1.0 (từ 2026-12-06)
+
+Sau khi hoàn tất PR nối `georef.json` (SPEC 100), **khóa cứng phạm vi tính năng** (không đẻ thêm SPEC mới) và triển khai tuần tự 5 pha:
+
+1. **Pha 0 — Khép kín tích hợp & dọn bàn:** Hoàn tất `#208` (cache CI Desktop) & `#209` (nối `georef.json` SPEC 100), xử lý phương án hỗ trợ Windows Photogrammetry nếu cần, và khóa phạm vi tính năng.
+   - **Xong ngày 2026-12-06:** `#208`, `#209`; SPEC 100 lát 2 (`#211`, `#212`, `#214`, `#217`, `#218`); Windows Photogrammetry CPU chuyển từ `#186` sang `#219`. `#185` và `#178` đã đóng.
+   - **Khóa phạm vi tính năng từ ngày 2026-12-06:** không mở SPEC mới; DXF chuyên sâu giao `OpenVietCAD`. Việc còn lại chỉ là bật, sửa và nghiệm thu phần đã có (Pha 1–5).
+2. **Pha 1 — Mở khóa phần code đã có sẵn:** Bật & nghiệm thu `desktop-auth-candidate` + `mobile-auth-candidate` trong `Dockerfile.api-rust` (test Rauthy PKCE/refresh/revoke); nối `parameters` IPC trên Desktop sang `ovg-mobile-engine::analysis` để bật nốt 23 thuật toán local; kiểm tra và bật `spec085-rebase-candidate`.
+3. **Pha 2 — Tinh gọn Frontend (1 agent duy nhất):** Rà UX nối đầu-cuối SPEC 084–099 trên `apps/frontend`, xử lý responsive, ẩn/nhóm bớt menu theo vai trò, cập nhật ảnh chụp thực tế mới trong `apps/frontend/public/brand/product/`.
+4. **Pha 3 — Cứng hóa Backend & Chống nghẽn tải:** Tách DB transaction khỏi Rayon execution trong `apps/api-rust/src/processing.rs`; gom kết nối PostgreSQL `LISTEN` qua `AppState.broadcaster`; dọn `.unwrap()` trên request path; thêm timeout/rate-limit; chuyển `chrono` -> `time` trước hạn `2027-01-31` trong `deny.toml`.
+5. **Pha 4 & 5 — QA Dữ liệu thật & Đóng gói v1.0:** Kiểm thử tải trên bộ dữ liệu VN-2000 thật (50k–200k thửa, ảnh UAV thật, kết nối QGIS thật), ký số bộ cài Desktop/Mobile, hoàn thiện gói cài đặt self-host Docker Production + Commercial License / Enterprise modules ([LICENSING.md](LICENSING.md)).
+
+---
+
+## Mục tiêu phát hành duy nhất: v1.0 (Lịch sử đối chiếu)
 
 [SPEC 083 — Component chung, lõi Rust và chức năng theo nền tảng](https://github.com/nguyentrieu210/OpenVietGis/blob/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/083-shared-platform/spec.md) đối chiếu R004, R006 và R008–R015 trên Web, Studio và Mobile. Đang triển khai; phụ thuộc hợp đồng engine 064 và các cổng nền tảng 070, 073–077, 080–082.
 
