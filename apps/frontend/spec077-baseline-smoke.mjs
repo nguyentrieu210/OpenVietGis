@@ -190,15 +190,15 @@ try{
  }
  await command("NEWLAYER");
  const d=page.getByRole("dialog",{name:"Tạo lớp rỗng"});await d.waitFor();
- await d.getByLabel("Tên layer").fill("Test focus");
+ await d.getByLabel("Tên lớp").fill("Test focus");
  await page.keyboard.press("Tab");
  assert.ok(await d.evaluate(el=>el.contains(document.activeElement)));
  await page.keyboard.press("Escape");await d.waitFor({state:"detached"});
  await command("NEWLAYER");await d.waitFor();
- await d.getByLabel("Tên layer").fill("Tuyến kiểm thử");await d.getByLabel("Hình học").selectOption("LineString");
+ await d.getByLabel("Tên lớp").fill("Tuyến kiểm thử");await d.getByLabel("Hình học").selectOption("LineString");
  await d.getByRole("button",{name:"＋ Thêm trường"}).click();
  await d.getByLabel("Mã trường").fill("fld_name");await d.getByLabel("Tên trường").fill("Tên");
- await d.getByRole("button",{name:"Tạo layer",exact:true}).click();await d.waitFor({state:"detached"});
+ await d.getByRole("button",{name:"Tạo lớp",exact:true}).click();await d.waitFor({state:"detached"});
  assert.equal(manual.geometry_family,"LineString");assert.deepEqual(errors,[]);
  console.log("PASS modal keyboard focus, Escape, reopen, create layer submit");
  // 2cf9370e removed the classic layout: an old ?dockview=0 link must still open the one Dockview Workbench.

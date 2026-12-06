@@ -797,7 +797,7 @@ try{
   await page.keyboard.press("Escape");await page.locator(".core-sketch").waitFor({state:"detached"});
   await focusCommandLine();await command.fill("NEWLAYER");await command.press("Enter");
   const createLayer=page.getByRole("dialog",{name:"Tạo lớp rỗng",exact:true});await createLayer.waitFor();
-  await createLayer.getByLabel("Tên layer").fill("Không lưu");await page.keyboard.press("Escape");
+  await createLayer.getByLabel("Tên lớp").fill("Không lưu");await page.keyboard.press("Escape");
   await createLayer.waitFor({state:"detached"});
   console.log("PASS old measurement command with arguments and layer creation form");
 
