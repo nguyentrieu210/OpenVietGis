@@ -216,11 +216,11 @@ impl NoticeHub {
             return Ok(ChangeListener { notices, channel });
         }
         if hub.failed_at.is_some_and(|at| at.elapsed() < RETRY_AFTER) {
-            return Err(unavailable());
+            return Err(listener_lost());
         }
         let started = tokio::time::timeout(START_TIMEOUT, start(pool))
             .await
-            .unwrap_or_else(|_| Err(unavailable()));
+            .unwrap_or_else(|_| Err(listener_lost()));
         let started = match started {
             Ok(started) => started,
             Err(error) => {
@@ -313,13 +313,13 @@ impl ChangeListener {
                     return Ok(payload.to_string())
                 }
                 Ok(_) => {}
-                Err(_) => return Err(unavailable()),
+                Err(_) => return Err(listener_lost()),
             }
         }
     }
 }
 
-fn unavailable() -> AppError {
+fn listener_lost() -> AppError {
     AppError::service_unavailable("LISTENER_UNAVAILABLE", "listener connection lost")
 }
 
