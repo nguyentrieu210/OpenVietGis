@@ -12,7 +12,11 @@ both call it. No GDAL is required on either host for the formats below.
    current sandboxed inspection. KML, KMZ, CSV with a WKT column, FlatGeobuf and GeoParquet are
    converted to a WGS84 GeoJSON FeatureCollection inside the same resource-limited child process,
    then follow the existing GeoJSON inspection, review and confirm steps. A file that declares
-   another CRS, or holds records without a usable geometry, is refused with a clear message.
+   another CRS, a CRS without a recognised EPSG code, or no CRS, or holds records without a
+   usable geometry, is refused with a clear message. KML and GeoParquet without a `crs` key are
+   WGS 84 by specification. CSV has no CRS and the upload carries no CRS choice, so it is accepted
+   only when every coordinate is a longitude/latitude. The conversion runs after the request's
+   transaction ends; the asset is written in a re-authorized one.
 2. **Web export:** whole layers export through the integration hub as FlatGeobuf (native EPSG)
    or GeoParquet (EPSG:4326, from 4326 or 3857 layers only);
    selected or in-view features export in the browser as KMZ (KML zipped as `doc.kml`).
@@ -37,11 +41,16 @@ both call it. No GDAL is required on either host for the formats below.
   (`wkt`, `geometry`, `geom`, `the_geom`, `wkt_geom`, `shape`) or X/Y columns
   (`x/y`, `lon/lat`, `lng/lat`, `longitude/latitude`); other cells stay text.
 - FR-006 FlatGeobuf read/write with the header CRS; GeoParquet read/write with WKB geometry and
-  `geo` metadata (CRS84 or an EPSG `id`).
+  `geo` metadata (CRS84 or an EPSG `id`). Every Parquet page header is read and charged against
+  the host's decode budget before any page is decoded; GZIP and LZ4 (Hadoop) pages are refused
+  because their decoders grow past the declared size.
 - FR-007 Desktop CSV export writes a `WKT` column; DXF export reuses the R2010 template writer.
 - FR-008 Untrusted input: input size, feature count, archive entries and expanded bytes are bounded;
   path traversal, symlinks, encrypted entries and duplicates in archives are refused; malformed
-  input returns an error, never a panic, in both hosts.
+  input returns an error, never a panic, in both hosts. Archive and Parquet limits come from the
+  host profile (Web: 64 entries, 50 MiB). An empty geometry (null shape, empty cell, placemark
+  without geometry) is counted and skipped; a present but malformed one fails the whole import
+  with its record index.
 - FR-009 Web conversion runs only in the sandboxed inspector child (CPU, memory, file-size limits).
 
 ## Success criteria

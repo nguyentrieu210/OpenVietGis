@@ -29,6 +29,8 @@ pub struct Error {
     pub message: &'static str,
     /// Size or count limit rather than malformed content.
     pub limit: bool,
+    /// Zero-based index of the record that failed, in file order.
+    pub record: Option<usize>,
 }
 impl Error {
     pub const fn invalid(code: &'static str, message: &'static str) -> Self {
@@ -36,6 +38,7 @@ impl Error {
             code,
             message,
             limit: false,
+            record: None,
         }
     }
     pub const fn limit(code: &'static str, message: &'static str) -> Self {
@@ -43,17 +46,50 @@ impl Error {
             code,
             message,
             limit: true,
+            record: None,
+        }
+    }
+    pub(crate) const fn at(self, record: usize) -> Self {
+        Self {
+            record: Some(record),
+            ..self
         }
     }
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", self.code, self.message)
+        write!(f, "{}: {}", self.code, self.message)?;
+        match self.record {
+            Some(i) => write!(f, " (record index {i})"),
+            None => Ok(()),
+        }
     }
 }
 impl std::error::Error for Error {}
 
 pub(crate) const TOO_MANY: Error = Error::limit("FEATURE_LIMIT", "File has too many features.");
+/// Present but malformed geometry; readers attach the record index.
+pub(crate) const BAD_GEOMETRY: Error =
+    Error::invalid("INVALID_GEOMETRY", "A record has malformed geometry.");
+
+/// Expansion bounds of one [`read`]; each host passes the profile it enforces.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// Members of a Shapefile ZIP or KMZ archive.
+    pub archive_entries: usize,
+    /// Bytes an archive may expand to.
+    pub archive_bytes: usize,
+    /// Bytes GeoParquet page headers may make the decoder allocate.
+    pub parquet_bytes: usize,
+}
+impl Limits {
+    /// In-process Desktop reads.
+    pub const DESKTOP: Self = Self {
+        archive_entries: 1024,
+        archive_bytes: MAX_INPUT_BYTES,
+        parquet_bytes: 1024 * 1024 * 1024,
+    };
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Feature {
@@ -72,7 +108,8 @@ pub struct Dataset {
     pub features: Vec<Feature>,
     /// EPSG code declared by the file, when it declares one.
     pub epsg: Option<i32>,
-    /// Records without a usable geometry (empty CSV cells, KML placemarks without geometry).
+    /// Records with an empty geometry (null shapes, empty CSV cells, KML placemarks without
+    /// geometry). Malformed geometry fails the read instead.
     pub skipped: usize,
 }
 impl Dataset {
@@ -155,7 +192,12 @@ impl Format {
 }
 
 /// Decode one file. `encoding` applies to Shapefile DBF text without a `.cpg`.
-pub fn read(format: Format, bytes: &[u8], encoding: Option<&str>) -> Result<Dataset, Error> {
+pub fn read(
+    format: Format,
+    bytes: &[u8],
+    encoding: Option<&str>,
+    limits: Limits,
+) -> Result<Dataset, Error> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(Error::limit(
             "FILE_TOO_LARGE",
@@ -163,19 +205,20 @@ pub fn read(format: Format, bytes: &[u8], encoding: Option<&str>) -> Result<Data
         ));
     }
     guard(|| match format {
-        Format::ShapefileZip => shp::read_zip(bytes, encoding),
+        Format::ShapefileZip => shp::read_zip(bytes, encoding, limits),
         Format::Kml => kml::read(bytes),
-        Format::Kmz => kml::read_kmz(bytes),
+        Format::Kmz => kml::read_kmz(bytes, limits),
         Format::Csv => csvwkt::read(bytes),
         Format::FlatGeobuf => fgb::read(bytes),
         #[cfg(feature = "geoparquet")]
-        Format::GeoParquet => geoparquet::read(bytes),
+        Format::GeoParquet => geoparquet::read(bytes, limits.parquet_bytes),
         #[cfg(not(feature = "geoparquet"))]
         Format::GeoParquet => Err(UNSUPPORTED),
     })
 }
 
-/// Read a local file. A `.shp` path also reads its `.shx`, `.dbf`, `.prj` and `.cpg` siblings.
+/// Read a local file with the Desktop limits. A `.shp` path also reads its `.shx`, `.dbf`,
+/// `.prj` and `.cpg` siblings.
 pub fn read_path(path: &Path, encoding: Option<&str>) -> Result<Dataset, Error> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     if ext.eq_ignore_ascii_case("shp") {
@@ -198,7 +241,12 @@ pub fn read_path(path: &Path, encoding: Option<&str>) -> Result<Dataset, Error> 
         "UNSUPPORTED_FORMAT",
         "Unsupported file type.",
     ))?;
-    read(format, &read_file(path, MAX_INPUT_BYTES)?, encoding)
+    read(
+        format,
+        &read_file(path, MAX_INPUT_BYTES)?,
+        encoding,
+        Limits::DESKTOP,
+    )
 }
 
 fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>, Error> {
@@ -373,7 +421,7 @@ mod tests {
             Format::GeoParquet,
         ] {
             let bytes = write(format, "Lớp thử", &features, 4326).unwrap();
-            let back = read(format, &bytes, None).unwrap();
+            let back = read(format, &bytes, None, Limits::DESKTOP).unwrap();
             assert_eq!(back.features.len(), 2, "{format:?}");
             for a in &features {
                 // The FlatGeobuf spatial index sorts features along a Hilbert curve.
@@ -398,9 +446,41 @@ mod tests {
         );
         let fgb = write(Format::FlatGeobuf, "a", &f, 5899).unwrap();
         assert_eq!(
-            read(Format::FlatGeobuf, &fgb, None).unwrap().epsg,
+            read(Format::FlatGeobuf, &fgb, None, Limits::DESKTOP)
+                .unwrap()
+                .epsg,
             Some(5899)
         );
+    }
+
+    #[test]
+    fn malformed_geometry_fails_the_read_with_its_record() {
+        let ring = |r: Vec<[f64; 2]>| Geometry::Polygon(vec![r]);
+        let f = |geometry| Feature {
+            geometry,
+            properties: Map::new(),
+        };
+        // The second polygon's ring has three vertices: present but not a valid ring.
+        let features = [
+            f(ring(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]])),
+            f(ring(vec![[0.0, 0.0], [1.0, 0.0], [0.0, 0.0]])),
+        ];
+        for format in [
+            Format::Csv,
+            Format::Kml,
+            Format::ShapefileZip,
+            Format::FlatGeobuf,
+            #[cfg(feature = "geoparquet")]
+            Format::GeoParquet,
+        ] {
+            let bytes = write(format, "a", &features, 4326).unwrap();
+            let err = read(format, &bytes, None, Limits::DESKTOP).unwrap_err();
+            // The FlatGeobuf spatial index may reorder features.
+            if format != Format::FlatGeobuf {
+                assert_eq!(err.record, Some(1), "{format:?} {err}");
+            }
+            assert!(err.record.is_some(), "{format:?} {err}");
+        }
     }
 
     #[test]
@@ -416,7 +496,7 @@ mod tests {
             let bytes = write(format, "a", &f, 4326).unwrap();
             for cut in [0, 7, bytes.len() / 2, bytes.len() - 1] {
                 assert!(
-                    read(format, &bytes[..cut], None).is_err(),
+                    read(format, &bytes[..cut], None, Limits::DESKTOP).is_err(),
                     "{format:?} {cut}"
                 );
             }

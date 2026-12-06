@@ -94,6 +94,15 @@ impl Export {
     }
     /// Mapped attributes plus the feature ID, so files can be matched back to the layer.
     fn table(&self) -> Result<Vec<ovg_formats::Feature>, WorkerError> {
+        if self
+            .field_mappings
+            .iter()
+            .any(|m| m.output_name == "ovg_feature_id")
+        {
+            return Err(invalid(
+                "Output field name ovg_feature_id is reserved for the feature ID.",
+            ));
+        }
         self.features
             .iter()
             .map(|f| {
@@ -190,8 +199,17 @@ mod tests {
             ovg_formats::Format::FlatGeobuf,
             &std::fs::read(&path).unwrap(),
             None,
+            ovg_formats::Limits::DESKTOP,
         )
         .unwrap();
+        // A mapped field may not replace the injected feature ID.
+        let mut clash = layer("flatgeobuf", polygon.clone());
+        clash.field_mappings[0].output_name = "ovg_feature_id".into();
+        assert!(clash
+            .write(&dir.join("clash.fgb"))
+            .unwrap_err()
+            .message
+            .contains("reserved"));
         // GeoParquet is WGS 84 only; the route reprojects or refuses before this point.
         let err = layer("geoparquet", polygon)
             .write(&dir.join("out.parquet"))

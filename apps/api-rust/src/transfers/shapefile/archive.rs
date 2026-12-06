@@ -4,12 +4,23 @@ const BYTES: usize = 50 * 1024 * 1024;
 const ENTRIES: usize = 64;
 pub(crate) use ovg_formats::shp::{Groups, Parts};
 
+/// The Web archive profile, also applied to KMZ and GeoParquet conversion.
+pub(crate) const PROFILE: ovg_formats::Limits = ovg_formats::Limits {
+    archive_entries: ENTRIES,
+    archive_bytes: BYTES,
+    parquet_bytes: BYTES,
+};
+
 impl From<ovg_formats::Error> for InputError {
     fn from(e: ovg_formats::Error) -> Self {
-        if e.limit {
+        let error = if e.limit {
             Self::limit(e.code, e.message)
         } else {
             Self::invalid(e.code, e.message)
+        };
+        Self {
+            record: e.record,
+            ..error
         }
     }
 }

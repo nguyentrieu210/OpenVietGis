@@ -59,21 +59,25 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Dataset, Error> {
     let mut features = reader.select_all().map_err(|_| INVALID)?;
     let mut count = 0u64;
     while let Some(f) = features.next().map_err(|_| INVALID)? {
+        let index = count as usize;
         count += 1;
+        let mut props = Props(Map::new());
+        f.process_properties(&mut props).map_err(|_| INVALID)?;
+        // A feature without a geometry table is empty; one that does not decode is corrupt.
+        if f.geometry().is_none() {
+            out.skipped += 1;
+            continue;
+        }
         let geometry = f
             .to_json()
             .ok()
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .and_then(|v| crate::Geometry::from_geojson(&v));
-        let mut props = Props(Map::new());
-        f.process_properties(&mut props).map_err(|_| INVALID)?;
-        match geometry {
-            Some(geometry) => out.push(Feature {
-                geometry,
-                properties: props.0,
-            })?,
-            None => out.skipped += 1,
-        }
+            .and_then(|v| crate::Geometry::from_geojson(&v))
+            .ok_or(crate::BAD_GEOMETRY.at(index))?;
+        out.push(Feature {
+            geometry,
+            properties: props.0,
+        })?;
     }
     // A cut inside a size prefix ends iteration silently; the header count catches it.
     if declared > 0 && count != declared {

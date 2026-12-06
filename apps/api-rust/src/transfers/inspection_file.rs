@@ -16,6 +16,8 @@ pub(crate) struct InputError {
     status: u16,
     pub(crate) code: &'static str,
     pub(crate) message: &'static str,
+    /// Zero-based record that failed, reported with the message.
+    pub(crate) record: Option<usize>,
 }
 impl InputError {
     pub(super) fn invalid(code: &'static str, message: &'static str) -> Self {
@@ -23,6 +25,7 @@ impl InputError {
             status: 422,
             code,
             message,
+            record: None,
         }
     }
     pub(super) fn limit(code: &'static str, message: &'static str) -> Self {
@@ -30,6 +33,7 @@ impl InputError {
             status: 413,
             code,
             message,
+            record: None,
         }
     }
 }
@@ -112,8 +116,9 @@ struct Conversion {
 }
 
 /// KML, KMZ, CSV, FlatGeobuf or GeoParquet to the RFC 7946 FeatureCollection the GeoJSON
-/// import path inspects. Web layers are WGS 84, so a file declaring another CRS is refused
-/// rather than silently reinterpreted, and so are records without geometry.
+/// import path inspects. Web layers are WGS 84: a file must declare WGS 84 (KML and
+/// GeoParquet without a `crs` do so by specification); another, unknown or missing CRS is
+/// refused rather than silently reinterpreted, and so are records without geometry.
 pub fn convert_vector_request(
     request: &Path,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -128,13 +133,47 @@ fn convert(
         "UNSUPPORTED_FORMAT",
         "Unsupported conversion format.",
     ))?;
-    let data = ovg_formats::read(format, &std::fs::read(path)?, None).map_err(InputError::from)?;
-    if data.epsg.is_some_and(|code| code != 4326) {
-        return Err(InputError::invalid(
-            "CRS_MISMATCH",
-            "File CRS is not WGS 84; reproject it to EPSG:4326 or import it in Desktop.",
-        )
-        .into());
+    let data = ovg_formats::read(
+        format,
+        &std::fs::read(path)?,
+        None,
+        super::shapefile::PROFILE,
+    )
+    .map_err(InputError::from)?;
+    match data.epsg {
+        Some(4326) => {}
+        Some(_) => {
+            return Err(InputError::invalid(
+                "CRS_MISMATCH",
+                "File CRS is not WGS 84; reproject it to EPSG:4326 or import it in Desktop.",
+            )
+            .into())
+        }
+        // shortcut: CSV has no CRS and the upload carries no CRS choice, so only
+        // longitude/latitude values pass as WGS 84; add a declared CRS to the upload to
+        // accept other CSV.
+        None if format == ovg_formats::Format::Csv => {
+            let lonlat = data
+                .features
+                .iter()
+                .flat_map(|f| f.geometry.paths())
+                .flatten()
+                .all(|[x, y]| (-180.0..=180.0).contains(x) && (-90.0..=90.0).contains(y));
+            if !lonlat {
+                return Err(InputError::invalid(
+                    "CRS_MISMATCH",
+                    "CSV coordinates are not WGS 84 longitude/latitude; reproject them to EPSG:4326 or import the file in Desktop with its EPSG.",
+                )
+                .into());
+            }
+        }
+        None => {
+            return Err(InputError::invalid(
+                "UNSUPPORTED_CRS",
+                "File CRS is missing or not recognised; reproject it to EPSG:4326 or import it in Desktop.",
+            )
+            .into())
+        }
     }
     if data.skipped > 0 {
         return Err(InputError::invalid(
@@ -179,7 +218,11 @@ fn run<R: serde::de::DeserializeOwned>(
         }
         Err(Error::Output(e)) => return Err(e.into()),
         Err(Error::Input(error)) => {
-            json!({"ok":false,"status":error.status,"code":error.code,"message":error.message})
+            let message = match error.record {
+                Some(i) => format!("{} (record index {i})", error.message),
+                None => error.message.to_owned(),
+            };
+            json!({"ok":false,"status":error.status,"code":error.code,"message":message})
         }
     };
     serde_json::to_writer(io::stdout().lock(), &response)?;
@@ -236,8 +279,27 @@ mod tests {
             geometry: ovg_formats::Geometry::Point([500000.0, 1200000.0]),
             properties: Default::default(),
         };
-        let fgb = ovg_formats::write(ovg_formats::Format::FlatGeobuf, "a", &[point], 5899).unwrap();
-        assert_eq!(code(convert_bytes("fgb", &fgb)), "CRS_MISMATCH");
+        let fgb = |epsg| {
+            ovg_formats::write(
+                ovg_formats::Format::FlatGeobuf,
+                "a",
+                std::slice::from_ref(&point),
+                epsg,
+            )
+            .unwrap()
+        };
+        assert_eq!(code(convert_bytes("fgb", &fgb(5899))), "CRS_MISMATCH");
+        // A CRS without a usable EPSG code (code 0) is not taken as WGS 84.
+        assert_eq!(code(convert_bytes("fgb", &fgb(0))), "UNSUPPORTED_CRS");
         assert_eq!(code(convert_bytes("kml", b"<html/>")), "INVALID_KML");
+        // CSV has no CRS: longitude/latitude values pass, projected metres do not.
+        assert!(convert_bytes("csv", b"ten,lon,lat\nA,106.7,10.8\n").is_ok());
+        let metres = b"ten,x,y\nA,500000,1200000\n";
+        assert_eq!(code(convert_bytes("csv", metres)), "CRS_MISMATCH");
+        // Corrupt geometry fails the file and names its record.
+        match convert_bytes("csv", b"ten,x,y\nA,106,10\nB,abc,10\n") {
+            Err(Error::Input(e)) => assert_eq!((e.code, e.record), ("INVALID_COORDINATE", Some(1))),
+            other => panic!("{other:?}"),
+        }
     }
 }

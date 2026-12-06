@@ -63,6 +63,7 @@ fn static_code(raw: &str) -> &'static str {
         "UNKNOWN_MEMBER" => "UNKNOWN_MEMBER",
         "UNSUPPORTED_DIMENSIONS" => "UNSUPPORTED_DIMENSIONS",
         "UNSUPPORTED_GEOMETRY" => "UNSUPPORTED_GEOMETRY",
+        "UNSUPPORTED_CRS" => "UNSUPPORTED_CRS",
         _ => "VALIDATION_ERROR",
     }
 }

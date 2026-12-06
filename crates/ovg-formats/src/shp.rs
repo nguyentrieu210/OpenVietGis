@@ -352,8 +352,12 @@ pub fn prj_epsg(raw: &[u8]) -> Option<i32> {
 }
 
 /// The only Shapefile set in a ZIP.
-pub fn read_zip(bytes: &[u8], encoding: Option<&str>) -> Result<Dataset, Error> {
-    let mut sets = unpack(bytes, 1024, crate::MAX_INPUT_BYTES)?
+pub fn read_zip(
+    bytes: &[u8],
+    encoding: Option<&str>,
+    limits: crate::Limits,
+) -> Result<Dataset, Error> {
+    let mut sets = unpack(bytes, limits.archive_entries, limits.archive_bytes)?
         .into_values()
         .filter(|p| p.contains_key("shp"));
     let parts = sets.next().ok_or(INVALID)?;
@@ -414,9 +418,14 @@ pub fn read_parts(parts: &Parts, encoding: Option<&str>) -> Result<Dataset, Erro
             b' ' => {}
             _ => return Err(INVALID),
         }
-        let Ok(Some(geometry)) = geometry(record, kind) else {
-            out.skipped += 1;
-            continue;
+        // A null shape is empty and skipped; a corrupt one fails the whole read.
+        let geometry = match geometry(record, kind) {
+            Ok(Some(g)) => g,
+            Ok(None) => {
+                out.skipped += 1;
+                continue;
+            }
+            Err((code, message)) => return Err(Error::invalid(code, message).at(idx)),
         };
         let mut properties = Map::new();
         for col in &table.columns {
@@ -711,7 +720,7 @@ mod tests {
             },
         ];
         let zip = write_zip("ranh", &features, 5899).unwrap();
-        let back = read_zip(&zip, None).unwrap();
+        let back = read_zip(&zip, None, crate::Limits::DESKTOP).unwrap();
         assert_eq!(back.epsg, Some(5899));
         assert_eq!(back.features[1].properties["dien_tich_"], json!(12.5));
         // Orientation is normalised to ESRI on write; compare ring sets by area.
@@ -726,5 +735,31 @@ mod tests {
         assert!(matches!(geometry(&z, 15), Ok(Some(Geometry::Polygon(_)))));
         assert_eq!(geometry(&z[..50], 15).unwrap_err().0, "INVALID_GEOMETRY");
         assert_eq!(write_zip("a", &[], 4326).unwrap_err().code, "EMPTY_LAYER");
+    }
+
+    #[test]
+    fn corrupt_records_fail_and_null_shapes_are_skipped() {
+        let point = |x: f64| Feature {
+            geometry: Geometry::Point([x, 1.0]),
+            properties: Map::new(),
+        };
+        let limits = crate::Limits::DESKTOP;
+        let zip = write_zip("p", &[point(1.0), point(f64::NAN)], 4326).unwrap();
+        let err = read_zip(&zip, None, limits).unwrap_err();
+        assert_eq!((err.code, err.record), ("INVALID_GEOMETRY", Some(1)));
+        // Same file with the second record turned into a null shape (type 0).
+        let mut parts = unpack(
+            &write_zip("p", &[point(1.0), point(2.0)], 4326).unwrap(),
+            9,
+            1 << 20,
+        )
+        .unwrap()
+        .remove("p")
+        .unwrap();
+        let shp = parts.get_mut("shp").unwrap();
+        let second = 100 + 8 + 20 + 8;
+        shp[second..second + 4].copy_from_slice(&0i32.to_le_bytes());
+        let back = read_parts(&parts, None).unwrap();
+        assert_eq!((back.features.len(), back.skipped), (1, 1));
     }
 }

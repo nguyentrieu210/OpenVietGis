@@ -56,13 +56,28 @@ fn simple(n: Node<'_, '_>, out: &mut Vec<Geometry>, depth: usize) -> Option<()> 
 }
 
 /// One geometry for a placemark: a single part, or a homogeneous Multi* of its parts.
-fn geometry(placemark: Node<'_, '_>) -> Option<Geometry> {
+/// `Ok(None)` when the placemark has no geometry element; malformed geometry is an error.
+fn geometry(placemark: Node<'_, '_>) -> Result<Option<Geometry>, Error> {
     let mut parts = Vec::new();
     for c in placemark.children().filter(Node::is_element) {
-        simple(c, &mut parts, 0)?;
+        simple(c, &mut parts, 0).ok_or(crate::BAD_GEOMETRY)?;
     }
-    let g = match parts.len() {
-        0 => return None,
+    if parts.is_empty() {
+        return Ok(None);
+    }
+    let mixed = Error::invalid(
+        "UNSUPPORTED_GEOMETRY",
+        "A MultiGeometry mixes points, lines and polygons.",
+    );
+    combine(parts)
+        .ok_or(mixed)?
+        .checked()
+        .map(Some)
+        .ok_or(crate::BAD_GEOMETRY)
+}
+
+fn combine(mut parts: Vec<Geometry>) -> Option<Geometry> {
+    Some(match parts.len() {
         1 => parts.pop()?,
         _ => match &parts[0] {
             Geometry::Point(_) => Geometry::MultiPoint(
@@ -102,8 +117,7 @@ fn geometry(placemark: Node<'_, '_>) -> Option<Geometry> {
                     .collect::<Option<_>>()?,
             ),
         },
-    };
-    g.checked()
+    })
 }
 
 // Nesting is bounded so hostile documents cannot exhaust the stack.
@@ -129,7 +143,8 @@ fn walk(
                 }
             }
             "Placemark" => {
-                let Some(geometry) = geometry(c) else {
+                let index = out.features.len() + out.skipped;
+                let Some(geometry) = geometry(c).map_err(|e| e.at(index))? else {
                     out.skipped += 1;
                     continue;
                 };
@@ -183,8 +198,8 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Dataset, Error> {
 }
 
 /// The root `doc.kml`, else the first `.kml` member.
-pub(crate) fn read_kmz(bytes: &[u8]) -> Result<Dataset, Error> {
-    let members = archive::unpack(bytes, 1024, crate::MAX_INPUT_BYTES)?;
+pub(crate) fn read_kmz(bytes: &[u8], limits: crate::Limits) -> Result<Dataset, Error> {
+    let members = archive::unpack(bytes, limits.archive_entries, limits.archive_bytes)?;
     let kml = |m: &&(String, Vec<u8>)| m.0.to_ascii_lowercase().ends_with(".kml");
     let doc = members
         .iter()
@@ -309,6 +324,10 @@ mod tests {
             "POLYGON ((106 10, 107 10, 107 11, 106 10))"
         );
         assert_eq!(d.features[1].geometry.kind(), "MultiPoint");
+        // Present but unreadable coordinates fail the document instead of being skipped.
+        let bad = br#"<kml><Placemark/><Placemark><Point><coordinates>106,x</coordinates></Point></Placemark></kml>"#;
+        let err = read(bad).unwrap_err();
+        assert_eq!((err.code, err.record), ("INVALID_GEOMETRY", Some(1)));
     }
 
     #[test]
@@ -317,9 +336,12 @@ mod tests {
         assert_eq!(read(bomb).unwrap_err().code, "INVALID_KML");
         assert_eq!(read(b"<gpx/>").unwrap_err().code, "INVALID_KML");
         assert_eq!(
-            read_kmz(&archive::zip(&[("a.txt".into(), vec![])]).unwrap())
-                .unwrap_err()
-                .code,
+            read_kmz(
+                &archive::zip(&[("a.txt".into(), vec![])]).unwrap(),
+                crate::Limits::DESKTOP
+            )
+            .unwrap_err()
+            .code,
             "INVALID_KMZ"
         );
     }
