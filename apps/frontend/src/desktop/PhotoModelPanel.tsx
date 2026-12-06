@@ -7,7 +7,7 @@ type C=Awaited<ReturnType<typeof loadCesium>>;
 type Model=InstanceType<C["Model"]>;
 const PRESETS=[["200000","Thấp · 200 nghìn mặt"],["1000000","Trung bình · 1 triệu mặt"],["3000000","Cao · 3 triệu mặt"]] as const;
 const STAGES=["Đang kiểm tra DSM, ảnh và GCP","Dựng lưới (Build Mesh)","Dựng texture từ ảnh (Build Texture)","Xuất OBJ / GLB","Dựng 3D Tiles LOD"];
-const REASONS:Record<string,string>={PHOTO_MODEL_LIMIT:"Đã có 4 mô hình; xóa bớt trước khi dựng mới",RESOURCE_LIMIT:"Vượt giới hạn bộ nhớ hoặc kích thước",PHOTO_MODEL_IMAGE_INVALID:"Ảnh đã khử méo bị thiếu hoặc không khớp camera",PHOTO_MODEL_EMPTY_SURFACE:"DSM không có ô hợp lệ",INVALID_SURFACE:"DSM không khớp mã kiểm tra",PHOTO_MODEL_MISMATCH:"Sản phẩm, căn chỉnh và GCP không khớp nhau",PHOTO_JOB_BUSY:"Đang có tác vụ mô hình hoặc xử lý ảnh khác",DESTINATION_EXISTS:"Thư mục đích đã có bản xuất của mô hình này",CANCELLED:"Đã hủy"};
+const REASONS:Record<string,string>={PHOTO_MODEL_LIMIT:"Đã có 4 mô hình; xóa bớt trước khi dựng mới",RESOURCE_LIMIT:"Vượt giới hạn bộ nhớ hoặc kích thước",PHOTO_MODEL_IMAGE_INVALID:"Ảnh đã khử méo bị thiếu hoặc không khớp camera",PHOTO_MODEL_EMPTY_SURFACE:"DSM không có ô hợp lệ",INVALID_SURFACE:"DSM không khớp mã kiểm tra",PHOTO_MODEL_MISMATCH:"Sản phẩm, căn chỉnh và GCP không khớp nhau",PHOTO_MODEL_REQUIRES_GCP_ALIGNMENT:"Mô hình 3D có texture hiện chỉ dựng từ sản phẩm của căn chỉnh GCP",PHOTO_JOB_BUSY:"Đang có tác vụ mô hình hoặc xử lý ảnh khác",DESTINATION_EXISTS:"Thư mục đích đã có bản xuất của mô hình này",CANCELLED:"Đã hủy"};
 const explain=(e:unknown)=>{const code=String(e);return REASONS[code]?`${REASONS[code]} (${code})`:code};
 function parseFaces(text:string,below=4000001){
  const n=Number(text.replace(/[\s.]/g,""));

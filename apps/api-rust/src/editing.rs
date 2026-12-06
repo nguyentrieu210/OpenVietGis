@@ -10,9 +10,8 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use chrono::{Timelike, Utc};
-use ovg_core::{ActorContext, ActorType, AppError, TenantScope};
-use ovg_storage::collaboration::{isoformat, ActivityPosition};
+use ovg_core::{ActorContext, ActorType, AppError, TenantScope, Timestamp};
+use ovg_storage::collaboration::ActivityPosition;
 use ovg_storage::editing::domain::{py_strip, Segment, Xy};
 use ovg_storage::editing::{
     authenticate_service, snap, CommitRequest, EditError, EditScope, Guard, Permission, ServiceAuth,
@@ -158,10 +157,7 @@ async fn list_activities(
     scope.authorize(Permission::Read).await?;
 
     // Python datetimes carry microseconds; the cursor and SQL comparisons use the same.
-    let now = Utc::now();
-    let now = now
-        .with_nanosecond(now.nanosecond() / 1_000 * 1_000)
-        .unwrap_or(now);
+    let now = Timestamp::now().trunc_subsecs(6);
     let (actor_id, credential_id) = scope.actor();
     let actor_type = match actor {
         Actor::Human(_) => ActorType::Human,
@@ -185,11 +181,11 @@ async fn list_activities(
         .map_err(platform)?;
     let cutoff = position.map_or(now, |cursor| cursor.cutoff);
     let after = position.map(|cursor| ActivityPosition {
-        created_at: cursor.created_at,
+        created_at: cursor.created_at.into(),
         stream: cursor.stream as i32,
         id: cursor.id,
     });
-    let Some(mut rows) = scope.list_activities(cutoff, after, limit).await? else {
+    let Some(mut rows) = scope.list_activities(cutoff.into(), after, limit).await? else {
         return Err(platform(AppError::validation(
             "INVALID_ACTIVITY_CURSOR",
             "activity continuation unavailable; refresh the activity list",
@@ -208,7 +204,7 @@ async fn list_activities(
         };
         let cursor = ActivityCursor {
             cutoff,
-            created_at: last.position.created_at,
+            created_at: last.position.created_at.into(),
             stream,
             id: last.position.id,
         };
@@ -217,7 +213,7 @@ async fn list_activities(
     let items: Vec<Value> = rows.into_iter().map(|row| row.wire).collect();
     let body = json!({
         "items": items,
-        "cutoff": isoformat(cutoff),
+        "cutoff": cutoff.isoformat(),
         "next_cursor": next_cursor,
     });
     let mut response = Json(body).into_response();

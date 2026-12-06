@@ -175,9 +175,9 @@ For container deployments, mount the signed catalog as a read-only file into the
 ## Verification
 
 - API integration: `apps/api/tests/integration/m3/test_partner_plugin.py` with isolated migrated PostGIS, plus official lifecycle regression.
-- Browser fixture: `apps/web-next/external-plugin-smoke.mjs` (run against isolated Vite preview). Real sandboxed iframe, mocked external partner/network API fixtures, checks SDK handshake and denied capability.
-- GIS browser fixture: `apps/web-next/partner-gis-smoke.mjs` checks trusted consent, view/navigation, bounded geometry-only sharing, invalid target and fresh permission revocation.
-- Contribution browser fixture: `apps/web-next/partner-contributions-smoke.mjs` checks real canvas overlay rendering, dock, toolbar callback, malformed geometry, removal and disable cleanup.
+- Browser fixture: `apps/frontend/external-plugin-smoke.mjs` (run against isolated Vite preview). Real sandboxed iframe, mocked external partner/network API fixtures, checks SDK handshake and denied capability.
+- GIS browser fixture: `apps/frontend/partner-gis-smoke.mjs` checks trusted consent, view/navigation, bounded geometry-only sharing, invalid target and fresh permission revocation.
+- Contribution browser fixture: `apps/frontend/partner-contributions-smoke.mjs` checks real canvas overlay rendering, dock, toolbar callback, malformed geometry, removal and disable cleanup.
 - Persistent contributions and trusted catalog: `apps/api/tests/integration/m3/test_partner_platform.py` tests scoped storage, optimistic revisions, deactivate/reactivate, tampering, admin install, and the CLI key/sign/verify round trip. Editing changeset and service-account regressions cover immutable journal order and project-scoped access.
-- Public catalog + persistent contribution browser fixture: `apps/web-next/partner-platform-smoke.mjs` verifies Marketplace browsing/search, installation, iframe activation, rendering on the actual canvas after close and reopening Studio, tool restoration, and disable cleanup.
+- Public catalog + persistent contribution browser fixture: `apps/frontend/partner-platform-smoke.mjs` verifies Marketplace browsing/search, installation, iframe activation, rendering on the actual canvas after close and reopening Studio, tool restoration, and disable cleanup.
 - Relay and native worker: `cargo test --locked -p ovg-webhook`; integration confirms service credential can read its authorized journal/activity feed but cannot read another project. Worker tests use synthetic deliveries and mocked DNS; no third-party endpoint is contacted.

@@ -5,7 +5,7 @@ use super::{
     cloud_dsm, cog, colmap_model, contour_export, contours,
     flight::{self, QualifiedAlignment},
     fused_ply, images, jpeg_source, las14,
-    ortho::Grid,
+    ortho::{self, Grid},
     ortho_mosaic, pmf, product_crs,
     terrain_analysis::Raster,
     tiled_dtm, tiled_surface,
@@ -55,8 +55,26 @@ pub struct Options {
     pub las: bool,
     pub ply: bool,
 }
+/// Where the dense cloud's coordinates come from.
+#[derive(Clone, Copy)]
+pub enum Georef<'a> {
+    /// GCP similarity: cloud and cameras in the reconstruction frame.
+    Gcp(&'a QualifiedAlignment),
+    /// SPEC 100 "Tối ưu camera" run: the cloud is already in `ground.crs` minus
+    /// `offset`, and `views` are the run's cameras in `ground.frame`.
+    Optimized {
+        /// Run id and `georef.json` SHA-256, recorded in `products.json`.
+        id: &'a str,
+        georef_sha256: &'a str,
+        model_sha256: &'a str,
+        views: &'a [colmap_model::View],
+        ground: &'a ortho::Ground,
+        offset: [f64; 3],
+        vertical_datum: &'a str,
+    },
+}
 pub struct Request<'a> {
-    pub aligned: &'a QualifiedAlignment,
+    pub georef: Georef<'a>,
     /// Sparse reconstruction root with `dense/images` (undistorted views).
     pub model_root: &'a Path,
     pub registered: usize,
@@ -105,6 +123,14 @@ pub struct Manifest {
     pub products: Vec<Product>,
     /// WGS 84 contours for a project layer (UTM products only), `Contours.geojson`.
     pub contours_geojson: bool,
+    /// SPEC 100: the "Tối ưu camera" run, when the products come from one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optimized: Option<OptimizedSource>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OptimizedSource {
+    pub id: String,
+    pub georef_sha256: String,
 }
 fn regrid(e: Grid, gsd: f64) -> Result<Grid, Error> {
     let w = (f64::from(e.width) * e.gsd / gsd).ceil();
@@ -176,9 +202,26 @@ pub fn build(
     mut progress: impl FnMut(Stage, u64, u64),
 ) -> Result<Manifest, Error> {
     let o = r.options;
-    let epsg = r.aligned.epsg();
-    let a = r.aligned.transform();
-    let datum = r.aligned.vertical_datum().to_owned();
+    let (epsg, a, datum, model_sha256) = match r.georef {
+        Georef::Gcp(q) => (
+            q.epsg(),
+            q.transform(),
+            q.vertical_datum().to_owned(),
+            q.model_sha256(),
+        ),
+        Georef::Optimized {
+            model_sha256,
+            ground,
+            offset,
+            vertical_datum,
+            ..
+        } => (
+            u16::try_from(ground.crs.epsg).map_err(|_| Error::Invalid)?,
+            colmap_model::Alignment::translation(offset),
+            vertical_datum.to_owned(),
+            model_sha256,
+        ),
+    };
     let wkt = product_crs::wkt(epsg).ok_or(Error::Invalid)?;
     let stop = || cancel.load(Ordering::Acquire);
     if !r.out.is_dir()
@@ -438,15 +481,29 @@ pub fn build(
     // Orthomosaic on the DSM.
     if let Some(gsd) = o.ortho_gsd {
         let og = regrid(r.extent, gsd)?;
-        let model =
-            flight::reopen_model(r.model_root, r.aligned.model_sha256(), r.registered, cancel)
-                .map_err(|_| Error::Model)?;
+        let model = flight::reopen_model(r.model_root, model_sha256, r.registered, cancel)
+            .map_err(|_| Error::Model)?;
         let (z0, z1) = (f64::from(dsm.min_z) - 1., f64::from(dsm.max_z) + 1.);
+        // Optimized cameras stay in their frame; each ground point is mapped into it.
+        let (candidates, ground, cameras) = match r.georef {
+            Georef::Gcp(_) => (&model.views[..], None, a),
+            Georef::Optimized { views, ground, .. } => (
+                views,
+                Some(ground),
+                colmap_model::Alignment::translation([0.; 3]),
+            ),
+        };
         let mut views = Vec::new();
         let mut footprints = BTreeMap::new();
-        for v in &model.views {
-            let c = colmap_model::align(v, a).map_err(|_| Error::Model)?;
-            if let Some(f) = ortho_mosaic::footprint(&c, v.width, v.height, og, z0, z1) {
+        for v in candidates {
+            let f = match ground {
+                None => {
+                    let c = colmap_model::align(v, a).map_err(|_| Error::Model)?;
+                    ortho_mosaic::footprint(&c, v.width, v.height, og, z0, z1)
+                }
+                Some(g) => ortho_mosaic::footprint_in(&v.camera, v.width, v.height, og, z0, z1, g),
+            };
+            if let Some(f) = f {
                 footprints.insert(v.name.clone(), f);
                 views.push(v.clone());
             }
@@ -461,7 +518,7 @@ pub fn build(
             dsm_grid.width,
             dsm_grid.height,
             &views,
-            a,
+            cameras,
             &footprints,
             jpeg_source::Policy {
                 max_compressed_bytes: 128 << 20,
@@ -475,6 +532,9 @@ pub fn build(
             },
         )
         .map_err(|_| Error::Model)?;
+        if let Some(g) = ground {
+            source = source.with_ground(g.clone());
+        }
         let path = r.out.join("Orthomosaic.tif");
         let mut md = md_base.to_vec();
         md.push(("PRODUCT", "orthomosaic"));
@@ -664,6 +724,15 @@ property uchar red\nproperty uchar green\nproperty uchar blue\nproperty uchar cl
         options: o,
         products,
         contours_geojson,
+        optimized: match r.georef {
+            Georef::Gcp(_) => None,
+            Georef::Optimized {
+                id, georef_sha256, ..
+            } => Some(OptimizedSource {
+                id: id.to_owned(),
+                georef_sha256: georef_sha256.to_owned(),
+            }),
+        },
     };
     let mut f = OpenOptions::new()
         .write(true)

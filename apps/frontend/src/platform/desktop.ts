@@ -1,4 +1,5 @@
-export type Capabilities = {protocol_version:number; standalone:boolean; managed:boolean; cloud:boolean; local_tiles:boolean; transform:boolean;local_edit:boolean;viewport:boolean;raster_archive:boolean;native_window:boolean;photo_sparse?:boolean;photo_dense?:boolean;photo_sparse_import?:boolean};
+import type {AnalysisAlgorithm} from "../workbenches/features/platform/processing-request";
+export type Capabilities = {protocol_version:number; standalone:boolean; managed:boolean; cloud:boolean; local_tiles:boolean; transform:boolean;local_edit:boolean;viewport:boolean;raster_archive:boolean;native_window:boolean;photo_sparse?:boolean;photo_dense?:boolean;photo_sparse_import?:boolean;photo_readiness?:boolean;photo_reference?:boolean;photo_quality_presets?:boolean;photo_quick_ortho?:boolean};
 export type ViewState={lon:number;lat:number;zoom:number;bearing:number;pitch:number};
 export type LayerStyle={color:string;opacity:number;size?:number;stroke?:string};
 /** `view` is the Web `LayerView` style document (SPEC 088); old project files have none. */
@@ -28,7 +29,8 @@ function host():Host {
 // Deliberately not a general invoke facade. All exposed calls are typed and bounded by Rust.
 export type PhotoGcpDraft={version:1;model_sha256:string;epsg:string;datum:string;threshold:string;marks:{id:string;role:"control"|"checkpoint";target:[number|null,number|null,number|null];sigma_m:number|null;images:{view_id:number;pixel:[number,number];sigma_px:number}[]}[]};
 export type PhotoCamera={id:number;name:string;width:number;height:number};
-export type PhotoProduct={job_id:string;alignment_id:string;model_sha256:string;epsg:number;vertical_datum:string;grid:PhotoDenseGrid;cloud_sha256:string;cloud_bytes:number;points:number;dsm_sha256:string};
+// SPEC 100: a dense product comes from a GCP alignment or a "Tối ưu camera" run (optimized_id, its georef.json digest and the cloud origin).
+export type PhotoProduct={job_id:string;alignment_id:string|null;optimized_id?:string|null;georef_sha256?:string|null;cloud_offset?:[number,number,number]|null;cameras_sha256?:string|null;model_sha256:string;epsg:number;vertical_datum:string;grid:PhotoDenseGrid;cloud_sha256:string;cloud_bytes:number;points:number;dsm_sha256:string};
 export type PhotoCloudPreview={frame:string;points:[number,number,number,number,number,number][];total:number};
 export type PhotoDenseGrid={origin_x:number;origin_y:number;gsd:number;width:number;height:number;min_coverage:number};
 export type PhotoCheckpointResidual={id:string;delta_m:[number,number,number];distance_m:number};
@@ -36,10 +38,13 @@ export type PhotoAlignmentReceipt={job_id:string;sparse_id:string;model_sha256:s
 export type PhotoSparseProgress={phase:number;completed:number;total:number};
 export type PhotoSparseReceipt={job_id:string;input_sha256:string;model_sha256:string;registered:number;total:number};
 export type PhotoInventory={count:number;bytes:number;pixels:number;gps_count:number;metadata_errors:number;non_default_orientation:number;min_width:number;max_width:number;min_height:number;max_height:number};
-export type PhotoDataset={count:number;bytes:number;manifest_sha256:string};
-export type PhotoProgress={completed:number;copied:number;total_files:number;total_bytes:number};
+export type PhotoDataset={count:number;bytes:number;manifest_sha256:string;referenced?:boolean;inventory?:PhotoInventory};
+export type PhotoQuality='quick'|'fast'|'balanced'|'high'|'highest';
+export type PhotoReadiness={available_memory_bytes:number;free_disk_bytes:number;required_memory_bytes:number;required_disk_bytes:number|null;can_align:boolean;reason:string|null;quality?:PhotoQuality;max_image_side?:number;keypoints?:number;threads?:number;gps_neighbors?:number};
+export type PhotoProgress={phase?:number;completed:number;copied:number;total_files:number;total_bytes:number};
 export type PhotoRenderProgress={completed_tiles:number;total_tiles:number;cancelling:boolean};
-export type PhotoRenderReceipt={job_id:string;result:{revision:number;tiles:number;pixels:number;covered:number;written_bytes:number;epsg:number}};
+export type PhotoQuickReceipt={version:number;input_sha256:string;model_sha256:string;epsg:number;gps_cameras:number;fit_cameras:number;gps_xy_fit_rmse_m:number;gps_z_fit_rmse_m:number;sparse_points:number;origin_x:number;origin_y:number;gsd:number;width:number;height:number;dem_covered:number;ortho_covered:number;pixels:number;tiles:number;revision:number;written_bytes:number;ortho_sha256:string;dem_sha256:string;vertical_datum:string;method:string;source_mode?:string;original_width?:number;original_height?:number;decoded_width?:number;decoded_height?:number;images_used?:number;estimated_native_gsd?:number};
+export type PhotoRenderReceipt={job_id:string;result:{revision:number;tiles:number;pixels:number;covered:number;written_bytes:number;epsg:number};quick?:PhotoQuickReceipt};
 export type PhotoOverview={width:number;height:number;corners:[[number,number],[number,number],[number,number],[number,number]];rgba:Uint8ClampedArray};
 // SPEC 099 ReportModel (schema openvietgis.photo.report.v1); null = stage not run or value not recorded.
 export type PhotoRmse={x:number|null;y:number|null;z:number|null;xy:number|null;total:number|null};
@@ -59,7 +64,7 @@ export type PhotoModelReceipt={version:1;job_id:string;product_id:string;parent_
 export type PhotoModelProgress={stage:number;completed:number;total:number};
 export type PhotoProductOptions={dsm_gsd:number;ortho_gsd:number|null;dtm:boolean;contour_interval_m:number|null;las:boolean;ply:boolean};
 export type PhotoProductFile={kind:string;file:string;bytes:number;sha256:string;gsd?:number;width?:number;height?:number;extent:[number,number,number,number];coverage?:number;points?:number;features?:number};
-export type PhotoProductRun={job_id:string;product_id:string;manifest:{version:number;epsg:number;vertical_datum:string;crs_wkt:string;options:PhotoProductOptions;products:PhotoProductFile[];contours_geojson:boolean}};
+export type PhotoProductRun={job_id:string;product_id:string;manifest:{version:number;epsg:number;vertical_datum:string;crs_wkt:string;options:PhotoProductOptions;products:PhotoProductFile[];contours_geojson:boolean;optimized?:{id:string;georef_sha256:string}}};
 export type DisplayKey={x:number;y:number;width:number;height:number};
 export type WorkspaceDisplay={key:DisplayKey;name:string;scale:number;current:boolean};
 export type DetachedPayload={title:string;project:string;mode:string;status:string};
@@ -106,9 +111,13 @@ export const desktop={
     }finally{signal.removeEventListener("abort",cancel)}
   },
   photoRenderPrepared:(handle:string,id:string)=>host().core.invoke<PhotoRenderReceipt|null>("desktop_photo_render_prepared",{handle,id}),
+  photoQuickOrtho:(handle:string,id:string,sparseId:string,gsd=0,originalResolution=false)=>host().core.invoke<PhotoRenderReceipt>("desktop_photo_quick_ortho",{handle,id,sparseId,gsd,originalResolution}),
+  photoQuickStatus:(handle:string,id:string)=>host().core.invoke<PhotoSparseProgress|null>("desktop_photo_quick_status",{handle,id}),
+  photoExportQuick:(handle:string,id:string,previewId:string)=>host().core.invoke<string|null>("desktop_photo_export_quick",{handle,id,previewId}),
   photoRenderStatus:(handle:string,id:string)=>host().core.invoke<PhotoRenderProgress|null>("desktop_photo_render_status",{handle,id}),
   photoPreviews:(handle:string)=>host().core.invoke<PhotoRenderReceipt[]>("desktop_photo_previews",{handle}),
   photoDataset:(handle:string)=>host().core.invoke<PhotoDataset|null>("desktop_photo_dataset",{handle}),
+  photoReadiness:(handle:string,quality?:PhotoQuality)=>host().core.invoke<PhotoReadiness|null>("desktop_photo_readiness",{handle,...(quality?{quality}:{})}),
   photoGcpDraft:(handle:string,sparseId:string)=>host().core.invoke<PhotoGcpDraft|null>("desktop_photo_gcp_draft",{handle,sparseId}),
   photoSaveGcpDraft:(handle:string,sparseId:string,draft:PhotoGcpDraft)=>host().core.invoke<void>("desktop_photo_save_gcp_draft",{handle,sparseId,draft}),
   photoCameras:(handle:string,sparseId:string)=>host().core.invoke<PhotoCamera[]>("desktop_photo_cameras",{handle,sparseId}),
@@ -119,11 +128,12 @@ export const desktop={
   photoTerrainScene:async(handle:string,productId:string)=>{const b=await host().core.invoke<ArrayBuffer|number[]>("desktop_photo_terrain_scene",{handle,productId});return b instanceof ArrayBuffer?b:Uint8Array.from(b).buffer;},
   photoCloudPreview:(handle:string,productId:string)=>host().core.invoke<PhotoCloudPreview>("desktop_photo_cloud_preview",{handle,productId}),
   photoAlignments:(handle:string)=>host().core.invoke<PhotoAlignmentReceipt[]>("desktop_photo_alignments",{handle}),
-  photoDense:(handle:string,id:string,alignmentId:string,grid:PhotoDenseGrid)=>host().core.invoke<PhotoRenderReceipt>("desktop_photo_dense",{handle,id,alignmentId,grid}),
+  // SPEC 100: exactly one of alignmentId (GCP) and optimizedId ("Tối ưu camera" run).
+  photoDense:(handle:string,id:string,alignmentId:string|null,optimizedId:string|null,grid:PhotoDenseGrid)=>host().core.invoke<PhotoRenderReceipt>("desktop_photo_dense",{handle,id,alignmentId,optimizedId,grid}),
   photoDenseStatus:(handle:string,id:string)=>host().core.invoke<PhotoSparseProgress|null>("desktop_photo_dense_status",{handle,id}),
   photoSparseList:(handle:string)=>host().core.invoke<PhotoSparseReceipt[]>("desktop_photo_sparse_list",{handle}),
   photoAlign:(handle:string,id:string,sparseId:string)=>host().core.invoke<PhotoAlignmentReceipt|null>("desktop_photo_align",{handle,id,sparseId}),
-  photoSparse:(handle:string,id:string,ordered:boolean)=>host().core.invoke<PhotoSparseReceipt>("desktop_photo_sparse",{handle,id,ordered}),
+  photoSparse:(handle:string,id:string,ordered:boolean,quality?:PhotoQuality)=>host().core.invoke<PhotoSparseReceipt>("desktop_photo_sparse",{handle,id,ordered,...(quality?{quality}:{})}),
   photoImportSparse:(handle:string,id:string)=>host().core.invoke<PhotoSparseReceipt|null>("desktop_photo_import_sparse",{handle,id}),
   photoSparseStatus:(handle:string,id:string)=>host().core.invoke<PhotoSparseProgress|null>("desktop_photo_sparse_status",{handle,id}),
   photoStage:(handle:string,id:string)=>host().core.invoke<PhotoDataset|null>("desktop_photo_stage",{handle,id}),
@@ -269,8 +279,9 @@ export const nativeProviders={
  rasterPreview:(handle:string,band:number)=>host().core.invoke<{width:number;height:number;bands:number;epsg:number|null;geotransform:number[];sample_width:number;sample_height:number;values:(number|null)[];display_samples?:(number|null)[];display_compute?:string}|null>("native_raster_preview",{handle,band})
 };
 export type ProcessingRef={layer:string;feature:string};
-export type ProcessingOp="buffer"|"clip"|"union"|"intersect"|"dissolve"|"spatial_join"|"difference"|"intersection"|"reproject";
-export type ProcessingRequest={operation:ProcessingOp;left:ProcessingRef[];right:ProcessingRef[];distance:number|null;name:string;field?:string};
+export type ProcessingOp="buffer"|"clip"|"union"|"intersect"|"dissolve"|"spatial_join"|"difference"|"intersection"|"reproject"|AnalysisAlgorithm;
+/** `parameters` carries SPEC 089/095 registry parameters; the GeoPackage host re-validates them. */
+export type ProcessingRequest={operation:ProcessingOp;left:ProcessingRef[];right:ProcessingRef[];distance:number|null;name:string;field?:string;parameters?:Record<string,number|string>};
 export type ProcessingCapability={id:string;enabled:boolean;name?:string;input?:string;coordinate_model?:string;reason?:string;max_features?:number;parameters_schema?:Record<string,unknown>};
 export type ProcessingResult={revision:string;count:number;layer?:string;data?:GeoJSON.FeatureCollection};
 export const unified={

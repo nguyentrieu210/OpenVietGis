@@ -32,8 +32,8 @@ use crate::recovery::{
     reconciliation_sql, safe_human_authority, AUTHORITY_QUERY, GIS_AUTHORITY_QUERY,
     QUARANTINE_REPORT_QUERY,
 };
-use chrono::{DateTime, SecondsFormat, Utc};
 use hmac::{Hmac, Mac};
+use ovg_core::Timestamp;
 use ovg_pyjson::{dumps_with, parse, same, Format, COMPACT_SORTED, J};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -840,13 +840,8 @@ fn verify_references(references: &[J], files: &Manifest) -> R<()> {
     Ok(())
 }
 
-fn isoformat(time: &DateTime<Utc>) -> String {
-    let format = if time.timestamp_subsec_micros() == 0 {
-        SecondsFormat::Secs
-    } else {
-        SecondsFormat::Micros
-    };
-    time.to_rfc3339_opts(format, false)
+fn isoformat(time: &Timestamp) -> String {
+    time.isoformat()
 }
 
 fn same_inventory(a: &(Vec<J>, J), b: &(Vec<J>, J)) -> bool {
@@ -878,7 +873,7 @@ pub fn backup_docker_postgres_and_artifacts(a: &BackupArgs) -> R<J> {
     let key = load_manifest_key(&a.manifest_key_file, &[&a.backup_dir, &a.artifact_dir])?;
     validate_db_identifier(&a.db_user)?;
     validate_db_identifier(&a.db_name)?;
-    let started = Utc::now();
+    let started = Timestamp::now();
     let (container, user, name) = (
         a.container_name.as_str(),
         a.db_user.as_str(),
@@ -953,7 +948,7 @@ pub struct RestoreArgs {
 struct Prepared {
     manifest: J,
     files: Manifest,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     verified_sql: File,
 }
 
@@ -1019,10 +1014,9 @@ fn prepare_restore(a: &RestoreArgs) -> R<Prepared> {
         return Err("Unsafe or non-isolated restore database name".to_owned());
     }
     let stamp = field_str(&manifest, "created_at")?;
-    let created_at = DateTime::parse_from_rfc3339(&stamp.replacen(' ', "T", 1))
-        .map_err(|_| "Invalid backup consistency timestamp".to_owned())?
-        .with_timezone(&Utc);
-    if created_at > Utc::now() {
+    let created_at = Timestamp::parse_rfc3339(&stamp.replacen(' ', "T", 1))
+        .map_err(|_| "Invalid backup consistency timestamp".to_owned())?;
+    if created_at > Timestamp::now() {
         return Err("Invalid backup consistency timestamp".to_owned());
     }
     if manifest.get("dump_file").and_then(J::as_str) != Some("database.sql") {
@@ -1198,10 +1192,7 @@ fn restore_verified(a: &RestoreArgs, prepared: Prepared, started: Instant) -> R<
         &inventory_now.0,
         &compute_artifact_manifest(&a.restore_artifact_dir)?,
     )?;
-    let age = Utc::now().signed_duration_since(created_at);
-    let age_seconds = age
-        .num_microseconds()
-        .map_or(age.num_seconds() as f64, |us| us as f64 / 1e6);
+    let age_seconds = (Timestamp::now() - created_at).whole_microseconds() as f64 / 1e6;
     Ok(J::obj(vec![
         (
             "restored_alembic_revision",
@@ -1613,9 +1604,10 @@ mod tests {
             let dump = b"SELECT 1;";
             fs::write(backup.join("database.sql"), dump).unwrap();
             let payload_hash = digest_of(payload);
-            let mut created_at = isoformat(&Utc::now());
+            let mut created_at = isoformat(&Timestamp::now());
             if failure == "future" {
-                created_at = isoformat(&(Utc::now() + chrono::Duration::hours(1)));
+                created_at =
+                    isoformat(&(Timestamp::now() + ovg_core::timestamp::Duration::hours(1)));
             }
             let manifest = J::obj(vec![
                 ("created_at", J::s(&created_at)),
