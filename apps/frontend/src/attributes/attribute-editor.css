@@ -1,23 +1,6 @@
-.ovg-feature-dialog .live-shade {
-  position: fixed;
-  inset: 0;
-  z-index: 4800;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  box-sizing: border-box;
-  place-items: center;
-  padding: 16px;
-  background: var(--ovg-wb-chrome);
-}
-.ovg-feature-dialog .live-shade > .live-modal.ovg-dialog-shell {
-  display: flex;
-  flex-direction: column;
-  width: min(var(--ovg-dialog-default-w, 640px), 100%);
-  min-width: 0;
-  max-width: 100%;
-  max-height: calc(100dvh - 32px);
-  box-sizing: border-box;
-  overflow: hidden;
+/* Feature forms render through the shared WorkbenchWindow (modal backdrop, modeless placement, stacking
+   and phone sheets live in packages/ui-react workbench/window.css). This file styles the form only. */
+.ovg-feature-dialog .live-modal.ovg-dialog-shell {
   border: 1px solid var(--ovg-ui-line-strong);
   border-radius: 8px;
   background: var(--ovg-ui-surface);
@@ -34,7 +17,6 @@
   padding: 10px 16px;
 }
 .ovg-feature-dialog header { justify-content: space-between; border-bottom: 1px solid var(--ovg-ui-line); }
-.ovg-feature-dialog .live-modal > header h2 { margin: 0; font: 600 17px/1.4 system-ui,sans-serif; }
 .ovg-feature-dialog .live-modal > .live-modal-body { display:block;min-height: 0; overflow: auto; padding: 0 16px; }
 .ovg-feature-dialog footer { justify-content: flex-end; border-top: 1px solid var(--ovg-ui-line); }
 .ovg-feature-dialog .ovg-form-field [role=alert] { color: var(--ovg-ui-danger); }

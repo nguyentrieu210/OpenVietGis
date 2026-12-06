@@ -13,8 +13,16 @@ export type WorkbenchWindowProps={
  /** Stable surface id (e.g. "gis.layer-properties"); defaults to the resize scope, then the title. */
  id?:string;surface?:WindowSurface;
  title:string;close:()=>void;children:ReactNode;resizeScope?:string;size?:DialogSize;footer?:ReactNode;closeOnBackdrop?:boolean;
+ /** Accessible name of the close button (e.g. "Đóng phân tích raster"). */
+ closeLabel?:string;
+ /** While true (a job is running) the close button is disabled and Escape/backdrop do not close. */
+ closeDisabled?:boolean;
+ /** Extra class on the window shell for feature content styling; never for placement or stacking. */
+ className?:string;
 };
-export function WorkbenchWindow({id,surface="modal",title,close,children,resizeScope,size="md",footer,closeOnBackdrop=true}:WorkbenchWindowProps){
+export function WorkbenchWindow({id,surface="modal",title,close:requestClose,children,resizeScope,size="md",footer,closeOnBackdrop=true,closeLabel="Đóng",closeDisabled=false,className=""}:WorkbenchWindowProps){
+ const blocked=useRef(closeDisabled);blocked.current=closeDisabled;
+ const close=()=>{if(!blocked.current)requestClose()};
  const [maximized,setMaximized]=useState(false),[offset,setOffset]=useState<{x:number;y:number}|null>(null);
  const host=useRef<HTMLDivElement>(null),modeless=surface==="modeless",surfaceId=id??resizeScope??"window:"+title;
  useLayoutEffect(()=>registerSurface(surfaceId,surface,host.current!),[surfaceId,surface]);
@@ -28,8 +36,8 @@ export function WorkbenchWindow({id,surface="modal",title,close,children,resizeS
   const end=()=>{bar.removeEventListener("pointermove",move);bar.removeEventListener("pointerup",end);bar.removeEventListener("pointercancel",end)};
   bar.addEventListener("pointermove",move);bar.addEventListener("pointerup",end);bar.addEventListener("pointercancel",end);
  };
- const dialog=<HostedDialog title={title} onRequestClose={close} modal={!modeless} escapeBlocked={()=>!!document.querySelector(".ovg-split-ghost")} data-dialog-size={size} className={"live-modal panel ovg-dialog-shell ovg-workbench-window"+(resizable?" ovg-resizable-modal":"")+(maximized?" ovg-dialog-maximized":"")} style={{"--ovg-dialog-default-w":width+"px"} as React.CSSProperties}>
-  <header onPointerDown={drag} data-drag-handle={modeless?"":undefined}><div><h2>{title}</h2></div>{canMaximize&&<button type="button" aria-label={maximized?"Khôi phục kích thước":"Phóng to cửa sổ"} title={maximized?"Khôi phục":"Phóng to"} onClick={()=>setMaximized(v=>!v)}>{maximized?"❐":"□"}</button>}<button type="button" aria-label="Đóng" title="Đóng (Esc)" onClick={close}>✕</button></header>
+ const dialog=<HostedDialog title={title} onRequestClose={close} modal={!modeless} escapeBlocked={()=>!!document.querySelector(".ovg-split-ghost")} data-dialog-size={size} className={"live-modal panel ovg-dialog-shell ovg-workbench-window"+(className?" "+className:"")+(resizable?" ovg-resizable-modal":"")+(maximized?" ovg-dialog-maximized":"")} style={{"--ovg-dialog-default-w":width+"px"} as React.CSSProperties}>
+  <header onPointerDown={drag} data-drag-handle={modeless?"":undefined}><div><h2>{title}</h2></div>{canMaximize&&<button type="button" aria-label={maximized?"Khôi phục kích thước":"Phóng to cửa sổ"} title={maximized?"Khôi phục":"Phóng to"} onClick={()=>setMaximized(v=>!v)}>{maximized?"❐":"□"}</button>}<button type="button" aria-label={closeLabel} title={closeLabel+" (Esc)"} disabled={closeDisabled} onClick={close}>✕</button></header>
   <div className="live-modal-body ovg:min-w-0 ovg:min-h-0">{children}</div>
   {footer&&<footer className="ovg-dialog-footer ovg-ui-actions">{footer}</footer>}
   {resizable&&!maximized&&<><Splitter storageKey={resizeScope+":w"} cssVar="--ovg-dialog-w" axis="x" edge="end" centered min={Math.min(modeless?320:420,width)} max={1400} defaultSize={width} label="Chiều rộng cửa sổ"/><Splitter storageKey={resizeScope+":h"} cssVar="--ovg-dialog-h" axis="y" edge="end" centered min={modeless?200:300} max={1000} defaultSize={640} label="Chiều cao cửa sổ"/></>}
