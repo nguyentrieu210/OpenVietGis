@@ -91,5 +91,5 @@
  .ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header.top.ovg-project-header[data-header-layout="compact"]{position:relative;grid-template-columns:auto minmax(0,1fr) auto auto}
  .ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"]>.ovg-header-tools-toggle{display:inline-flex!important;grid-column:4;grid-row:1}
  .ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar:not([data-open]){display:none}
- .ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar[data-open]{position:absolute;left:0;right:0;top:100%;grid-column:auto;grid-row:auto;padding:6px 8px;background:var(--color-bg-1,var(--ovg-ui-surface));border-bottom:1px solid var(--color-border,var(--ovg-ui-line));box-shadow:0 4px 10px var(--ovg-wb-shadow-ink,rgba(0,0,0,.1))}
+ .ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar[data-open]{position:absolute;left:0;right:0;top:100%;grid-column:auto;grid-row:auto;padding:6px 8px;background:var(--color-bg-1,var(--ovg-ui-surface));border-bottom:1px solid var(--color-border,var(--ovg-ui-line));box-shadow:0 4px 10px var(--ovg-wb-shadow-ink)}
 }

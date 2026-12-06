@@ -322,3 +322,30 @@ test('a tool opened at phone width becomes a readable drawer and explicit saves 
  const tab=page.locator('.dv-groupview .dv-tab',{hasText:'Survey results'});
  await expect.poll(async()=>{const t=(await tab.boundingBox())!,m=(await map.boundingBox())!;return t.x-(m.x+m.width)}).toBeGreaterThanOrEqual(-2);
 });
+
+test('phone drawers follow a loaded layout and reopened tools, and widening keeps separate groups',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?workbench&captureLayout');
+ const map=page.getByTestId('map-panel');await expect(map).toBeVisible();
+ const gridGroups=page.locator('.dv-grid-view .dv-groupview:not(.dv-edge-group .dv-groupview)');
+ const wideGroups=await gridGroups.count();
+ await page.getByRole('button',{name:'Capture layout'}).click();
+ await page.setViewportSize({width:390,height:800});
+ await expect(page.locator('.dv-edge-group')).toHaveCount(2);
+ // A layout loaded while narrow (workspace switch, layout catalog) is phone-sized again, not docked beside the map.
+ await page.getByRole('button',{name:'Restore captured layout'}).click();
+ await expect(page.locator('.dv-edge-group')).toHaveCount(2);
+ await expect.poll(async()=>Math.round((await map.boundingBox())!.width)).toBeGreaterThanOrEqual(300);
+ // A tool closed and opened again on the phone is a new tool: it opens as a drawer.
+ const openPlugin=async()=>{await page.getByLabel('Panel',{exact:true}).selectOption('plugin:survey:results');await page.getByRole('button',{name:'Open panel'}).click()};
+ await page.getByRole('button',{name:'Toggle plugin'}).click();await openPlugin();
+ await expect(page.locator('.dv-edge-group .dv-tab',{hasText:'Survey results'})).toBeVisible();
+ await page.getByRole('button',{name:'Toggle plugin'}).click();
+ await expect(page.getByTestId('plugin:survey:results-panel')).toHaveCount(0);
+ await page.getByRole('button',{name:'Toggle plugin'}).click();await openPlugin();
+ await expect(page.locator('.dv-edge-group .dv-tab',{hasText:'Survey results'})).toBeVisible();
+ await page.getByRole('button',{name:'Toggle plugin'}).click();
+ // Back to wide: every original side group returns as its own group, not merged into tabs.
+ await page.setViewportSize({width:1280,height:800});
+ await expect(page.locator('.dv-edge-group')).toHaveCount(0);
+ await expect(gridGroups).toHaveCount(wideGroups);
+});

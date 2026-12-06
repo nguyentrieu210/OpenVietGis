@@ -195,7 +195,7 @@ export function constrainWorkbench(api:DockviewApi,width:number,height:number,sp
 }
 /** Below this body width a side dock cannot share the row with a usable map. */
 export const NARROW_WORKBENCH_WIDTH=600;
-type NarrowedDocks=Map<string,{side:'left'|'right';width:number}>;
+type NarrowedDocks=Map<string,{side:'left'|'right';width:number;group:string}>;
 /** An expanded phone drawer: wide enough to read, leaving a strip of map to tap back to. */
 export const narrowDrawerWidth=(hostWidth:number)=>Math.max(160,Math.min(320,hostWidth-56));
 /** The layout a host may save. While a phone-width Workbench shows derived edge drawers,
@@ -219,7 +219,7 @@ export function collapseSideDocks(api:DockviewApi,specs:readonly PanelSpec[],nar
   return side?[{g,side,width:g.width}]:[];
  });
  for(const {g,side,width} of moves){
-  for(const p of g.panels)narrowed.set(p.id,{side,width});
+  for(const p of g.panels)narrowed.set(p.id,{side,width,group:g.id});
   api.revealEdgeGroupWithData(side,{groupId:g.id},{autoHide:false});
   const edge=api.getEdgeGroup(side);if(!edge)continue;
   // Size first: a collapsed edge keeps this as its expanded size.
@@ -227,16 +227,20 @@ export function collapseSideDocks(api:DockviewApi,specs:readonly PanelSpec[],nar
   if(only)edge.expand();else edge.collapse();
  }
 }
-/** Undo collapseSideDocks. Panels the user re-docked or closed meanwhile are left alone. */
+/** Undo collapseSideDocks. Panels the user re-docked or closed meanwhile are left alone.
+ * Each original group comes back as its own group (stacked on its side), not merged into tabs. */
 export function restoreSideDocks(api:DockviewApi,narrowed:NarrowedDocks){
- const map=api.getPanel('map');const targets=new Map<'left'|'right',NonNullable<ReturnType<DockviewApi['getPanel']>>['group']>();
- for(const [id,{side,width}] of narrowed){
+ type Group=NonNullable<ReturnType<DockviewApi['getPanel']>>['group'];
+ const map=api.getPanel('map');const targets=new Map<string,Group>(),sides=new Map<'left'|'right',Group>();
+ for(const [id,{side,width,group}] of narrowed){
   const p=api.getPanel(id);
   if(!map||!p||p.group.api.location.type!=='edge')continue;
-  const group=targets.get(side);
-  if(group){p.api.moveTo({group,position:'center',skipSetActive:true});continue}
-  p.api.moveTo({group:map.group,position:side,skipSetActive:true});targets.set(side,p.group);
-  if(width>0)p.group.api.setSize({width});
+  const target=targets.get(group);
+  if(target){p.api.moveTo({group:target,position:'center',skipSetActive:true});continue}
+  const column=sides.get(side);
+  p.api.moveTo(column?{group:column,position:'bottom',skipSetActive:true}:{group:map.group,position:side,skipSetActive:true});
+  targets.set(group,p.group);
+  if(!column){sides.set(side,p.group);if(width>0)p.group.api.setSize({width})}
  }
  narrowed.clear();
 }
@@ -340,23 +344,28 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  const registry=useMemo(()=>Object.fromEntries(registryIds.split('|').map(id=>[id,RegisteredPanel])),[registryIds]);
  const specs=new Map(panels.map(s=>[s.id,s]));
  // A narrow-host layout is derived from the saved wide one; never persist it.
- const narrowed=useRef<NarrowedDocks>(new Map()),narrowMode=useRef(false);
+ // `seen`: panels present while narrow; only panels not yet seen (newly opened tools) become drawers,
+ // so a user's own docking on a phone is never overridden and a closed-then-reopened tool is new again.
+ const narrowed=useRef<NarrowedDocks>(new Map()),narrowMode=useRef(false),seen=useRef(new Set<string>());
+ // A layout loaded from JSON or reset replaces the one the narrow state was derived from.
+ const forgetNarrow=(a:DockviewApi)=>{narrowMode.current=false;narrowed.current.clear();seen.current.clear();wideLayouts.delete(a)};
  const persist=(a:DockviewApi)=>{if(windowFlight.current||a.getPopouts().length||hidden.current.size||narrowMode.current)return;live.current.onSettledLayout?.(a);if(!persistLayout||fixedState.current)return;try{const saved=saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
  // Constraints and persistence run after the gesture/host resize settles, never
  // while Dockview is applying a pointer delta. A constraint cannot schedule itself.
  const settle=(a:DockviewApi)=>{clearTimeout(timer.current);timer.current=setTimeout(()=>{const host=bodyRef.current;if(!host||dragging.current||sizing.current||!host.clientWidth||!host.clientHeight)return;sizing.current=true;try{
   // Only on crossing the threshold, so a dock the user re-pins on a phone stays put.
-  if(!fixedState.current&&!fixedDockOrder&&!liveLock.current){
-   const narrow=host.clientWidth<NARROW_WORKBENCH_WIDTH,drawer=narrowDrawerWidth(host.clientWidth);
-   if(narrow&&!narrowMode.current){narrowMode.current=true;wideLayouts.set(a,a.toJSON());collapseSideDocks(a,live.current.panels,narrowed.current,drawer)}
-   else if(!narrow&&narrowMode.current){narrowMode.current=false;wideLayouts.delete(a);restoreSideDocks(a,narrowed.current)}
+  // A lock blocks narrowing, never the way back to the user's wide layout.
+  if(!fixedState.current&&!fixedDockOrder){
+   const narrow=host.clientWidth<NARROW_WORKBENCH_WIDTH,drawer=narrowDrawerWidth(host.clientWidth),free=!liveLock.current;
+   if(!narrow&&narrowMode.current){narrowMode.current=false;wideLayouts.delete(a);seen.current.clear();restoreSideDocks(a,narrowed.current)}
+   else if(narrow&&free&&!narrowMode.current){narrowMode.current=true;wideLayouts.set(a,a.toJSON());collapseSideDocks(a,live.current.panels,narrowed.current,drawer);seen.current=new Set(a.panels.map(p=>p.id))}
    // A tool opened on a phone (added, or a hidden managed group shown) becomes an open drawer
-   // instead of squeezing the map. Panels that already went through a drawer and that the user
-   // docked back into the grid are recorded in `narrowed` and stay where the user put them.
-   else if(narrow){
+   // instead of squeezing the map.
+   else if(narrow&&free){
     const map=a.getPanel('map')?.group;
-    const opened=new Set(a.groups.filter(g=>g!==map&&g.api.location.type==='grid'&&g.api.isVisible).flatMap(g=>g.panels.map(p=>p.id)).filter(id=>!narrowed.current.has(id)));
+    const opened=new Set(a.groups.filter(g=>g!==map&&g.api.location.type==='grid'&&g.api.isVisible).flatMap(g=>g.panels.map(p=>p.id)).filter(id=>!seen.current.has(id)));
     if(opened.size)collapseSideDocks(a,live.current.panels,narrowed.current,drawer,opened);
+    for(const p of a.panels)seen.current.add(p.id);
    }
   }
   constrainWorkbench(a,host.clientWidth,host.clientHeight,live.current.panels,!!fixedState.current||fixedDockOrder)}finally{sizing.current=false}persist(a)},180)};
@@ -374,24 +383,27 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
   let restored=false;if(!fixedAxis)try{let layout=readLayout(localStorage,storageKey,panels),migrated=false;if(!layout&&legacyStorageKey!==storageKey){layout=readLayout(localStorage,legacyStorageKey,panels);migrated=!!layout}if(layout){a.fromJSON(layout);restored=true;if(migrated&&saveLayout(localStorage,storageKey,a.toJSON(),panels))localStorage.removeItem(legacyStorageKey)}}catch{/* fallback */}
   if(!restored)initPreset(a,panels,preset,visiblePanels);
   syncMapHeader(a);
-  disposables.current.push(a.onDidLayoutChange(()=>{syncMapHeader(a);if(!sizing.current&&!dragging.current)settle(a)}));  disposables.current.push(a.onDidRemovePopoutGroup(()=>{if(!a.getPopouts().length){reportWindow(false);setWindowNotice('');clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}}));
+  disposables.current.push(a.onDidLayoutChange(()=>{syncMapHeader(a);if(!sizing.current&&!dragging.current)settle(a)}));
+  disposables.current.push(a.onDidLayoutFromJSON(()=>{forgetNarrow(a);settle(a)}));
+  // A closed tool is new again when reopened; checked after the event so a move between groups is not a close.
+  disposables.current.push(a.onDidRemovePanel(p=>{const id=p.id;queueMicrotask(()=>{if(!a.getPanel(id))seen.current.delete(id)})}));  disposables.current.push(a.onDidRemovePopoutGroup(()=>{if(!a.getPopouts().length){reportWindow(false);setWindowNotice('');clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}}));
   setApi(a);live.current.onReady?.(a);persist(a);
  };
  // The Dockview React child applies its component options before this host effect.
  // Registry revocation is not a user layout action and must also work while locked.
  useEffect(()=>{
   if(!api)return;
-  const available=new Map(panels.map(s=>[s.id,s]));
+  const available=new Map(panels.map(s=>[s.id,s]));let changed=false;
   for(const id of api.panels.map(p=>p.id)){
    const p=api.getPanel(id);if(!p)continue;
    const spec=available.get(id);
    if(!spec||(managed&&visiblePanels&&!spec.persistent&&!visiblePanels.includes(id))){
-    if(fixedDockOrder)preserveOuterWidths(api,panels,()=>removeDockPanelStable(api,p));else api.removePanel(p);
+    changed=true;if(fixedDockOrder)preserveOuterWidths(api,panels,()=>removeDockPanelStable(api,p));else api.removePanel(p);
    }else if(p.api.title!==spec.title)p.api.setTitle(spec.title);
   }
   for(const s of panels){
    if(api.getPanel(s.id)||(!s.persistent&&!(managed&&visiblePanels?.includes(s.id))))continue;
-   {const position=panelPosition(s,id=>!!api.getPanel(id),panels);const add=()=>api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position,...(position.direction==='within'?{}:panelSize(s.initialWidth,s.initialHeight)),minimumWidth:120,minimumHeight:80});if(fixedDockOrder&&s.outerDock&&!position.referencePanel)preserveOuterWidths(api,panels,add);else add()};
+   changed=true;{const position=panelPosition(s,id=>!!api.getPanel(id),panels);const add=()=>api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position,...(position.direction==='within'?{}:panelSize(s.initialWidth,s.initialHeight)),minimumWidth:120,minimumHeight:80});if(fixedDockOrder&&s.outerDock&&!position.referencePanel)preserveOuterWidths(api,panels,add);else add()};
   }
   if(fixedAxis){
    if(priorAxis.current!==fixedAxis)resetPresetInPlace(api,panels,preset,visiblePanels,true);
@@ -402,7 +414,7 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
   }else{
    syncMapHeader(api);
    // Registry adds/removes emit no layout-change event; settle so a tool opened on a phone becomes a drawer.
-   settle(api);
+   if(changed)settle(api);
   }
   let pruned=false;for(const id of hidden.current)if(!api.getGroup(id)){hidden.current.delete(id);pruned=true}if(pruned){setHiddenGroups([...hidden.current]);clearTimeout(timer.current);timer.current=setTimeout(()=>persist(api),120)}
  },[api,panels,managed,visiblePanels,fixedAxis,fixedDockOrder]);
@@ -479,7 +491,7 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  const layoutControls=<><Select aria-label={t.panel} value={activeSelection} onChange={e=>setSelected(e.target.value)}>{options.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</Select>
  <Button disabled={effectiveLock} onClick={open}>{t.open}</Button>{!fixedDockOrder&&<><Button disabled={effectiveLock} onClick={()=>move('left')}>{t.left}</Button><Button disabled={effectiveLock} onClick={()=>move('right')}>{t.right}</Button><Button disabled={effectiveLock} onClick={()=>move('bottom')}>{t.bottom}</Button><Button disabled={effectiveLock} onClick={()=>move('center')}>{t.tab}</Button><Button disabled={effectiveLock} onClick={float}>{t.float}</Button><Button disabled={effectiveLock||!find()||find()?.id==='map'||!!find()?.group.panels.some(x=>specs.get(x.id)?.persistent)} onClick={autoHide}>{t.autoHide}</Button>{find()?.group.api.location.type==='edge'&&<Button disabled={effectiveLock} onClick={pinEdge}>{t.pin}</Button>}</>}
  <Button disabled={effectiveLock} onClick={()=>{const p=find();if(p)p.api.isMaximized()?p.api.exitMaximized():p.api.maximize()}}>{t.maximize}</Button>
- <Button disabled={locked||windowBusy} aria-pressed={userLocked} onClick={toggleUserLock}>{locale==='vi'?(userLocked?'Mở khóa bố cục':'Khóa bố cục'):(userLocked?'Unlock layout':'Lock layout')}</Button><Button disabled={effectiveLock||!canReset} onClick={()=>{if(!effectiveLock&&api&&canReset?.()===true){revealAll();resetPresetInPlace(api,panels,preset,visiblePanels,fixedDockOrder)}}}>{t.reset}</Button>{!fixedDockOrder&&<><Button disabled={effectiveLock} onClick={collapseGroup}>{locale==='vi'?'Ẩn nhóm':'Hide group'}</Button>{hiddenGroups.length>0&&<Button disabled={effectiveLock} onClick={revealAll}>{locale==='vi'?'Hiện nhóm đã ẩn':'Show hidden groups'}</Button>}{browserPopoutUrl&&<Button disabled={effectiveLock||!selectedSpec?.readOnlyPopout} onClick={()=>void popout()}>{locale==='vi'?'Tách cửa sổ':'Detach window'}</Button>}{windowBusy&&<Button onClick={rejoin}>{locale==='vi'?'Gắn lại cửa sổ':'Rejoin window'}</Button>}</>}</>;
+ <Button disabled={locked||windowBusy} aria-pressed={userLocked} onClick={toggleUserLock}>{locale==='vi'?(userLocked?'Mở khóa bố cục':'Khóa bố cục'):(userLocked?'Unlock layout':'Lock layout')}</Button><Button disabled={effectiveLock||!canReset} onClick={()=>{if(!effectiveLock&&api&&canReset?.()===true){revealAll();forgetNarrow(api);resetPresetInPlace(api,panels,preset,visiblePanels,fixedDockOrder);settle(api)}}}>{t.reset}</Button>{!fixedDockOrder&&<><Button disabled={effectiveLock} onClick={collapseGroup}>{locale==='vi'?'Ẩn nhóm':'Hide group'}</Button>{hiddenGroups.length>0&&<Button disabled={effectiveLock} onClick={revealAll}>{locale==='vi'?'Hiện nhóm đã ẩn':'Show hidden groups'}</Button>}{browserPopoutUrl&&<Button disabled={effectiveLock||!selectedSpec?.readOnlyPopout} onClick={()=>void popout()}>{locale==='vi'?'Tách cửa sổ':'Detach window'}</Button>}{windowBusy&&<Button onClick={rejoin}>{locale==='vi'?'Gắn lại cửa sổ':'Rejoin window'}</Button>}</>}</>;
  const keyHandler=(e:ReactKeyboardEvent)=>{if(e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement||!e.altKey||!e.shiftKey||effectiveLock||fixedDockOrder)return;const actions:Record<string,()=>void>={ArrowLeft:()=>move("left"),ArrowRight:()=>move("right"),ArrowDown:()=>move("bottom"),ArrowUp:()=>move("center")};const action=actions[e.key];if(action){e.preventDefault();e.stopPropagation();action()}};
  const toolbar=<div className="ovg-workbench-tools" role="toolbar" aria-label={locale==='vi'?'Bố cục không gian làm việc':'Workspace layout'} onKeyDown={keyHandler}>{managed&&!compact?<details className="ovg-workbench-window-menu"><summary>{locale==='vi'?'Cửa sổ':'Window'}</summary><div>{layoutControls}</div></details>:layoutControls}{windowNotice&&<small role='status'>{windowNotice}</small>}{children}</div>;
  const compactMenu=<details className="ovg-workbench-compact"><summary>{locale==='vi'?'Bố cục bảng':'Panel layout'}</summary>{toolbar}</details>;
