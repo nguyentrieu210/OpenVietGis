@@ -242,9 +242,9 @@ async fn retry_job(
         return Err(EditError::InvalidRequest.into());
     };
     scope.authorize(Permission::Edit).await?;
-    if let Some(succeeded) = processing_jobs::retry_job_prepare(&mut scope, job_id).await? {
+    if let Some(current) = processing_jobs::retry_job_prepare(&mut scope, job_id).await? {
         scope.commit().await?;
-        return Ok(Json(succeeded));
+        return Ok(Json(current));
     }
     scope.commit().await?;
 
@@ -252,6 +252,8 @@ async fn retry_job(
     Ok(Json(executed))
 }
 
+/// Claim, run and publish in two short transactions: no job row or input source stays locked
+/// while the CPU work runs, so cancel, retry, editing and other requests are not blocked by it.
 async fn execute_job_bounded(
     state: &AppState,
     actor: &Actor,
@@ -259,19 +261,48 @@ async fn execute_job_bounded(
     project: &str,
     job_id: Uuid,
 ) -> Result<Value, Failure> {
+    let mut scope = edit_scope(state, actor, organization, project).await?;
+    let claimed = processing_jobs::lock_and_prepare_execution(&mut scope, job_id).await?;
+    scope.commit().await?;
+    let inputs = match claimed {
+        ExecutionLockState::Terminal(wire) => return Ok(wire),
+        ExecutionLockState::Ready(inputs) => inputs,
+    };
+    let outcome = run_cpu(state, &inputs).await;
+
+    let mut scope = edit_scope(state, actor, organization, project).await?;
+    if let Some(current) = processing_jobs::reclaim_execution(&mut scope, &inputs).await? {
+        scope.commit().await?;
+        return Ok(current);
+    }
+    let wire = match outcome {
+        Ok(output) => processing_jobs::publish_execution(&mut scope, &inputs, &output).await?,
+        Err((code, msg)) => processing_jobs::fail_job(&mut scope, job_id, &code, &msg).await?,
+    };
+    scope.commit().await?;
+    Ok(wire)
+}
+
+async fn edit_scope<'a>(
+    state: &'a AppState,
+    actor: &Actor,
+    organization: &str,
+    project: &str,
+) -> Result<ovg_storage::editing::EditScope<'a>, Failure> {
     let Some(mut scope) = open(state, actor, organization, project, Guard::ScopedDenied).await?
     else {
         return Err(EditError::InvalidRequest.into());
     };
     scope.authorize(Permission::Edit).await?;
+    Ok(scope)
+}
 
-    let inputs = match processing_jobs::lock_and_prepare_execution(&mut scope, job_id).await? {
-        ExecutionLockState::Terminal(wire) => {
-            scope.commit().await?;
-            return Ok(wire);
-        }
-        ExecutionLockState::Ready(inputs) => inputs,
-    };
+/// Validate and hash the output on the bounded executor. `Err` carries the job failure.
+async fn run_cpu(
+    state: &AppState,
+    inputs: &processing_jobs::ExecutionInputs,
+) -> Result<processing_jobs::CpuValidatedOutput, (String, String)> {
+    let job_id = inputs.job_id;
 
     let cpu_slot = Arc::new(Mutex::new(None));
     let cpu_slot_worker = Arc::clone(&cpu_slot);
@@ -295,49 +326,31 @@ async fn execute_job_bounded(
         },
     );
 
-    let handle = match submit_res {
-        Ok((_, handle)) => handle,
-        Err(_) => {
-            let failed = processing_jobs::fail_job(
-                &mut scope,
-                job_id,
-                "PROCESSING_BUSY",
-                "processing executor queue is full",
-            )
-            .await?;
-            scope.commit().await?;
-            return Ok(failed);
-        }
+    let Ok((_, handle)) = submit_res else {
+        return Err((
+            "PROCESSING_BUSY".to_owned(),
+            "processing executor queue is full".to_owned(),
+        ));
     };
 
-    let wire = match handle.await {
-        Ok(record) if record.status == JobStatus::Succeeded => {
-            let cpu_out = cpu_slot
-                .lock()
-                .expect("cpu slot mutex poisoned")
-                .take()
-                .unwrap_or_else(|| {
-                    Err(EditError::Internal(
-                        "missing cpu output from succeeded worker".into(),
-                    ))
-                });
-            match cpu_out {
-                Ok(output) => {
-                    processing_jobs::publish_execution(&mut scope, &inputs, &output).await?
-                }
-                Err(err) => {
-                    let (code, msg) = processing_jobs::failure_code_message(&err);
-                    processing_jobs::fail_job(&mut scope, job_id, &code, &msg).await?
-                }
-            }
-        }
+    match handle.await {
+        Ok(record) if record.status == JobStatus::Succeeded => cpu_slot
+            .lock()
+            .expect("cpu slot mutex poisoned")
+            .take()
+            .unwrap_or_else(|| {
+                Err(EditError::Internal(
+                    "missing cpu output from succeeded worker".into(),
+                ))
+            })
+            .map_err(|err| processing_jobs::failure_code_message(&err)),
         Ok(record) => {
             let cpu_err = cpu_slot
                 .lock()
                 .expect("cpu slot mutex poisoned")
                 .take()
                 .and_then(Result::err);
-            let (code, msg) = if let Some(err) = cpu_err {
+            Err(if let Some(err) = cpu_err {
                 processing_jobs::failure_code_message(&err)
             } else if record.error.as_deref() == Some("job timed out") {
                 ("PROCESSING_TIMEOUT".to_owned(), "job timed out".to_owned())
@@ -348,22 +361,13 @@ async fn execute_job_bounded(
                         .error
                         .unwrap_or_else(|| "processing could not safely publish output".to_owned()),
                 )
-            };
-            processing_jobs::fail_job(&mut scope, job_id, &code, &msg).await?
+            })
         }
-        Err(_) => {
-            processing_jobs::fail_job(
-                &mut scope,
-                job_id,
-                "PROCESSING_FAILED",
-                "worker terminated unexpectedly",
-            )
-            .await?
-        }
-    };
-
-    scope.commit().await?;
-    Ok(wire)
+        Err(_) => Err((
+            "PROCESSING_FAILED".to_owned(),
+            "worker terminated unexpectedly".to_owned(),
+        )),
+    }
 }
 
 fn query_limit(uri: &Uri) -> Result<i64, Failure> {

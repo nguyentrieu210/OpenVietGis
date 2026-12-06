@@ -88,6 +88,19 @@ fn now_micros() -> Timestamp {
     Timestamp::now().trunc_subsecs(6)
 }
 
+/// How long a `running` claim protects a job from a second execution. The executor times work
+/// out after a minute, so an older claim belongs to a request that died before it finished.
+const CLAIM_LEASE_MINUTES: i64 = 10;
+
+/// Whether another request is still running this job (see [`CLAIM_LEASE_MINUTES`]).
+fn claim_is_live(row: &PgRow, status: &str) -> Result<bool, EditError> {
+    if status != "running" {
+        return Ok(false);
+    }
+    let claimed: Timestamp = row.try_get("updated_at").map_err(edit_db_error)?;
+    Ok(claimed + ovg_core::timestamp::Duration::minutes(CLAIM_LEASE_MINUTES) > now_micros())
+}
+
 fn row_wire(row: &PgRow) -> Result<Value, AppError> {
     let completed_at = row
         .try_get::<Option<Timestamp>, _>("completed_at")
@@ -871,7 +884,8 @@ async fn submit_job_tx(
     })
 }
 
-/// Lock job for retry, reset to `queued` with incremented `attempt_count`, or return immediately.
+/// Lock job for retry, reset to `queued` with incremented `attempt_count`, or return immediately
+/// when it already succeeded or another request is still running it.
 pub async fn retry_job_prepare(
     scope: &mut EditScope<'_>,
     job_id: Uuid,
@@ -899,7 +913,7 @@ pub async fn retry_job_prepare(
         ));
     }
     let status: String = row.try_get("status").map_err(edit_db_error)?;
-    if status == "succeeded" {
+    if status == "succeeded" || claim_is_live(&row, &status)? {
         return Ok(Some(row_wire_edit(&row)?));
     }
 
@@ -944,6 +958,9 @@ pub struct ExecutionInputs {
     pub output_family: String,
     pub output_fields: Vec<(String, String, String, bool)>,
     pub raw_rows: Vec<RawOutputRow>,
+    /// `updated_at` written when this execution claimed the job. Any later write (cancel,
+    /// retry, a newer claim) means this execution no longer owns it.
+    pub claimed_at: Timestamp,
 }
 
 #[allow(clippy::large_enum_variant)] // matched once per job, never stored in bulk
@@ -1159,6 +1176,10 @@ async fn require_web_domain(
 
 /// Lock the job row `FOR UPDATE`, check terminal/quarantine states, validate pins,
 /// mark `running`, and fetch raw PostGIS output rows inside a savepoint.
+///
+/// Commit right after this: the CPU work runs without a transaction, and
+/// [`reclaim_execution`] relocks the job before publishing. A job another request is
+/// still running comes back as `Terminal` with its current state.
 pub async fn lock_and_prepare_execution(
     scope: &mut EditScope<'_>,
     job_id: Uuid,
@@ -1187,6 +1208,9 @@ pub async fn lock_and_prepare_execution(
     }
     let status: String = row.try_get("status").map_err(edit_db_error)?;
     if matches!(status.as_str(), "succeeded" | "cancelled") {
+        return Ok(ExecutionLockState::Terminal(row_wire_edit(&row)?));
+    }
+    if claim_is_live(&row, &status)? {
         return Ok(ExecutionLockState::Terminal(row_wire_edit(&row)?));
     }
 
@@ -2062,6 +2086,7 @@ async fn prepare_inside_savepoint(
         }
     }
 
+    let claimed_at = now_micros();
     sqlx::query(
         "UPDATE processing.jobs
          SET status = 'running', updated_at = $4, completed_at = NULL
@@ -2070,7 +2095,7 @@ async fn prepare_inside_savepoint(
     .bind(org_id)
     .bind(project_id)
     .bind(job_id)
-    .bind(now_micros())
+    .bind(claimed_at)
     .execute(&mut **sp)
     .await
     .map_err(edit_db_error)?;
@@ -2733,6 +2758,7 @@ async fn prepare_inside_savepoint(
         output_family,
         output_fields,
         raw_rows,
+        claimed_at,
     })
 }
 
@@ -2893,6 +2919,33 @@ pub fn validate_and_hash_cpu(
         schema_fields,
         rows,
     })
+}
+
+/// Relock a job claimed by [`lock_and_prepare_execution`] in a new transaction. `None` when
+/// this execution still owns it; otherwise the job's current state, which the execution must
+/// return without publishing or failing the job (it was cancelled, retried or reclaimed).
+pub async fn reclaim_execution(
+    scope: &mut EditScope<'_>,
+    inputs: &ExecutionInputs,
+) -> Result<Option<Value>, EditError> {
+    let row = sqlx::query(
+        "SELECT * FROM processing.jobs
+         WHERE organization_id = $1 AND project_id = $2 AND id = $3
+         FOR UPDATE",
+    )
+    .bind(scope.organization_id())
+    .bind(scope.project_id())
+    .bind(inputs.job_id)
+    .fetch_optional(&mut **scope.tx_mut())
+    .await
+    .map_err(edit_db_error)?
+    .ok_or_else(|| EditError::not_found("processing job not found"))?;
+    let status: String = row.try_get("status").map_err(edit_db_error)?;
+    let at: Timestamp = row.try_get("updated_at").map_err(edit_db_error)?;
+    if status == "running" && at == inputs.claimed_at {
+        return Ok(None);
+    }
+    Ok(Some(row_wire_edit(&row)?))
 }
 
 /// Atomically publish the derived source/layer/features/audit/catalog_changes inside a savepoint,
