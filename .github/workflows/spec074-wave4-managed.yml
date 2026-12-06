@@ -21,6 +21,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            apps/desktop/managed-host -> target
       - name: Native managed-host tests with isolated SQLCipher linkage
         run: cargo test --manifest-path apps/desktop/managed-host/Cargo.toml --lib --tests
       - name: Inspect isolated dependency graph

@@ -26,6 +26,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            infra/desktop/wave0/tauri-spike -> target
+            infra/desktop/tooling -> target
       - name: Generate deterministic Tauri spike icons
         run: cargo run --locked --manifest-path ../../tooling/Cargo.toml -- generate-icons "${{ github.workspace }}"
       - if: runner.os == 'Linux'
