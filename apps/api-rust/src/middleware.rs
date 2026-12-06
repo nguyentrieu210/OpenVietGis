@@ -3,11 +3,23 @@
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderName, HeaderValue, StatusCode, Uri};
 use axum::middleware::Next;
-use axum::response::Response;
-use std::time::Instant;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use futures_util::FutureExt;
+use ovg_core::{AppError, ErrorEnvelope};
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
+use crate::error::ApiError;
 use crate::state::AppState;
+
+/// Longest a handler may take to produce its response head, as nginx `proxy_read_timeout`
+/// (infra/prod/nginx.conf). Its future is then dropped. An open transaction rolls back, but a
+/// statement already sent runs to its end in Postgres, and a commit in flight or spawned work may
+/// still take effect: hence 504 (outcome unknown), never 503, which the SDKs repeat.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub static REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
 
@@ -55,6 +67,49 @@ pub async fn request_id_and_metrics(
     response
 }
 
+/// Answer a handler's panic or hang with the JSON error envelope and request ID, instead of a
+/// dropped connection or a request that never ends. Layered inside CORS and tracing (lib.rs), so
+/// browsers can read the answer and the trace layer sees the 5xx.
+pub async fn guard_handler(req: Request, next: Next) -> Response {
+    let req_id = req.extensions().get::<RequestId>().map(|id| id.0.clone());
+    guarded(next.run(req), REQUEST_TIMEOUT, req_id).await
+}
+
+/// Only until the response head is ready: a panic inside a streamed body is not caught here.
+async fn guarded(
+    run: impl Future<Output = Response>,
+    limit: Duration,
+    req_id: Option<String>,
+) -> Response {
+    match tokio::time::timeout(limit, AssertUnwindSafe(run).catch_unwind()).await {
+        Ok(Ok(response)) => response,
+        Ok(Err(panic)) => {
+            let message = if let Some(text) = panic.downcast_ref::<&str>() {
+                *text
+            } else if let Some(text) = panic.downcast_ref::<String>() {
+                text.as_str()
+            } else {
+                "non-text payload"
+            };
+            let error = AppError::internal(format!("request handler panicked: {message}"));
+            ApiError::new(error, req_id).into_response()
+        }
+        Err(_) => {
+            tracing::error!(
+                request_id = req_id.as_deref().unwrap_or(""),
+                limit_secs = limit.as_secs(),
+                "request handler timed out"
+            );
+            let mut envelope = ErrorEnvelope::new(
+                "REQUEST_TIMEOUT",
+                "The request took too long. It may still have taken effect.",
+            );
+            envelope.request_id = req_id;
+            (StatusCode::GATEWAY_TIMEOUT, Json(envelope)).into_response()
+        }
+    }
+}
+
 /// Query keys that carry credentials (the OGC services refuse `access_token`; clients may still send it).
 const SECRET_QUERY_KEYS: [&str; 1] = ["access_token"];
 
@@ -89,8 +144,58 @@ pub fn loggable_uri(uri: &Uri) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::loggable_uri;
-    use axum::http::Uri;
+    use super::{guarded, loggable_uri};
+    use axum::http::{StatusCode, Uri};
+    use axum::response::{IntoResponse, Response};
+    use std::time::Duration;
+
+    async fn envelope(response: Response) -> serde_json::Value {
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn panics_and_hangs_answer_with_the_error_envelope() {
+        let limit = Duration::from_millis(50);
+        let id = |id: &str| Some(id.to_owned());
+        let ok = guarded(
+            async { StatusCode::ACCEPTED.into_response() },
+            limit,
+            id("r1"),
+        )
+        .await;
+        assert_eq!(ok.status(), StatusCode::ACCEPTED);
+
+        fn handler_bug() -> Response {
+            panic!("handler bug")
+        }
+        let panicked = guarded(async { handler_bug() }, limit, id("r2")).await;
+        assert_eq!(panicked.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = envelope(panicked).await.to_string();
+        assert!(body.contains("r2"), "{body}");
+        assert!(
+            !body.contains("handler bug"),
+            "panic text must not reach the client: {body}"
+        );
+
+        let hung = guarded(
+            async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                StatusCode::OK.into_response()
+            },
+            limit,
+            id("r3"),
+        )
+        .await;
+        assert_eq!(hung.status(), StatusCode::GATEWAY_TIMEOUT);
+        let body = envelope(hung).await.to_string();
+        assert!(
+            body.contains("REQUEST_TIMEOUT") && body.contains("r3"),
+            "{body}"
+        );
+    }
 
     fn redact(uri: &str) -> String {
         loggable_uri(&uri.parse::<Uri>().expect("valid uri"))
