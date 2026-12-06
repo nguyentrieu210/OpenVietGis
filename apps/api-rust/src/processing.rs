@@ -224,9 +224,10 @@ async fn cancel_job(
         return Err(EditError::InvalidRequest.into());
     };
     scope.authorize(Permission::Edit).await?;
-    let _ = state.jobs.cancel_job(JobId(job_id));
     let result = processing_jobs::cancel_job_scoped(&mut scope, job_id).await?;
     scope.commit().await?;
+    // After the commit: a cancel that waited for a claim then reaches the CPU work it started.
+    let _ = state.jobs.cancel_job(JobId(job_id));
     Ok(Json(result))
 }
 
@@ -252,8 +253,8 @@ async fn retry_job(
     Ok(Json(executed))
 }
 
-/// Claim, run and publish in two short transactions: no job row or input source stays locked
-/// while the CPU work runs, so cancelling the job or editing its inputs is not blocked by it.
+/// Run a job in a task of its own, so a dropped request (client gone, request timeout) cannot
+/// stop it between its claim and its result.
 async fn execute_job_bounded(
     state: &AppState,
     actor: Actor,
@@ -261,32 +262,59 @@ async fn execute_job_bounded(
     project: &str,
     job_id: Uuid,
 ) -> Result<Value, Failure> {
-    let mut scope = edit_scope(state, &actor, organization, project).await?;
+    let state = state.clone();
+    let (organization, project) = (organization.to_owned(), project.to_owned());
+    tokio::spawn(async move { execute(&state, &actor, &organization, &project, job_id).await })
+        .await
+        .unwrap_or_else(|error| {
+            // A claim left behind expires after CLAIM_LEASE_MINUTES; the job can then run again.
+            tracing::error!(%job_id, %error, "processing task ended unexpectedly");
+            Err(EditError::Internal("processing task ended unexpectedly".into()).into())
+        })
+}
+
+/// Claim, run and publish in two short transactions: no job row or input source stays locked
+/// while the CPU work runs, so cancelling the job or editing its inputs is not blocked by it.
+async fn execute(
+    state: &AppState,
+    actor: &Actor,
+    organization: &str,
+    project: &str,
+    job_id: Uuid,
+) -> Result<Value, Failure> {
+    let mut scope = edit_scope(state, actor, organization, project).await?;
     let claimed = processing_jobs::lock_and_prepare_execution(&mut scope, job_id).await?;
     scope.commit().await?;
     let inputs = match claimed {
         ExecutionLockState::Terminal(wire) => return Ok(wire),
         ExecutionLockState::Ready(inputs) => inputs,
     };
-    // The claim is committed. Finish in a task of its own, so a dropped request (client gone,
-    // request timeout) cannot leave the job running with nothing working on it.
-    let state = state.clone();
-    let (organization, project) = (organization.to_owned(), project.to_owned());
-    tokio::spawn(async move {
-        let outcome = run_cpu(&state, &inputs).await;
-        let finished = finish(&state, &actor, &organization, &project, &inputs, outcome).await;
-        if finished.is_err() {
-            // Best effort: record a failure rather than leave the claim to expire.
-            let lost = Err((
-                "PROCESSING_FAILED".to_owned(),
-                "the job result could not be recorded".to_owned(),
-            ));
-            let _ = finish(&state, &actor, &organization, &project, &inputs, lost).await;
-        }
-        finished
-    })
-    .await
-    .map_err(|_| EditError::Internal("processing task ended unexpectedly".into()))?
+    let outcome = run_cpu(state, &inputs).await;
+    let error = match finish(state, actor, organization, project, &inputs, outcome).await {
+        Err(error) => error,
+        done => return done,
+    };
+    // Recording rechecks the requester's session and Edit permission. If they are gone, or the
+    // database failed, the failure below cannot be recorded either and the claim stays until it
+    // expires (CLAIM_LEASE_MINUTES). Meanwhile any editor can cancel the job.
+    tracing::error!(%job_id, error = %describe(&error), "processing result could not be recorded");
+    let lost = Err((
+        "PROCESSING_FAILED".to_owned(),
+        "the job result could not be recorded".to_owned(),
+    ));
+    finish(state, actor, organization, project, &inputs, lost)
+        .await
+        .map_err(|again| {
+            tracing::error!(%job_id, error = %describe(&again), "processing job stays running until its claim expires");
+            error
+        })
+}
+
+fn describe(failure: &Failure) -> String {
+    match failure {
+        Failure::Edit(error) => format!("{error:?}"),
+        Failure::Identity(_) => "authentication failed".to_owned(),
+    }
 }
 
 /// Publish or fail a claimed job, unless a cancel or retry has replaced the claim.
@@ -333,6 +361,18 @@ async fn run_cpu(
     inputs: &processing_jobs::ExecutionInputs,
 ) -> Result<processing_jobs::CpuValidatedOutput, (String, String)> {
     let job_id = inputs.job_id;
+    // A cancelled earlier run of this job may still be stopping. It has the same executor id, so
+    // running both would mix up their records and cancel tokens.
+    if state
+        .jobs
+        .get_job(JobId(job_id))
+        .is_some_and(|run| !run.status.is_terminal())
+    {
+        return Err((
+            "PROCESSING_BUSY".to_owned(),
+            "an earlier run of this job is still stopping".to_owned(),
+        ));
+    }
 
     let cpu_slot = Arc::new(Mutex::new(None));
     let cpu_slot_worker = Arc::clone(&cpu_slot);
