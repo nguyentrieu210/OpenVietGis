@@ -750,7 +750,10 @@ pub fn render(
             "Ảnh đã căn chỉnh",
             format!("{}{pct}", int(s.images_aligned.into())),
         ),
-        ("Ảnh có GPS trong EXIF", int(s.images_with_gps.into())),
+        (
+            "Ảnh đã căn chỉnh có GPS trong EXIF",
+            int(s.images_with_gps.into()),
+        ),
         (
             "Độ cao bay trung bình",
             opt(s.flying_altitude_m, 1, "m", missing),

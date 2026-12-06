@@ -42,7 +42,7 @@ export function ReportBody({m}:{m:PhotoReportModel}){
   <p>Mô hình {m.sparse_id.slice(0,8)} · lập lúc {m.created_utc} · {m.schema}</p>
   <h2>1. Tổng quan khảo sát</h2>
   <Overlap o={m.overlap}/>
-  {kv("Tổng quan khảo sát",[["Số ảnh",int(s.images_total)],["Ảnh đã căn chỉnh",int(s.images_aligned)],["Ảnh có GPS trong EXIF",int(s.images_with_gps)],
+  {kv("Tổng quan khảo sát",[["Số ảnh",int(s.images_total)],["Ảnh đã căn chỉnh",int(s.images_aligned)],["Ảnh đã căn chỉnh có GPS trong EXIF",int(s.images_with_gps)],
    ["Độ cao bay trung bình",num(s.flying_altitude_m,1,"m",miss)],["Độ phân giải mặt đất (GSD)",num(s.gsd_m==null?null:s.gsd_m*100,2,"cm/px",miss)],
    ["Diện tích phủ",num(s.coverage_area_m2==null?null:s.coverage_area_m2/1e6,4,"km²",miss)],["SHA-256 ảnh đầu vào",<code>{m.input_sha256}</code>],["SHA-256 mô hình",<code>{m.model_sha256}</code>]])}
   <h2>2. Hiệu chỉnh camera</h2>

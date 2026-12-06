@@ -98,7 +98,10 @@ fn acquire(handle:Uuid,id:Uuid,kind:JobKind)->Result<Guard,&'static str>{
  let mut s=active().lock().map_err(|_|"SESSION_FAILED")?;
  if s.is_some(){return Err("PHOTO_JOB_BUSY");}
  let job=Arc::new(Active{handle,id,kind,cancel:AtomicBool::new(false),completed:AtomicU64::new(0),copied:AtomicU64::new(0),total_files:AtomicU64::new(0),total_bytes:AtomicU64::new(0),phase:AtomicU64::new(0)});
- *s=Some(job.clone());Ok(Guard(job))
+ *s=Some(job.clone());drop(s);let guard=Guard(job);
+ // A camera optimization holds its own slot and checks ours while holding it, so take ours first, then check.
+ if georef::running(){return Err("PHOTO_JOB_BUSY");}
+ Ok(guard)
 }
 fn read_dataset(project:&std::path::Path)->Result<Option<Dataset>,&'static str>{
  let dir=project.join("photogrammetry-input");
@@ -962,6 +965,7 @@ pub(crate) fn model_source(project:&std::path::Path,product_id:Uuid,cancel:&Atom
  Ok(ModelSource{grid,z,epsg:p.epsg,vertical_datum:p.vertical_datum,views,images})
 }
 /// A model job must not start beside a photo job: both can need gigabytes of RAM.
-pub(crate) fn job_running()->bool{active().lock().map_or(true,|s|s.is_some())}
+fn slot_taken()->bool{active().lock().map_or(true,|s|s.is_some())}
+pub(crate) fn job_running()->bool{slot_taken()||georef::running()}
 #[path="photo_georef.rs"]
 pub(crate) mod georef;

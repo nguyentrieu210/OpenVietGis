@@ -378,7 +378,12 @@ const MODELS: [(&str, &[&str]); 11] = [
 ];
 
 /// Original (distorted) calibration from COLMAP `cameras.bin`. COLMAP stores no covariance.
-pub fn calibration(bytes: &[u8], registered: usize) -> Result<Vec<Calibration>, Error> {
+/// `total` bounds the camera count: COLMAP keeps a camera per input image, registered or not.
+pub fn calibration(
+    bytes: &[u8],
+    registered: usize,
+    total: usize,
+) -> Result<Vec<Calibration>, Error> {
     let mut at = 0usize;
     let mut take = |n: usize| -> Result<&[u8], Error> {
         let s = bytes.get(at..at + n).ok_or(Error::Invalid)?;
@@ -387,7 +392,7 @@ pub fn calibration(bytes: &[u8], registered: usize) -> Result<Vec<Calibration>, 
     };
     let u64_at = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap_or_default());
     let count = u64_at(take(8)?);
-    if count == 0 || count > registered.max(1) as u64 {
+    if count == 0 || count > total.max(registered).max(1) as u64 {
         return Err(Error::Invalid);
     }
     let mut out = Vec::new();
@@ -711,6 +716,7 @@ pub fn from_sparse_job(
             1 << 20,
         )?,
         registered,
+        total as usize,
     )?;
     let text = root.join("model-text").join("points3D.txt");
     let m = fs::symlink_metadata(&text).map_err(|_| Error::Model)?;
@@ -801,7 +807,7 @@ mod tests {
 
     #[test]
     fn reads_distorted_calibration_in_colmap_order() {
-        let one = calibration(&camera_bin(&[(1, 2, &[3000., 2000., 1500., -0.01])]), 7).unwrap();
+        let one = calibration(&camera_bin(&[(1, 2, &[3000., 2000., 1500., -0.01])]), 7, 7).unwrap();
         assert_eq!(one[0].model, "SIMPLE_RADIAL");
         assert_eq!(one[0].images, Some(7));
         let names: Vec<_> = one[0].params.iter().map(|p| p.name.as_str()).collect();
@@ -809,18 +815,27 @@ mod tests {
         assert_eq!(one[0].params[3].value, -0.01);
         assert!(one[0].params.iter().all(|p| p.sigma.is_none()));
         let opencv = [3000., 3001., 2000., 1500., 0.1, -0.2, 0.001, -0.002];
-        let two = calibration(&camera_bin(&[(1, 4, &opencv), (2, 0, &[1., 2., 3.])]), 7).unwrap();
+        let two =
+            calibration(&camera_bin(&[(1, 4, &opencv), (2, 0, &[1., 2., 3.])]), 7, 7).unwrap();
         assert_eq!(two[0].params[6].name, "p1");
         assert_eq!(two[0].images, None, "count per camera is unknown");
         assert_eq!(two[1].model, "SIMPLE_PINHOLE");
         let mut bad = camera_bin(&[(1, 2, &[3000., 2000., 1500., -0.01])]);
         bad.pop();
-        assert_eq!(calibration(&bad, 7), Err(Error::Invalid));
+        assert_eq!(calibration(&bad, 7, 7), Err(Error::Invalid));
         assert_eq!(
-            calibration(&camera_bin(&[(1, 99, &[])]), 7),
+            calibration(&camera_bin(&[(1, 99, &[])]), 7, 7),
             Err(Error::Invalid)
         );
-        assert_eq!(calibration(&camera_bin(&[]), 7), Err(Error::Invalid));
+        assert_eq!(calibration(&camera_bin(&[]), 7, 7), Err(Error::Invalid));
+        // One camera per image, unregistered ones included: 3 cameras, 2 registered of 3 images.
+        let per_image = camera_bin(&[
+            (1, 0, &[1., 2., 3.]),
+            (2, 0, &[1., 2., 3.]),
+            (3, 0, &[1., 2., 3.]),
+        ]);
+        assert_eq!(calibration(&per_image, 2, 3).unwrap().len(), 3);
+        assert_eq!(calibration(&per_image, 2, 2), Err(Error::Invalid));
     }
 
     const POINTS: &str = "# 3D point list\n\

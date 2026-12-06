@@ -58,9 +58,9 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  const [ordered,setOrdered]=useState(true),[stage,setStage]=useState(""),[progress,setProgress]=useState<PhotoSparseProgress|null>(null),[grid,setGrid]=useState(defaultGrid);
  const [view,setView]=useState<"none"|"cloud"|"terrain">("none"),[dtm,setDtm]=useState(false),[tiles,setTiles]=useState(false),[notice,setNotice]=useState(""),[error,setError]=useState("");
  const request=useRef<string|null>(null),alive=useRef(true);
- // The model panel runs its own jobs; either source keeps this pipeline and the workspace blocked.
- const [modelBusy,setModelBusy]=useState(false);
- useEffect(()=>onBusy(!!stage||modelBusy),[stage,modelBusy,onBusy]);
+ // The model and camera-optimization panels run their own jobs; any source keeps this pipeline and the workspace blocked.
+ const [modelBusy,setModelBusy]=useState(false),[georefBusy,setGeorefBusy]=useState(false);
+ useEffect(()=>onBusy(!!stage||modelBusy||georefBusy),[stage,modelBusy,georefBusy,onBusy]);
  const viewer=useRef<HTMLDialogElement>(null);
  const markReview=useRef<PhotoMarkReview>(null);
 
@@ -70,11 +70,11 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  const reload=async()=>{const [s,a,p]=await Promise.all([desktop.photoSparseList(handle),desktop.photoAlignments(handle),desktop.photoProducts(handle)]);if(alive.current){setSparse(s);setAlignments(a);setProducts(p);setSparseId(v=>s.some(x=>x.job_id===v)?v:s[0]?.job_id??"");setAlignmentId(v=>a.some(x=>x.job_id===v)?v:a[0]?.job_id??"");setProductId(v=>p.some(x=>x.job_id===v)?v:p[0]?.job_id??"")}};
  useEffect(()=>{alive.current=true;void desktop.capabilities().then(c=>{if(alive.current)setCaps(c)}).catch(e=>{if(alive.current)setError(String(e))});void reload().catch(e=>{if(alive.current)setError(String(e))});return()=>{alive.current=false;if(request.current)void desktop.photoCancel(handle,request.current).catch(()=>{})}},[handle]);
  const run=async(name:string,fn:(id:string)=>Promise<void>,poll?:(id:string)=>Promise<PhotoSparseProgress|null>)=>{
-  if(blocked||modelBusy||request.current)return;const id=crypto.randomUUID();request.current=id;setStage(name);setError("");setNotice("");setProgress(null);setCancelling(false);
+  if(blocked||modelBusy||georefBusy||request.current)return;const id=crypto.randomUUID();request.current=id;setStage(name);setError("");setNotice("");setProgress(null);setCancelling(false);
   const timer=poll?setInterval(()=>{void poll(id).then(p=>{if(alive.current&&request.current===id&&p)setProgress(p)}).catch(()=>{})},500):undefined;
   try{await fn(id);await reload()}catch(e){if(alive.current)setError(explain(String(e)))}finally{clearInterval(timer);request.current=null;if(alive.current){setStage("");setProgress(null)}}
  };
- const busy=blocked||!!stage||modelBusy;
+ const busy=blocked||!!stage||modelBusy||georefBusy;
  const phases=stage===DENSE_STAGE?DENSE_PHASES:stage===PRODUCT_STAGE?PRODUCT_PHASES:SPARSE_PHASES;
  const currentSparse=sparse.find(r=>r.job_id===sparseId);
  const matchingAlignments=alignments.filter(r=>r.sparse_id===currentSparse?.job_id&&r.model_sha256===currentSparse.model_sha256);
@@ -98,7 +98,7 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  {currentAlignment&&currentSparse&&<PhotoAccuracyReport key={currentSparse.job_id+":"+currentAlignment.job_id} model={currentSparse}
   current={currentAlignment} alignments={matchingAlignments} busy={busy}
   reviewMark={(id,role)=>markReview.current?.openMark(id,role)??"Trình xem ảnh đang tải."}/>}
- {currentSparse&&<PhotoGeorefPanel key={sparseId} handle={handle} sparse={currentSparse} blocked={busy||draftDirty} onBusy={onBusy}/>}
+ {currentSparse&&<PhotoGeorefPanel key={sparseId} handle={handle} sparse={currentSparse} blocked={busy||draftDirty} onBusy={setGeorefBusy}/>}
  {currentSparse&&<PhotoProcessingReport key={currentSparse.job_id} handle={handle} sparse={currentSparse} alignment={currentAlignment} busy={busy} run={run}
   product={products.find(p=>p.job_id===productId&&p.alignment_id===currentAlignment?.job_id)}/>}
  </section>

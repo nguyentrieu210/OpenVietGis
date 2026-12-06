@@ -246,9 +246,14 @@ impl Drop for Running {
         }
     }
 }
+/// Whether an optimization holds its slot; the shared photo jobs refuse to start meanwhile.
+pub(crate) fn running() -> bool {
+    RUNNING.lock().map_or(true, |s| s.is_some())
+}
 fn start(handle: Uuid, id: Uuid) -> Result<Running, &'static str> {
     let mut s = RUNNING.lock().map_err(|_| "SESSION_FAILED")?;
-    if s.is_some() {
+    // Checked while holding RUNNING: a shared job takes its slot before checking this one.
+    if s.is_some() || super::slot_taken() {
         return Err("PHOTO_JOB_BUSY");
     }
     let c = Arc::new(AtomicBool::new(false));
