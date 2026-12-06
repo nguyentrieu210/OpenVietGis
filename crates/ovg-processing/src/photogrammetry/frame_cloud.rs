@@ -193,9 +193,9 @@ mod tests {
             assert!((0..3).all(|i| (q[i] - t[i]).abs() <= 1e-3), "{q:?} {t:?}");
             assert_eq!(*rgb, want);
         }
-        // Curvature: the corner 2.8 km out sits about 0.6 m below the tangent plane.
-        let drop = frame().origin[2] - p[0][2];
-        assert!((0.5..0.8).contains(&drop), "{drop}");
+        // Curvature: 2.8 km out, the tangent plane is about 0.63 m above the ellipsoid.
+        let rise = p[0][2] - frame().origin[2];
+        assert!((0.5..0.8).contains(&rise), "{rise}");
     }
 
     #[test]
