@@ -1,6 +1,10 @@
 # OpenVietGIS
 
-![OpenVietGIS logo](apps/frontend/public/brand/ovg-mark.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="apps/frontend/public/brand/ovg-logo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="apps/frontend/public/brand/ovg-logo-light.svg" />
+  <img alt="OpenVietGIS" src="apps/frontend/public/brand/ovg-logo-light.svg" width="290" />
+</picture>
 
 **Open-source geospatial platform.**
 
