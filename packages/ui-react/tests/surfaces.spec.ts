@@ -41,9 +41,28 @@ test('a confirmation opened from a modeless window blocks, owns Escape and gives
  const confirm=page.getByRole('dialog',{name:'Xác nhận xóa lớp'});
  await expect(confirm).toHaveAttribute('aria-modal','true');await expect(confirm).toBeFocused();
  await expect(page.locator('.live-shade[data-surface=modal]')).toBeVisible();
- // The backdrop covers the map: a click there does not reach it.
- await page.mouse.click(60,700);await expect(page.getByTestId('map-hits')).toHaveText('0');
+ // The backdrop covers the map: a click there does not reach it, and cancels the decision.
+ await page.mouse.click(60,700);await expect(page.getByTestId('map-hits')).toHaveText('0');await expect(confirm).toBeHidden();await expect(win).toBeVisible();
+ await remove.click();await expect(confirm).toBeFocused();
  // Escape closes only the confirmation; the modeless window and its opener keep focus.
  await page.keyboard.press('Escape');await expect(confirm).toBeHidden();await expect(win).toBeVisible();await expect(remove).toBeFocused();
  await page.keyboard.press('Escape');await expect(win).toBeHidden();
+});
+
+test('on a phone, a modeless window is a bottom sheet and a confirmation a bottom sheet decision',async({page})=>{
+ await page.setViewportSize({width:390,height:844});await page.goto('/?windows');
+ await page.getByRole('button',{name:'Mở thuộc tính'}).click();
+ const sheet=page.getByRole('dialog',{name:'Thuộc tính lớp'}),box=(await sheet.boundingBox())!;
+ expect(box.x).toBe(0);expect(Math.round(box.width)).toBe(390);expect(Math.round(box.y+box.height)).toBe(844);expect(box.height).toBeLessThanOrEqual(844*.7+1);
+ // The upper map stays visible above the sheet and nothing overflows sideways.
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+ await expect(sheet.getByRole('separator')).toHaveCount(0);
+ // Title-bar drag does not move a sheet.
+ const bar=(await sheet.locator('header').boundingBox())!;
+ await page.mouse.move(bar.x+60,bar.y+10);await page.mouse.down();await page.mouse.move(bar.x+10,bar.y-200,{steps:4});await page.mouse.up();
+ expect(Math.round((await sheet.boundingBox())!.y)).toBe(Math.round(box.y));
+ await sheet.getByRole('button',{name:'Xóa lớp'}).click();
+ const confirm=page.getByRole('dialog',{name:'Xác nhận xóa lớp'}),c=(await confirm.boundingBox())!;
+ expect(c.x).toBe(0);expect(Math.round(c.width)).toBe(390);expect(Math.round(c.y+c.height)).toBe(844);
+ const cancel=confirm.getByRole('button',{name:'Hủy'}),cb=(await cancel.boundingBox())!;expect(cb.y+cb.height).toBeLessThanOrEqual(844);
 });
