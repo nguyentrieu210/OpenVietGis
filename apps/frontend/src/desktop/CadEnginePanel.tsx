@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState,type KeyboardEvent} from "react";
 import {nativeCad,type EngineEdit,type EngineStep,type GisCreate,type NativeFrame,type CaptureRenderer,type NativeHistoryNavigation} from "../platform/desktop";
 import {cadHandle,validateCadEdit,validateCadCreation,parseCadCommand,cadHistoryAfter,cadViewBounds,cadWorldPoint,cadPixelPoint,cadDistance,type CadXY} from "./cad-engine-tools";
+import {registerSurface} from "@openvietgis/ui-react/workbench/surfaces";
 type Entity={handle:string;type:string;layer:string};
 const fmt=(v:number)=>v.toLocaleString("vi-VN",{maximumFractionDigits:6});
 const stepLabel=(step:EngineStep)=>{
@@ -112,7 +113,10 @@ export default function CadEnginePanel({handle,asset,revision,layer,sourceEpsg,o
   const r=await nativeCad.engineCreateFromGis(handle,asset,revision,layer,feature.trim(),sourceEpsg,kind);
   if(g===epoch.current&&mounted.current){clearVersion();setCommandNotice("Đã tạo Handle "+r.entity);await onChanged()}
  });
- return <><button disabled={disabled} onClick={()=>dialog.current?.showModal()}>Mở không gian biên tập CAD</button>
+ // Native top-layer modal (backdrop, trap, guarded Escape) holding an engine command chain; it joins the
+ // surface registry only while open so map shortcuts stay blocked behind it and nothing else stacks above it.
+ const openEditor=()=>{const d=dialog.current;if(!d)return;d.showModal();const off=registerSurface("cad.engine-editor","modal",d);d.addEventListener("close",off,{once:true})};
+ return <><button disabled={disabled} onClick={openEditor}>Mở không gian biên tập CAD</button>
  <dialog className="studio-survey-dialog studio-cad-dialog" ref={dialog} aria-label="Biên tập bản vẽ CAD" onCancel={e=>{if(busy||steps.length){e.preventDefault();setError("Hoàn tất hoặc bỏ chuỗi lệnh trước khi đóng.")}}}>
  <header className="studio-survey-header"><strong>OpenVietGIS Studio · CAD</strong><span>{asset.slice(0,8)} · {entities.length} entity · {currentEntity?.type??"Chưa chọn đối tượng"}</span><button disabled={busy||steps.length>0} onClick={()=>dialog.current?.close()}>Đóng</button></header>
  <div className="studio-ribbon" role="toolbar" aria-label="Lệnh CAD">
