@@ -1155,7 +1155,7 @@ mod tests{
         assert_eq!((report["ok"].as_bool(),report["crs"].as_u64()),(Some(true),Some(5897)));
         assert_eq!(h.integrity_report(w.handle).unwrap()["crs"],4326);
         let snap=files.path().join("vn.gpkg");h.snapshot(o.handle,&snap).unwrap();
-        assert_eq!(h.restore_snapshot(&snap).unwrap_err(),"SNAPSHOT_NOT_WGS84");
+        assert_eq!(h.restore_snapshot(&snap).err(),Some("SNAPSHOT_NOT_WGS84"));
         h.close(o.handle).unwrap();
         assert_eq!(h.export_unified_candidate(w.handle,&files.path().join("u.sqlite")).unwrap_err(),"UNIFIED_REQUIRES_WGS84_LAYERS");
         let bundle=files.path().join("b.ovgproj");h.backup_project(w.handle,&bundle).unwrap();
@@ -1169,7 +1169,7 @@ mod tests{
         let (_,mut layers,state)=h.snapshot_project(w.handle,stage.path()).unwrap();
         layers[0].crs=4326;
         let forged=files.path().join("forged.ovgproj");crate::project_backup::write_bundle(stage.path(),&layers,&state,&forged).unwrap();
-        assert_eq!(h.restore_project(&forged).unwrap_err(),"INVALID_LAYER");
+        assert_eq!(h.restore_project(&forged).err(),Some("INVALID_LAYER"));
         // Layer files written before SPEC 101 carry no CRS: WGS 84.
         let old:LayerInfo=serde_json::from_value(json!({"id":Uuid::new_v4(),"name":"cũ","source_epsg":null,"source_table":null})).unwrap();
         assert_eq!((old.crs,old.provenance.is_none()),(4326,true));

@@ -116,4 +116,32 @@ mod native_catalog_tests{
   assert_ne!(edited[2],stored[2]);
   assert_eq!(route_provenance(4326,5897).unwrap()["operation_id"],"epsg-6960-national");
  }
+ /// SPEC 101 SC-002: the SPEC 086 reference points, reprojected the way Desktop Reproject does,
+ /// match PostGIS/PROJ EPSG:6960 within 1 cm, and 4326 -> target -> 4326 returns within 1 cm.
+ #[test]
+ fn reproject_matches_postgis_reference_points_within_one_centimetre(){
+  let f:serde_json::Value=serde_json::from_str(include_str!("../../ovg-spatial/tests/fixtures/vn2000_postgis_differential.json")).unwrap();
+  let pair=|v:&serde_json::Value|[v[0].as_f64().unwrap(),v[1].as_f64().unwrap()];
+  let point=|[x,y]:[f64;2],srid:u32,target:u32|->[f64;2]{
+   let w=reproject_wkb(&ovg_spatial::encode_wkb(&geo::Geometry::Point(geo::Point::new(x,y)),None).unwrap(),srid,target).unwrap();
+   [f64::from_le_bytes(w[5..13].try_into().unwrap()),f64::from_le_bytes(w[13..21].try_into().unwrap())]
+  };
+  // 1 cm: metres for projected CRSs, about 9e-8 degrees for geographic ones.
+  let close=|a:[f64;2],b:[f64;2],tol:f64|(a[0]-b[0]).abs()<=tol&&(a[1]-b[1]).abs()<=tol;
+  let points=f["points"].as_array().unwrap();
+  assert_eq!(points.len(),39);
+  for p in points{
+   let (zone,wgs)=(u32::try_from(p["epsg"].as_u64().unwrap()).unwrap(),pair(&p["wgs84_input"]));
+   let projected=point(wgs,4326,zone);
+   assert!(close(projected,pair(&p["wgs84_input_to_projected"]),0.01),"{}: {projected:?}",p["id"]);
+   assert!(close(point(wgs,4326,4756),pair(&p["wgs84_input_to_vn2000_pipeline_6960"]),9e-8),"{} 4756",p["id"]);
+   assert!(close(point(projected,zone,4326),wgs,9e-8),"{} round trip",p["id"]);
+   for target in [3857,4756,32648,32649]{
+    // Each UTM zone has its own area of use; a point outside it is refused, not tested here.
+    let [x0,_,x1,_]=route_area(target).unwrap();
+    if target>32000&&!(x0..=x1).contains(&wgs[0]){continue}
+    assert!(close(point(point(wgs,4326,target),target,4326),wgs,9e-8),"{} via {target}",p["id"]);
+   }
+  }
+ }
 }
