@@ -726,3 +726,23 @@
 .live-import .import-fields summary { cursor: pointer; }
 .live-import .import-fields table { width: 100%; border-collapse: collapse; margin-block: 6px; }
 .live-import .import-fields :is(th, td) { padding: 4px 6px; text-align: start; overflow-wrap: anywhere; border-bottom: 1px solid var(--ovg-line); }
+/* Wave 17: the export dialog speaks the same workstation dialog language as Layer Properties and the toolbox:
+   token radii, 28px controls (40px on touch), a segmented scope control, section titles in ink, not uppercase. */
+.xp{border-radius:var(--ovg-ui-radius-md);font-size:var(--ovg-ui-type-xs)}
+.xp>header b{font-size:var(--ovg-ui-type-sm)}
+.xp>header button{width:28px;height:28px;border-radius:var(--ovg-ui-radius-sm)}
+.xp>header button:hover:not(:disabled),.xp-col-head button:hover{background:var(--ovg-wb-hover)}
+.xp-search,.xp-name,.xp-layer-list label,.xp-fmt,.xp-gi{border-radius:var(--ovg-ui-radius-sm)}
+.xp-search,.xp-name input{height:28px}
+.xp-col-head button{min-height:28px;padding:0 6px;border-radius:var(--ovg-ui-radius-sm);color:var(--ovg-ui-primary)}
+.xp-opts h4{margin:8px 0 0;font-size:var(--ovg-ui-type-xs);font-weight:600;text-transform:none;letter-spacing:0;color:var(--ovg-ui-ink)}
+.xp-fmt{padding:8px 10px}
+.xp-fmt.on{box-shadow:inset 0 0 0 1px var(--ovg-wb-selected-line)}
+.xp-scope{display:inline-flex;flex-wrap:nowrap;gap:0;justify-self:start;max-width:100%;overflow-x:auto;border:1px solid var(--ovg-ui-line);border-radius:var(--ovg-ui-radius-sm)}
+.xp-scope button{min-height:28px;padding:0 10px;border:0;border-radius:0;font-size:var(--ovg-ui-type-xs);white-space:nowrap}
+.xp-scope button+button{border-inline-start:1px solid var(--ovg-ui-line)}
+.xp-opts>section[aria-label="Kiểm tra chuyển đổi"]{display:grid;gap:6px;padding:8px 10px;border:1px solid var(--ovg-ui-line);border-radius:var(--ovg-ui-radius-sm)}
+.xp>footer span{font-size:var(--ovg-ui-type-xs)}
+.xp>footer button{min-height:28px;padding:0 12px;border-radius:var(--ovg-ui-radius-sm)}
+.xp :is(button,input,select):focus-visible{outline:2px solid var(--ovg-ui-focus);outline-offset:1px}
+@media (pointer:coarse){.xp :is(.xp-scope button,.xp-col-head button,footer button,header button,.xp-search,.xp-name input){min-height:40px}.xp>header button{min-width:40px}}

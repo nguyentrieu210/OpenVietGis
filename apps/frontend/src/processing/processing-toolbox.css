@@ -11,3 +11,9 @@
 .processing-filter select{height:28px;padding:0 6px;font-size:12px;background:var(--ovg-ui-surface);color:var(--ovg-ui-ink)}
 @media (pointer:coarse){.processing-views button,.processing-filter select{min-height:40px}}
 .processing-toolbox header input{font-size:12px}
+/* Wave 17: provider/category/capability filters fold under one "Bộ lọc" row; the summary shows how many are on. */
+.processing-filters>summary{min-height:28px;line-height:28px;cursor:pointer;font-size:var(--ovg-ui-type-xs);color:var(--ovg-ui-muted)}
+.processing-filters[open]>summary,.processing-filters>summary:hover{color:var(--ovg-ui-ink)}
+.processing-filters>summary:focus-visible{outline:2px solid var(--ovg-ui-focus);outline-offset:-2px}
+.processing-filters>.processing-filter{margin-top:6px}
+@media (pointer:coarse){.processing-filters>summary{min-height:40px;line-height:40px}}

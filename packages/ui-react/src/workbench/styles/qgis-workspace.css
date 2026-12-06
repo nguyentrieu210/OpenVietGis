@@ -259,3 +259,21 @@ html[data-ovg-icons=large] .qgis-toolrow .qgis-icon-button svg{width:24px;height
 .qgis-dock-title{font-size:12px}
 :is(.qgis-dock-title,.qgis-basemap-group>.qgis-layer-row.group) b{font-size:12px;font-weight:600;letter-spacing:0;color:var(--ovg-ui-ink)}
 .qgis-browser-list>button{font-weight:500}
+/* Wave 17 workstation consistency for the GIS panels (layers, attribute table, toolbox, inspector, export).
+   One empty/loading state, one quiet hint and one folded "Chi tiết" pattern instead of prose above controls. */
+.ovg-state{margin:0;padding:12px;font-size:var(--ovg-ui-type-xs);line-height:1.45;color:var(--ovg-ui-muted);text-align:center}
+.ovg-hint{display:block;font-size:calc(var(--ovg-ui-type-xs) - 1px);line-height:1.45;color:var(--ovg-ui-muted)}
+details.ovg-more{font-size:calc(var(--ovg-ui-type-xs) - 1px);line-height:1.45;color:var(--ovg-ui-muted)}
+details.ovg-more>summary{display:flex;align-items:center;gap:6px;min-height:24px;cursor:pointer;list-style:none}
+details.ovg-more>summary::-webkit-details-marker{display:none}
+details.ovg-more>summary>span{color:var(--ovg-ui-primary);white-space:nowrap}
+details.ovg-more>summary>span::after{content:" ▸"}
+details.ovg-more[open]>summary>span::after{content:" ▾"}
+details.ovg-more>summary:focus-visible{outline:2px solid var(--ovg-ui-focus);outline-offset:2px}
+details.ovg-more>p{margin:2px 0 0}
+/* Toolbar groups read as groups: one hairline between them, 28px targets (40px on touch). */
+.qgis-layer-toolbar{gap:1px}
+.qgis-layer-toolbar .qgis-icon-button{width:28px;height:28px;min-width:28px;min-height:28px}
+.qgis-layer-toolbar>i{flex:none;height:18px;margin:0 3px;border-inline-start:1px solid var(--ovg-ui-line)}
+.ovg-attribute-toolbar>.ovg-toolbar-sep{flex:none;align-self:center;height:18px;margin:0 2px;border-inline-start:1px solid var(--ovg-ui-line)}
+@media (pointer:coarse){.qgis-layer-toolbar .qgis-icon-button{width:40px;height:40px;min-width:40px;min-height:40px}}
