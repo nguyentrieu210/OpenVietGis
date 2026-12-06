@@ -93,8 +93,11 @@ try{
   await page.waitForFunction(()=>{const c=document.querySelector(".maplibregl-canvas"),p=c?.closest(".maplibregl-map");if(!c||!p)return false;const r=c.getBoundingClientRect();return Math.abs(r.width-p.clientWidth)<2&&Math.abs(r.height-p.clientHeight)<2},null,{timeout:15000});
   const m=await page.evaluate(()=>{
    const r=document.querySelector(".maplibregl-canvas").getBoundingClientRect();
-   const clipped=[...document.querySelectorAll("button")].filter(b=>{const x=b.getBoundingClientRect();return x.width>0&&x.height>0&&x.top<110&&x.bottom>0&&getComputedStyle(b).visibility!=="hidden"&&(x.left<-1||x.right>innerWidth+1)}).map(b=>b.getAttribute("aria-label")||b.textContent.trim().slice(0,30));
-   return {map:[Math.round(r.width),Math.round(r.height)],mapShare:Math.round(r.width*r.height/(innerWidth*innerHeight)*100),overflow:document.documentElement.scrollWidth-innerWidth,clipped};
+   // Off-screen controls are acceptable only inside a horizontally scrollable strip (toolbar rows): reachable.
+   const scroller=b=>{for(let e=b.parentElement;e;e=e.parentElement){const o=getComputedStyle(e).overflowX;if((o==="auto"||o==="scroll")&&e.scrollWidth>e.clientWidth+1)return true}return false};
+   const off=[...document.querySelectorAll("button")].filter(b=>{const x=b.getBoundingClientRect();return x.width>0&&x.height>0&&x.top<110&&x.bottom>0&&getComputedStyle(b).visibility!=="hidden"&&(x.left<-1||x.right>innerWidth+1)});
+   const clipped=off.filter(b=>!scroller(b)).map(b=>b.getAttribute("aria-label")||b.textContent.trim().slice(0,30));
+   return {map:[Math.round(r.width),Math.round(r.height)],mapShare:Math.round(r.width*r.height/(innerWidth*innerHeight)*100),overflow:document.documentElement.scrollWidth-innerWidth,scrolledControls:off.length-clipped.length,clipped};
   });
   metrics.push({label,width,height,...m});
   assert.ok(m.overflow<=1,label+": horizontal overflow "+m.overflow+"px");
