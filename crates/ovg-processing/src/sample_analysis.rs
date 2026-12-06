@@ -3,6 +3,7 @@
 //! (`ovg_storage::processing_jobs`), Desktop/mobile from `geo` centroids. Coordinates and
 //! distances are planar layer-CRS units. IDW and kriging are the E08 preview estimators.
 use crate::registry::AlgorithmId;
+use ovg_core::crs::{lookup_crs, CrsUnit};
 use ovg_core::AppError;
 use ovg_spatial::professional_preview::{idw_values, kriging_values, Sample};
 use serde_json::{json, Value};
@@ -248,22 +249,19 @@ fn interpolate(
     tool: AlgorithmId,
     params: &Value,
     features: &[SampleFeature],
+    epsg: u32,
 ) -> Result<Vec<SampleRow>, AppError> {
     let samples = samples(params, features)?;
     let points: Vec<[f64; 2]> = samples.iter().map(|s| [s.x, s.y]).collect();
     let cells = Grid::new(&points, number(params, "cell_size")?, 0.0)?.cells();
     let centres: Vec<[f64; 2]> = cells.iter().map(|c| c.1).collect();
     let fields: Vec<Value> = if tool == AlgorithmId::Kriging {
-        kriging_values(&samples, &centres)
-            .map_err(|_| {
-                invalid("kriging needs 6 to 256 numeric samples at distinct positions with spatial structure")
-            })?
+        kriging_values(&samples, &centres, metres_per_unit(epsg))?
             .into_iter()
             .map(|(v, var)| json!({"value": decimal(v), "variance": decimal(var)}))
             .collect()
     } else {
-        idw_values(&samples, &centres, number(params, "power")?)
-            .map_err(|_| invalid("idw needs 2 to 5000 numeric samples at distinct positions"))?
+        idw_values(&samples, &centres, number(params, "power")?)?
             .into_iter()
             .map(|v| json!({ "value": decimal(v) }))
             .collect()
@@ -275,11 +273,21 @@ fn interpolate(
         .collect())
 }
 
-/// Runs one sample tool over validated registry parameters.
+/// Metres per layer-CRS unit (a degree at the equator for geographic CRSs).
+fn metres_per_unit(epsg: u32) -> f64 {
+    if lookup_crs(epsg).is_some_and(|p| p.unit == CrsUnit::Degree) {
+        111_320.0
+    } else {
+        1.0
+    }
+}
+
+/// Runs one sample tool over validated registry parameters on a layer in `epsg`.
 pub fn run(
     tool: AlgorithmId,
     params: &Value,
     features: &[SampleFeature],
+    epsg: u32,
 ) -> Result<Vec<SampleRow>, AppError> {
     if features.len() > MAX_SAMPLE_FEATURES {
         return Err(AppError::validation(
@@ -290,7 +298,7 @@ pub fn run(
     match tool {
         AlgorithmId::Hotspot => hotspot(params, features),
         AlgorithmId::KdeHeatmap => kde(params, features),
-        AlgorithmId::Idw | AlgorithmId::Kriging => interpolate(tool, params, features),
+        AlgorithmId::Idw | AlgorithmId::Kriging => interpolate(tool, params, features, epsg),
         _ => Err(invalid("not a sample tool")),
     }
 }
@@ -368,7 +376,7 @@ mod tests {
             json!({"field": "v", "weights": "distance_band", "distance": 1.5, "neighbours": 8});
         let knn = json!({"field": "v", "weights": "k_nearest", "distance": null, "neighbours": 1});
         for params in [band, knn] {
-            let got = z_and_p(&run(AlgorithmId::Hotspot, &params, &f).unwrap());
+            let got = z_and_p(&run(AlgorithmId::Hotspot, &params, &f, 3857).unwrap());
             for (i, sign) in [1.0, 1.0, -1.0, -1.0].into_iter().enumerate() {
                 assert!(
                     (got[i].0.as_f64().unwrap() - sign * z).abs() < 1e-9,
@@ -383,9 +391,11 @@ mod tests {
         let f = features(&[("a", 0., 0.), ("b", 1., 0.), ("c", 2., 0.)], &flat);
         let params =
             json!({"field": "v", "weights": "distance_band", "distance": 1.0, "neighbours": 8});
-        assert!(z_and_p(&run(AlgorithmId::Hotspot, &params, &f).unwrap())
-            .iter()
-            .all(|r| r.0.is_null()));
+        assert!(
+            z_and_p(&run(AlgorithmId::Hotspot, &params, &f, 3857).unwrap())
+                .iter()
+                .all(|r| r.0.is_null())
+        );
     }
 
     #[test]
@@ -397,6 +407,7 @@ mod tests {
             AlgorithmId::KdeHeatmap,
             &json!({"radius": 2.0, "cell_size": 2.0}),
             &f,
+            3857,
         )
         .unwrap();
         assert_eq!(rows.len(), 4);
@@ -411,6 +422,7 @@ mod tests {
             AlgorithmId::KdeHeatmap,
             &json!({"radius": 2.0, "cell_size": 0.01}),
             &f,
+            3857,
         );
         assert_eq!(too_fine.unwrap_err().code(), "PROCESSING_LIMIT");
     }
@@ -421,7 +433,7 @@ mod tests {
         let attributes = [json!({"z": 0}), json!({"z": 10}), json!({"z": null})];
         let f = features(&[("a", 0., 0.), ("b", 2., 0.), ("c", 1., 0.)], &attributes);
         let params = json!({"field": "z", "cell_size": 1.0, "power": 2.0});
-        let rows = run(AlgorithmId::Idw, &params, &f).unwrap();
+        let rows = run(AlgorithmId::Idw, &params, &f, 3857).unwrap();
         let values: Vec<Value> = rows
             .iter()
             .map(|r| match r {
@@ -430,12 +442,34 @@ mod tests {
             })
             .collect();
         assert_eq!(values, [json!(1.666_666_667), json!(8.333_333_333)]);
-        let one = run(AlgorithmId::Idw, &params, &f[..1]).unwrap_err();
+        let one = run(AlgorithmId::Idw, &params, &f[..1], 3857).unwrap_err();
         assert_eq!(one.code(), "INVALID_PARAMETERS");
     }
 
     #[test]
-    fn kriging_predicts_the_mean_at_the_centre_of_a_symmetric_ring() {
+    fn idw_takes_vnd_prices_and_names_the_value_bound() {
+        // Land prices in VND are past the preview's 1e9 bound; weights at (0.5, 0.5) are 1, 0.2.
+        let attributes = [
+            json!({"z": 2.5e9}),
+            json!({"z": "3500000000"}),
+            json!({"z": 1e16}),
+        ];
+        let f = features(&[("a", 0., 0.), ("b", 2., 0.), ("c", 1., 1.)], &attributes);
+        let params = json!({"field": "z", "cell_size": 1.0, "power": 2.0});
+        let rows = run(AlgorithmId::Idw, &params, &f[..2], 3857).unwrap();
+        let SampleRow::Cell { fields, .. } = &rows[0] else {
+            panic!("cell")
+        };
+        assert!(
+            (fields["value"].as_f64().unwrap() - 3.2e9 / 1.2).abs() < 1e-3,
+            "{fields}"
+        );
+        let err = run(AlgorithmId::Idw, &params, &f, 3857).unwrap_err();
+        assert!(err.to_string().contains("between -1e15 and 1e15"), "{err}");
+    }
+
+    /// Eight points on a circle of radius 1.5 * `scale`; z rises by `rise` from west to east.
+    fn ring(scale: f64, mean: f64, rise: f64) -> (Vec<(&'static str, f64, f64)>, Vec<Value>) {
         let h = 1.060_660_171_779_821_2;
         let ring = [
             (1.5, 0.),
@@ -448,20 +482,26 @@ mod tests {
             (h, -h),
         ];
         let ids = ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7"];
-        let attributes: Vec<Value> = ring
-            .iter()
-            .map(|&(x, _)| json!({"z": 50.0 + 10.0 * x / 1.5}))
-            .collect();
-        let points: Vec<_> = ids
-            .iter()
+        ids.into_iter()
             .zip(ring)
-            .map(|(id, (x, y))| (*id, x, y))
-            .collect();
+            .map(|(id, (x, y))| {
+                (
+                    (id, x * scale, y * scale),
+                    json!({"z": mean + rise * x / 3.0}),
+                )
+            })
+            .unzip()
+    }
+
+    #[test]
+    fn kriging_predicts_the_mean_at_the_centre_of_a_symmetric_ring() {
+        let (points, attributes) = ring(1.0, 50.0, 20.0);
         let f = features(&points, &attributes);
         let rows = run(
             AlgorithmId::Kriging,
             &json!({"field": "z", "cell_size": 1.0}),
             &f,
+            3857,
         )
         .unwrap();
         assert_eq!(rows.len(), 9);
@@ -477,8 +517,34 @@ mod tests {
         assert!(run(
             AlgorithmId::Kriging,
             &json!({"field": "z", "cell_size": 1.0}),
-            &f[..5]
+            &f[..5],
+            3857
         )
         .is_err());
+    }
+
+    #[test]
+    fn kriging_bounds_follow_value_magnitude_and_crs_unit() {
+        // VND-sized values: semivariances of 2e20 are past the preview's 1e18 sill bound.
+        let (points, attributes) = ring(1.0, 5e10, 2e10);
+        let f = features(&points, &attributes);
+        let params = json!({"field": "z", "cell_size": 1.0});
+        let rows = run(AlgorithmId::Kriging, &params, &f, 3857).unwrap();
+        let SampleRow::Cell { fields, .. } = &rows[4] else {
+            panic!("cell")
+        };
+        assert!(
+            (fields["value"].as_f64().unwrap() / 5e10 - 1.0).abs() < 1e-8,
+            "{fields}"
+        );
+        // Neighbours 50 m (4.5e-4 degrees) apart in EPSG:4326 clear the 1 mm pair floor; the
+        // same numbers in metres do not.
+        let degrees = 50.0 / 111_320.0 / 1.148_050_297;
+        let (points, attributes) = ring(degrees, 50.0, 20.0);
+        let f = features(&points, &attributes);
+        let params = json!({"field": "z", "cell_size": degrees});
+        assert!(run(AlgorithmId::Kriging, &params, &f, 4326).is_ok());
+        let err = run(AlgorithmId::Kriging, &params, &f, 3857).unwrap_err();
+        assert!(err.to_string().contains("at least 1 mm apart"), "{err}");
     }
 }

@@ -586,7 +586,8 @@ pub fn project_native_vn2000(
 
 /// Portable twin of the PostGIS route from `ovg_core::crs::crs_route`: inverse
 /// projection, EPSG:6960 when the datum changes, forward projection. Every
-/// geographic node must lie inside the route's area (Vietnam onshore).
+/// geographic node must lie inside the route's area (Vietnam onshore for VN-2000,
+/// the widened UTM 48N/49N area for a WGS 84 UTM projection).
 pub fn transform_national(source: u32, target: u32, point: Coord2D) -> Result<Coord2D, AppError> {
     if !point.x.is_finite() || !point.y.is_finite() {
         return Err(AppError::validation(
@@ -610,7 +611,7 @@ pub fn transform_national(source: u32, target: u32, point: Coord2D) -> Result<Co
             Ok(c)
         } else {
             Err(AppError::transformation_out_of_area(
-                "Coordinate lies outside the national VN-2000 operation area.",
+                "Coordinate lies outside the operation area of the CRS route.",
             ))
         }
     };
@@ -1040,6 +1041,36 @@ mod tests {
             "INVALID_COORDINATE"
         );
         assert_eq!(transform_national(9210, 9210, hanoi).unwrap(), hanoi);
+    }
+
+    #[test]
+    fn wgs84_utm_routes_project_without_datum_shift_or_vietnam_extent() {
+        let code = |r: Result<Coord2D, AppError>| r.unwrap_err().code();
+        // Offshore 49N and just west of zone 48N: both outside the VN-2000 area.
+        for (utm, meridian, point) in [
+            (32649, 111.0, Coord2D::new(113.5, 10.0)),
+            (32648, 105.0, Coord2D::new(101.9, 14.0)),
+        ] {
+            let projected = transform_national(4326, utm, point).unwrap();
+            let pure = tmerc_forward(point, meridian, 0.9996, 500_000.0, 0.0, 0.0).unwrap();
+            assert_eq!(projected, pure, "{utm}");
+            let back = transform_national(utm, 4326, projected).unwrap();
+            assert!(geodesic_m(back, point) <= 1e-4, "{utm}");
+            let web = transform_national(utm, 3857, projected).unwrap();
+            let expected = wgs84_to_web_mercator(point, WGS84_A).unwrap();
+            assert!(euclidean_m(web, expected) <= 1e-3, "{utm}");
+            // Changing to VN-2000 still needs the EPSG:6960 area.
+            assert_eq!(
+                code(transform_national(utm, 9212, projected)),
+                "TRANSFORMATION_OUT_OF_AREA"
+            );
+        }
+        let west = transform_national(4326, 32648, Coord2D::new(101.9, 14.0)).unwrap();
+        assert!(transform_national(32648, 32649, west).is_ok());
+        assert_eq!(
+            code(transform_national(4326, 32649, Coord2D::new(120.0, 10.0))),
+            "TRANSFORMATION_OUT_OF_AREA"
+        );
     }
 
     #[test]
