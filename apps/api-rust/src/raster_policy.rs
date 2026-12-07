@@ -258,6 +258,14 @@ fn capped_range((start, end): (i64, i64), max: i64) -> (i64, i64) {
     (start, end.min(start + max - 1))
 }
 
+/// A whole-file read of a cloud-backed layer is not a capability (SPEC 103 FR-005).
+pub(crate) fn range_only() -> AppError {
+    AppError::conflict(
+        "RASTER_SOURCE_RANGE_ONLY",
+        "This raster is stored in Cloud and is read only in byte ranges; whole-file download is not supported.",
+    )
+}
+
 /// A cloud-backed layer (ADR-010) is read only in bounded ranges of its pinned version;
 /// the whole object is never streamed or loaded.
 async fn cloud_range(
@@ -268,6 +276,9 @@ async fn cloud_range(
     mut response_headers: HeaderMap,
 ) -> Result<Response, RasterHttpError> {
     use crate::transfers::object_s3::{CommittedObjectReader, TenantKey, MAX_RANGE_BYTES};
+    if range.is_none() {
+        return Err(RasterHttpError::Domain(range_only()));
+    }
     let Some((start, end)) = range
         .and_then(|value| value.to_str().ok())
         .and_then(|value| parse_raster_byte_range(value, bytes))
@@ -578,6 +589,17 @@ mod tests {
         assert_eq!(capped(&format!("bytes={size}-")), None);
         assert_eq!(capped("bytes=0-1,4-5"), None);
         assert_eq!(capped("items=0-1"), None);
+    }
+
+    #[tokio::test]
+    async fn whole_cloud_file_reads_are_a_typed_refusal() {
+        let pinned = ("unused".to_owned(), 10, "\"v1\"".to_owned());
+        let refused = cloud_range(Uuid::nil(), Uuid::nil(), pinned, None, HeaderMap::new()).await;
+        let Err(RasterHttpError::Domain(error)) = refused else {
+            panic!("a whole-file read of a cloud-backed raster must be refused before any provider read");
+        };
+        assert_eq!(error.status_code(), 409);
+        assert_eq!(error.code(), "RASTER_SOURCE_RANGE_ONLY");
     }
 
     fn base(method: RasterMethod) -> StoreIntent<'static> {
