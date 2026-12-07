@@ -39,7 +39,12 @@ const writes=[];
 const browser=await chromium.launch({headless:true,executablePath:process.env.OVG_CHROMIUM_PATH||undefined,args:["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 try{
  const context=await browser.newContext({viewport:{width:1600,height:900}});
- await context.addInitScript(()=>{localStorage.setItem("ovg:chat-open","0");localStorage.setItem("ovg:chat-rail-min","1")});
+ // The workspace key is "ovg-workspace:v1:<user id>:<org>:<project>" (workspace-presentation.ts); /me returns id "fixture".
+ // A resumed camera disables the data auto-fit, so the drawing origin is exactly at the canvas centre.
+ const workspaceKey="ovg-workspace:v1:fixture:"+org+":"+pid,cameraKey=workspaceKey+":camera";
+ await context.addInitScript(([key,camera])=>{localStorage.setItem("ovg:chat-open","0");localStorage.setItem("ovg:chat-rail-min","1");
+  if(!sessionStorage.getItem("ovg:smoke-camera")){localStorage.setItem(key,camera);sessionStorage.setItem("ovg:smoke-camera","1")}},
+  [cameraKey,JSON.stringify({center:[lon,lat],zoom:17,bearing:0,pitch:0})]);
  const page=await context.newPage(),errors=[];
  page.setDefaultTimeout(30000);page.on("pageerror",e=>{errors.push(e.message);console.error("PAGE ERROR",e.message)});
  await context.route("**/*",route=>new URL(route.request().url()).hostname==="127.0.0.1"?route.continue():route.abort());
@@ -74,12 +79,11 @@ try{
  await page.goto(url,{waitUntil:"domcontentloaded"});
  const canvas=page.locator(".maplibregl-canvas").first();
  await canvas.waitFor();
- // Resume the camera over the drawing through the app's own workspace key, then reload.
- const workspaceKey=await page.waitForFunction(suffix=>Object.keys(localStorage).find(k=>k.startsWith("ovg-workspace:v1:")&&k.endsWith(suffix)),":"+org+":"+pid).then(h=>h.jsonValue());
- const cameraKey=workspaceKey+":camera";
- await page.evaluate(([k,v])=>localStorage.setItem(k,v),[cameraKey,JSON.stringify({center:[lon,lat],zoom:17,bearing:0,pitch:0})]);
- await page.reload({waitUntil:"domcontentloaded"});
- await canvas.waitFor();
+ // Self-check: the app uses this workspace key, and it resumed the seeded camera instead of fitting the data.
+ await page.waitForFunction(k=>localStorage.getItem(k)!==null,workspaceKey);
+ await page.waitForTimeout(1000);
+ const seeded=JSON.parse(await page.evaluate(k=>localStorage.getItem(k),cameraKey));
+ assert.ok(Math.abs(seeded.center[0]-lon)<1e-6&&Math.abs(seeded.center[1]-lat)<1e-6&&seeded.zoom===17,"camera resumed over the drawing: "+JSON.stringify(seeded));
  // Mark the live map canvas: the same element must survive opening and closing the pane.
  await canvas.evaluate(el=>{el.dataset.ovgSmokeMark="map"});
 
@@ -108,7 +112,7 @@ try{
   identified=await status(/Handle CAD A1 · lớp SURVEY · POINT · chưa liên kết GIS/).isVisible().catch(()=>false);
   if(!identified)await page.waitForTimeout(250);
  }
- assert.ok(identified,"clicking the CAD point on the map identifies handle A1");
+ assert.ok(identified,"clicking the CAD point on the map identifies handle A1; pane said "+JSON.stringify(await pane.getByRole("status").allTextContents())+", camera "+await page.evaluate(k=>localStorage.getItem(k),cameraKey));
  console.log("PASS CAD overlay on the GIS map identifies handle A1");
 
  // GIS in CAD: the layer is drawn under the drawing in drawing units.
