@@ -114,9 +114,11 @@ impl Http {
 async fn reference_route_is_read_only_scoped_and_fails_closed() {
     let s = common::seed().await;
     let store = std::env::temp_dir().join(format!("ovg-spec102-store-{}", Uuid::new_v4()));
-    let mut cfg = AppConfig::default();
-    cfg.csrf_secret = Some("spec102-reference-http-csrf".into());
-    cfg.artifact_store_dir = store.clone();
+    let cfg = AppConfig {
+        csrf_secret: Some("spec102-reference-http-csrf".into()),
+        artifact_store_dir: store.clone(),
+        ..AppConfig::default()
+    };
     let app = build_router(AppState::new(cfg, Some(s.pool.clone())).unwrap());
     let cookies = s.tokens.clone().map(|token| format!("ovg_session={token}"));
     let mut csrf = [String::new(), String::new()];
