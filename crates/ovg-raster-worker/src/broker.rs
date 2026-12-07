@@ -92,6 +92,11 @@ unsafe extern "C" fn stat(
     if !ours(name) || buf.is_null() {
         return -1;
     }
+    // gdal-sys leaves the platform stat struct opaque: GDAL fills `struct stat64` on Linux.
+    #[cfg(target_os = "linux")]
+    let buf = buf.cast::<libc::stat64>();
+    #[cfg(not(target_os = "linux"))]
+    let buf = buf.cast::<libc::stat>();
     std::ptr::write_bytes(buf, 0, 1);
     (*buf).st_size = size() as _;
     (*buf).st_mode = 0o100444 as _;
