@@ -20,9 +20,9 @@
 | **097** | Photogrammetry deliverables (COG DSM/DTM/ortho, contours, LAS 1.4/LAZ/PLY) | Integrated | [spec.md](097-photo-products/spec.md) |
 | **098** | Flycam textured 3D model (mesh, texture, OBJ/GLB/3D Tiles, Desktop view) | Integrated | [spec.md](098-photo-mesh/spec.md) |
 | **099** | Metashape-style photogrammetry processing report (PDF + JSON) | Integrated (end-to-end `georef.json` wiring in SPEC 100) | [spec.md](099-photo-report/spec.md) |
-| **101** | Desktop Reproject Layer with QGIS semantics (per-layer storage CRS, ADR-016) | Integrated 2026-12-07 (`#224`; SC-008 measurement pending) — the one owner-approved exception to the 2026-12-06 scope lock | [spec.md](101-desktop-reproject-layer/spec.md) |
+| **101** | Desktop Reproject Layer with QGIS semantics (per-layer storage CRS, ADR-016) | Integrated 2026-12-07 (`#224`, `#229`; SC-008 met at `2d4e024d`) — the one owner-approved exception to the 2026-12-06 scope lock | [spec.md](101-desktop-reproject-layer/spec.md) |
 
-> **Honest qualification boundaries:** Source integration on `main` is not production certification. Desktop local processing exposes 31/31 vector ops (Reproject stores a new layer in the target CRS, SPEC 101; its SC-008 measurement is pending); COLMAP photogrammetry execution targets Linux with NVIDIA GPU; `desktop-auth-candidate`, `mobile-auth-candidate`, `spec085-rebase-candidate`, `e11-candidate`, and `mlt-tiles-candidate` remain opt-in Cargo features in `infra/rust-platform/Dockerfile.api-rust`.
+> **Honest qualification boundaries:** Source integration on `main` is not production certification. Desktop local processing exposes 31/31 vector ops (Reproject stores a new layer in the target CRS, SPEC 101; SC-008 on the Windows runner: 200 000 parcels in 17.9 s, +7 MiB, tiles 1.36x WGS 84); COLMAP photogrammetry execution targets Linux with NVIDIA GPU; `desktop-auth-candidate`, `mobile-auth-candidate`, `spec085-rebase-candidate`, `e11-candidate`, and `mlt-tiles-candidate` remain opt-in Cargo features in `infra/rust-platform/Dockerfile.api-rust`.
 
 ---
 
