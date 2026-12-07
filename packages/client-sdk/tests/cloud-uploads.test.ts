@@ -2,7 +2,8 @@ import {describe, expect, it, vi} from "vitest";
 import {ApiClient} from "../src/http";
 import {
   abortCloudUpload, completeCloudUpload, getCloudStorageQuota, getCloudUpload, listCloudUploads,
-  presignCloudUploadPart, startCloudUpload, TransferApiError, verifyCloudUploadResume,
+  presignCloudUploadPart, publishCloudUploadRaster, startCloudUpload, TransferApiError,
+  verifyCloudUploadResume,
 } from "../src/transfers";
 
 const root = "https://example.test/api/v1/organizations/org/projects/proj";
@@ -73,6 +74,29 @@ describe("ADR-010 cloud upload QA write candidate", () => {
     await expect(completeCloudUpload(client, "org", "proj", "u", 3)).rejects.toMatchObject({
       code: "CLOUD_PROVIDER_OUTCOME_UNKNOWN",
       status: 502,
+    });
+  });
+});
+
+describe("ADR-010 publication of a committed upload", () => {
+  const input = {upload_id: "6f1c2e8a-0000-4000-8000-000000000001", name: "Ortho", render: "rgb" as const};
+
+  it("posts to the raster owner and tells a new layer from an existing one", async () => {
+    const layer = {id: "l", name: "Ortho", source: {kind: "cloud_object"}};
+    const created = recorder(201, layer);
+    await expect(publishCloudUploadRaster(created.client, "org", "proj", input)).resolves.toEqual({layer, created: true});
+    expect(created.fetchMock.mock.calls.map(call => [call[0], call[1]?.method, call[1]?.body])).toEqual([
+      [`${root}/raster/layers/from-cloud-upload`, "POST", JSON.stringify(input)],
+    ]);
+    const again = recorder(200, layer);
+    await expect(publishCloudUploadRaster(again.client, "org", "proj", input)).resolves.toEqual({layer, created: false});
+  });
+
+  it("surfaces a changed stored object as a typed transfer error", async () => {
+    const {client} = recorder(409, {code: "CLOUD_OBJECT_CHANGED", message: "changed"});
+    await expect(publishCloudUploadRaster(client, "org", "proj", input)).rejects.toMatchObject({
+      code: "CLOUD_OBJECT_CHANGED",
+      status: 409,
     });
   });
 });

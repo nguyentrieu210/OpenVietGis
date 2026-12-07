@@ -461,6 +461,57 @@ paths:
         '404': { $ref: '#/components/responses/TransferError' }
         '409': { $ref: '#/components/responses/TransferError' }
         '422': { $ref: '#/components/responses/TransferError' }
+  /api/v1/organizations/{organization_id}/projects/{project_id}/raster/layers/from-cloud-upload:
+    post:
+      operationId: publishCloudUploadRaster
+      description: >-
+        QA-only candidate (ADR-010), off unless both cloud candidate flags are on. A project
+        editor publishes their own committed GeoTIFF upload (at most 64 MiB) as a project
+        raster layer. The server checks the stored object still has the size and ETag
+        verified at completion, reads it in bounded ETag-pinned ranges, renders the existing
+        raster tile pyramid with the native worker and stores a reference pinned to that
+        version; the original object stays unchanged in cloud storage and no copy is kept.
+        Idempotent per upload: a repeat returns the existing layer with 200.
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishCloudRaster'
+      responses:
+        '200':
+          description: Already published from this upload; the existing layer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishedCloudRaster'
+        '201':
+          description: Published layer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishedCloudRaster'
+        '403': { $ref: '#/components/responses/ErrorDetail' }
+        '404': { $ref: '#/components/responses/ErrorDetail' }
+        '409':
+          description: >-
+            The stored object changed or vanished (`code` CLOUD_OBJECT_CHANGED or
+            CLOUD_OBJECT_MISSING), or the upload changed during publication (`detail`)
+          content:
+            application/json:
+              schema: {}
+        '413': { $ref: '#/components/responses/ErrorDetail' }
+        '422':
+          description: >-
+            Invalid name, render or band (`detail` string), an unreadable GeoTIFF from the
+            worker, or a malformed body (FastAPI validation list)
+          content:
+            application/json:
+              schema: {}
+        '429': { $ref: '#/components/responses/ErrorDetail' }
   /api/v1/organizations/{organization_id}/projects/{project_id}/cloud-uploads/{upload_id}/complete:
     post:
       operationId: completeCloudUpload
@@ -991,6 +1042,56 @@ components:
           maxItems: 100
           items: { $ref: '#/components/schemas/CloudUpload' }
         next_cursor: { type: ['string', 'null'] }
+    PublishCloudRaster:
+      type: object
+      additionalProperties: false
+      required: [upload_id, name, render]
+      properties:
+        upload_id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 160 }
+        render:
+          type: string
+          enum: [rgb, band]
+          description: rgb renders bands 1-3 (orthophoto); band renders one band with a ramp (DSM/DTM)
+        band:
+          type: integer
+          minimum: 1
+          maximum: 16
+          description: Only with render band; defaults to 1
+    PublishedCloudRaster:
+      type: object
+      description: >-
+        The project raster layer, as listed by the raster catalog, with the worker metadata
+        (method, width, height, epsg, bounds, pixel_size, maxzoom, legend, stats...) and its
+        cloud source. No object key, ETag or provider identifier is returned.
+      additionalProperties: true
+      required: [id, name, epsg, bounds, maxzoom, tile_count, byte_size, created_at, source]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        epsg: { type: integer }
+        bounds:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items: { type: number }
+        maxzoom: { type: integer }
+        tile_count: { type: integer }
+        byte_size: { type: integer }
+        created_at: { type: string, format: date-time }
+        source:
+          type: object
+          additionalProperties: false
+          required: [kind, upload_id, filename, bytes, sha256]
+          properties:
+            kind: { type: string, enum: [cloud_object] }
+            upload_id: { type: string, format: uuid }
+            filename: { type: string }
+            bytes: { type: integer }
+            sha256:
+              type: string
+              pattern: '^[0-9a-f]{64}$'
+              description: SHA-256 of the exact bytes the server read and rendered
     CloudPartUpload:
       type: object
       required: [method, url, headers, expires_in_seconds]

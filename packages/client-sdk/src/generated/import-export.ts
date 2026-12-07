@@ -317,6 +317,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization_id}/projects/{project_id}/raster/layers/from-cloud-upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description QA-only candidate (ADR-010), off unless both cloud candidate flags are on. A project editor publishes their own committed GeoTIFF upload (at most 64 MiB) as a project raster layer. The server checks the stored object still has the size and ETag verified at completion, reads it in bounded ETag-pinned ranges, renders the existing raster tile pyramid with the native worker and stores a reference pinned to that version; the original object stays unchanged in cloud storage and no copy is kept. Idempotent per upload: a repeat returns the existing layer with 200. */
+        post: operations["publishCloudUploadRaster"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization_id}/projects/{project_id}/cloud-uploads/{upload_id}/complete": {
         parameters: {
             query?: never;
@@ -729,6 +746,43 @@ export interface components {
         CloudUploadList: {
             items: components["schemas"]["CloudUpload"][];
             next_cursor: string | null;
+        };
+        PublishCloudRaster: {
+            /** Format: uuid */
+            upload_id: string;
+            name: string;
+            /**
+             * @description rgb renders bands 1-3 (orthophoto); band renders one band with a ramp (DSM/DTM)
+             * @enum {string}
+             */
+            render: "rgb" | "band";
+            /** @description Only with render band; defaults to 1 */
+            band?: number;
+        };
+        /** @description The project raster layer, as listed by the raster catalog, with the worker metadata (method, width, height, epsg, bounds, pixel_size, maxzoom, legend, stats...) and its cloud source. No object key, ETag or provider identifier is returned. */
+        PublishedCloudRaster: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            epsg: number;
+            bounds: number[];
+            maxzoom: number;
+            tile_count: number;
+            byte_size: number;
+            /** Format: date-time */
+            created_at: string;
+            source: {
+                /** @enum {string} */
+                kind: "cloud_object";
+                /** Format: uuid */
+                upload_id: string;
+                filename: string;
+                bytes: number;
+                /** @description SHA-256 of the exact bytes the server read and rendered */
+                sha256: string;
+            };
+        } & {
+            [key: string]: unknown;
         };
         CloudPartUpload: {
             /** @enum {string} */
@@ -1395,6 +1449,64 @@ export interface operations {
             404: components["responses"]["TransferError"];
             409: components["responses"]["TransferError"];
             422: components["responses"]["TransferError"];
+        };
+    };
+    publishCloudUploadRaster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishCloudRaster"];
+            };
+        };
+        responses: {
+            /** @description Already published from this upload; the existing layer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedCloudRaster"];
+                };
+            };
+            /** @description Published layer */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedCloudRaster"];
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+            404: components["responses"]["ErrorDetail"];
+            /** @description The stored object changed or vanished (`code` CLOUD_OBJECT_CHANGED or CLOUD_OBJECT_MISSING), or the upload changed during publication (`detail`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            413: components["responses"]["ErrorDetail"];
+            /** @description Invalid name, render or band (`detail` string), an unreadable GeoTIFF from the worker, or a malformed body (FastAPI validation list) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            429: components["responses"]["ErrorDetail"];
         };
     };
     completeCloudUpload: {

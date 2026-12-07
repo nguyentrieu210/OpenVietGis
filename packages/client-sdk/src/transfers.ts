@@ -349,6 +349,28 @@ export async function verifyCloudUploadResume(
   );
 }
 
+export type PublishCloudRaster = components["schemas"]["PublishCloudRaster"];
+export type PublishedCloudRaster = components["schemas"]["PublishedCloudRaster"];
+
+/**
+ * QA-only candidate: publish the caller's own committed GeoTIFF upload as a project raster
+ * layer. Idempotent per upload (`created` is false when it already existed).
+ */
+export async function publishCloudUploadRaster(
+  client: ApiClient,
+  organizationId: string,
+  projectId: string,
+  input: PublishCloudRaster
+): Promise<{ layer: PublishedCloudRaster; created: boolean }> {
+  return wrapTransfer(async () => {
+    const response = await client.requestRaw(`${projectBase(organizationId, projectId)}/raster/layers/from-cloud-upload`, {
+      method: "POST",
+      body: JSON.stringify(input)
+    });
+    return { layer: (await response.json()) as PublishedCloudRaster, created: response.status === 201 };
+  });
+}
+
 /** QA-only candidate: verify, complete once and commit. Committed is not published. */
 export async function completeCloudUpload(
   client: ApiClient,
