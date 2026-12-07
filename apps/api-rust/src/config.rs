@@ -59,6 +59,17 @@ pub struct AppConfig {
     pub service_version: String,
     /// Peers whose forwarded-proxy headers are honoured (`OPENVIETGIS_TRUSTED_PROXIES`); default loopback.
     pub trusted_proxies: crate::forwarded::TrustedProxies,
+    /// Read-only cloud upload candidate routes (`OPENVIETGIS_CLOUD_UPLOADS_CANDIDATE=1`); off by default.
+    pub cloud_uploads_candidate: bool,
+    /// Multipart WRITE candidate routes: QA only, see [`cloud_write_candidate_enabled`].
+    pub cloud_uploads_write_candidate: bool,
+}
+
+/// Write candidate routes need `OPENVIETGIS_CLOUD_UPLOADS_WRITE_CANDIDATE=1` AND an
+/// `OPENVIETGIS_ENVIRONMENT` of exactly development, test or qa; anything else stays off.
+#[must_use]
+pub fn cloud_write_candidate_enabled(flag: Option<&str>, environment: Option<&str>) -> bool {
+    flag == Some("1") && matches!(environment, Some("development" | "test" | "qa"))
 }
 
 impl Default for AppConfig {
@@ -97,6 +108,8 @@ impl Default for AppConfig {
             marketplace_reviewer_user_ids: BTreeSet::new(),
             service_version: env!("CARGO_PKG_VERSION").to_string(),
             trusted_proxies: crate::forwarded::TrustedProxies::loopback(),
+            cloud_uploads_candidate: false,
+            cloud_uploads_write_candidate: false,
         }
     }
 }
@@ -179,6 +192,14 @@ impl AppConfig {
         cfg.bootstrap_secret = std::env::var("OPENVIETGIS_BOOTSTRAP_SECRET")
             .ok()
             .filter(|secret| !secret.is_empty());
+        cfg.cloud_uploads_candidate =
+            std::env::var("OPENVIETGIS_CLOUD_UPLOADS_CANDIDATE").as_deref() == Ok("1");
+        cfg.cloud_uploads_write_candidate = cloud_write_candidate_enabled(
+            std::env::var("OPENVIETGIS_CLOUD_UPLOADS_WRITE_CANDIDATE")
+                .ok()
+                .as_deref(),
+            std::env::var("OPENVIETGIS_ENVIRONMENT").ok().as_deref(),
+        );
         if let Some(dir) = std::env::var_os("OPENVIETGIS_ARTIFACT_STORE_DIR") {
             cfg.artifact_store_dir = PathBuf::from(dir);
         }
