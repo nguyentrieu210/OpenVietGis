@@ -58,11 +58,16 @@ pub fn edit_to_layer_crs(wkb:&[u8],target:u32,stored:&[&[u8]])->Result<Vec<u8>,E
  })?;
  ovg_spatial::encode_wkb(&mapped,None).map_err(|_|Error::InvalidBatch)
 }
-/// Sketch vertices (WGS 84) in layer CRS `target`, to find the stored features they may be
-/// snapped to. Vertices outside the route area are left out; the edit itself refuses them.
-pub fn vertices_in(wkb:&[u8],target:u32)->Result<Vec<[f64;2]>,Error>{
+/// Distinct sketch vertices (WGS 84) in layer CRS `target`, to find the stored features they
+/// may be snapped to. Vertices of `own` (the edited feature as stored, layer CRS) keep their
+/// stored value anyway and are left out, as are vertices outside the route area: the edit
+/// itself refuses those.
+pub fn vertices_in(wkb:&[u8],target:u32,own:Option<&[u8]>)->Result<Vec<[f64;2]>,Error>{
  use geo::CoordsIter;
- Ok(parse(wkb)?.coords_iter().filter_map(|c|ovg_spatial::transform_national(4326,target,Coord2D::new(c.x,c.y)).ok().map(|p|[p.x,p.y])).collect())
+ let key=|c:geo::Coord<f64>|((c.x*1e9).round() as i64,(c.y*1e9).round() as i64);
+ let mut skip=std::collections::HashSet::new();
+ if let Some(own)=own{skip.extend(parse(&transform_wkb(own,target,4326)?)?.coords_iter().map(key));}
+ Ok(parse(wkb)?.coords_iter().filter(|c|skip.insert(key(*c))).filter_map(|c|ovg_spatial::transform_national(4326,target,Coord2D::new(c.x,c.y)).ok().map(|p|[p.x,p.y])).collect())
 }
 /// Reproject one stored geometry (SPEC 101 FR-003): `transform_wkb`, and a geometry that was
 /// valid must stay valid. Already-invalid input is carried over unchanged in shape, as QGIS does.

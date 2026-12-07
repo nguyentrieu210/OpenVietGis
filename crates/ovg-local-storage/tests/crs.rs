@@ -242,19 +242,20 @@ fn line_coords(wkb: &[u8]) -> Vec<(f64, f64)> {
 fn queries_read_past_index_false_positives() {
     let d = dir();
     let s = LocalStore::create(&d.join("l.gpkg"), QUOTA, 5897).unwrap();
-    // Twenty points about 5 m east of the box come first: inside the padded index box only.
+    // 600 points about 5 m east of the box come first, past one 512-row SQL chunk: inside the
+    // padded index box only.
     let point = |x: f64, y: f64| {
         let (x, y) = to(5897, (x, y));
         vec![1, 1, 0, 0, 0].into_iter().chain(x.to_le_bytes()).chain(y.to_le_bytes()).collect::<Vec<u8>>()
     };
-    for _ in 0..20 {
+    for _ in 0..600 {
         insert(&s, point(105.85105, 21.0305)).unwrap();
     }
     let inside = insert(&s, point(105.8505, 21.0305)).unwrap();
     let rows = s.query([105.85, 21.03, 105.851, 21.031], 0, 5).unwrap();
     assert_eq!(rows.iter().map(|(_, f)| f.feature_id).collect::<Vec<_>>(), vec![inside]);
     assert!(s.query([105.85, 21.03, 105.851, 21.031], rows[0].0, 1).unwrap().is_empty());
-    assert_eq!(s.query([105.85, 21.03, 105.8512, 21.031], 0, 30).unwrap().len(), 21);
+    assert_eq!(s.query([105.85, 21.03, 105.8512, 21.031], 0, 1000).unwrap().len(), 601);
     std::fs::remove_dir_all(d).unwrap();
 }
 

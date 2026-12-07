@@ -276,14 +276,15 @@ impl LocalStore {
         let mut stmt=db.prepare("SELECT f.fid,f.stable_id,f.revision,f.geom,f.attributes FROM rtree_features_geom r JOIN features f ON f.fid=r.id WHERE r.maxx>=?1 AND r.minx<=?2 AND r.maxy>=?3 AND r.miny<=?4 AND f.fid>?5 AND ST_MaxX(f.geom)>=?1 AND ST_MinX(f.geom)<=?2 AND ST_MaxY(f.geom)>=?3 AND ST_MinY(f.geom)<=?4 ORDER BY f.fid LIMIT ?6")?;
         let mut out=Vec::new();let mut bytes=0usize;let mut cursor=after_fid;
         // The index box is wider than the request (RTree float rounding; the native envelope of
-        // another CRS). Read on in fid order until `limit` rows pass the exact WGS 84 test, so a
-        // short page always means the end and a one-row probe never misses a later feature.
+        // another CRS). Read on in fid order, in SQL chunks of at least 512 rows, until `limit`
+        // rows pass the exact WGS 84 test: a one-row probe never misses a later feature, and a
+        // page is short only at the end or at the 4 MiB bound, which counts passing rows only.
+        let chunk=limit.max(512);
         loop{
-            let mut rows=stmt.query(params![nminx,nmaxx,nminy,nmaxy,cursor,limit])?;let mut seen=0u32;
+            let mut rows=stmt.query(params![nminx,nmaxx,nminy,nmaxy,cursor,chunk])?;let mut seen=0u32;
             while let Some(row)=rows.next()?{
                 seen+=1;cursor=row.get(0)?;
-                let blob:Vec<u8>=row.get(3)?;let attr:String=row.get(4)?;
-                if bytes+blob.len()+attr.len()>4*1024*1024 {if out.is_empty(){return Err(Error::Limit);}return Ok(out);}
+                let blob:Vec<u8>=row.get(3)?;
                 let (wkb,b)=if self.srid==4326{let wkb=unpack(4326,&blob)?.to_vec();let b=parse_geometry(4326,&wkb)?.1;(wkb,b)}
                     else{
                         // One parse per row: the WGS 84 image's checks and bbox come from the same geometry.
@@ -294,11 +295,13 @@ impl LocalStore {
                         (encode_wkb(&image,None).map_err(|_|Error::Invalid)?,b)
                     };
                 if b.max_x<minx||b.min_x>maxx||b.max_y<miny||b.min_y>maxy{continue;}
+                let attr:String=row.get(4)?;
+                if bytes+blob.len()+attr.len()>4*1024*1024 {if out.is_empty(){return Err(Error::Limit);}return Ok(out);}
                 bytes+=blob.len()+attr.len();
                 out.push((cursor,Feature{feature_id:Uuid::parse_str(&row.get::<_,String>(1)?).map_err(|_|Error::Invalid)?,revision:row.get(2)?,wkb,attributes:serde_json::from_str(&attr).map_err(|_|Error::Invalid)?}));
                 if out.len()==limit as usize{return Ok(out);}
             }
-            if seen<limit{return Ok(out);}
+            if seen<chunk{return Ok(out);}
         }
     }
     /// Whole-layer page in fid order, geometry in the store CRS, for streaming copies

@@ -116,6 +116,7 @@ describe("SPEC 101 reproject layer name", () => {
     const long = reprojectLayerName("Thửa đất phường Phúc Xá ".repeat(20), 5897);
     expect(new TextEncoder().encode(long).byteLength).toBeLessThanOrEqual(256);
     expect(long.endsWith(" (EPSG:5897)")).toBe(true);
+    expect(reprojectLayerName("Phủ", 5897)).toBe("Phủ (EPSG:5897)");
     expect(long.includes("�")).toBe(false);
   });
 });
