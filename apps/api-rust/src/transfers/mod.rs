@@ -10,6 +10,8 @@ pub(crate) mod codec;
 pub(crate) mod geopackage;
 pub(crate) mod inspection_file;
 pub(crate) mod object_s3;
+#[cfg(test)]
+mod s3_qa;
 pub(crate) mod shapefile;
 pub(crate) mod store;
 
