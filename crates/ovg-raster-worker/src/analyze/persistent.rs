@@ -48,6 +48,13 @@ fn open(path: &Path) -> Result<Input> {
     Input::open_with_limits(path, 64 * MIB as u64, MAX_PIXELS, "20,000,000")
 }
 
+/// Pixels of a brokered level whose Float32 grid and overviews (4/3) stay within the 64 MiB
+/// COG limit even when incompressible: 12,582,912 for one band, 4,194,304 for RGB.
+fn brokered_pixels(method: &str) -> usize {
+    let bands = if method == "rgb" { 3 } else { 1 };
+    (64 * MIB * 3 / (4 * 4 * bands)).min(MAX_PIXELS)
+}
+
 pub(super) fn physical(input: &Input, index: usize) -> Result<Dataset> {
     let (w, h) = input.ds.raster_size();
     let mut out =
@@ -640,6 +647,9 @@ pub(crate) fn store(
     let mut input = match method {
         "interpolate" => vector::interpolate(params)?,
         "rasterize" => vector::rasterize(params)?,
+        _ if crate::broker::is_source(source) => {
+            Input::open_level(source, brokered_pixels(method))?
+        }
         _ => open(source)?,
     };
     if matches!(method, "interpolate" | "rasterize") {

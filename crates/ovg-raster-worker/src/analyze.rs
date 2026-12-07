@@ -8,7 +8,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use gdal::{
     raster::{Buffer, ColorInterpretation, GdalDataType, RasterCreationOptions},
     spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef},
-    Dataset, DriverManager,
+    Dataset, DatasetOptions, DriverManager, GdalOpenFlags,
 };
 use serde_json::{json, Value};
 use std::{ffi::CString, ops::RangeInclusive, path::Path, ptr};
@@ -153,7 +153,58 @@ impl Input {
     }
 
     fn open_with_limits(path: &Path, bytes: u64, pixels: usize, pixel_label: &str) -> Result<Self> {
-        let ds = open_tiff(path, bytes)?;
+        Self::checked(open_tiff(path, bytes)?, pixels, pixel_label)
+    }
+
+    /// The finest level of a brokered cloud GeoTIFF (SPEC 103 FR-004) with at most `pixels`:
+    /// its full resolution, else its first internal overview within the limit. GDAL reads only
+    /// the IFDs and that level's tiles through the range broker.
+    fn open_level(path: &Path, pixels: usize) -> Result<Self> {
+        let open = |options: Option<&[&str]>| {
+            Dataset::open_ex(
+                path,
+                DatasetOptions {
+                    open_flags: GdalOpenFlags::GDAL_OF_RASTER,
+                    allowed_drivers: Some(&["GTiff"]),
+                    open_options: options,
+                    ..Default::default()
+                },
+            )
+        };
+        let full = open(None)?;
+        let (w, h) = full.raster_size();
+        let level = if w.saturating_mul(h) <= pixels {
+            None
+        } else {
+            let band = full.rasterband(1)?;
+            let count = usize::try_from(band.overview_count()?).unwrap_or(0);
+            let fits = |i: usize| {
+                band.overview(i)
+                    .is_ok_and(|o| o.size().0.saturating_mul(o.size().1) <= pixels)
+            };
+            Some(
+                (0..count)
+                    .find(|&i| fits(i))
+                    .ok_or("GeoTIFFs this large need internal overviews (a COG) to be published")?,
+            )
+        };
+        let ds = match level {
+            None => full,
+            Some(i) => {
+                drop(full);
+                open(Some(&[format!("OVERVIEW_LEVEL={i}").as_str()]))?
+            }
+        };
+        let (pw, ph) = ds.raster_size();
+        let label = pixels.to_string();
+        let input = Self::checked(ds, pixels, &label)?;
+        let _ = crate::broker::LEVEL.set(json!({
+            "width": w, "height": h, "overview_level": level, "published_size": [pw, ph],
+        }));
+        Ok(input)
+    }
+
+    fn checked(ds: Dataset, pixels: usize, pixel_label: &str) -> Result<Self> {
         let (w, h) = ds.raster_size();
         if w == 0
             || h == 0
