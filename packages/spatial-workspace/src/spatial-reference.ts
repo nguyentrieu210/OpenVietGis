@@ -47,7 +47,8 @@ export type CadDocumentRecord=Readonly<{id:string;filename:string;format:string;
 export type RasterRecord=Readonly<{id:string;name:string;epsg:number;bounds:readonly number[];maxzoom:number;created_at:string;byte_size:number}>;
 
 const MAX_NAME=200;
-const PROJECTED_METRE=new Set([5899,3405,3406]);
+// VN-2000 grids and the UTM 48N/49N zones ovg_core::crs supports natively.
+const PROJECTED_METRE=new Set([5899,3405,3406,32648,32649]);
 const KNOWN_CRS=new Map<number,"metre"|"degree">([[4326,"degree"],[4756,"degree"],[3857,"metre"],...[...PROJECTED_METRE].map(c=>[c,"metre"] as [number,"metre"])]);
 const UNITS:readonly DrawingUnit[]=["meter","centimeter","millimeter"];
 const fail=(reason:ReferenceRejection):ReferenceResult=>({ok:false,reason});

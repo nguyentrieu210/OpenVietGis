@@ -29,7 +29,7 @@ test("GIS layer reference fails closed",()=>{
  assert.deepEqual(gisLayerReference(scope,layer({capabilities:[cap("render")]})),{ok:false,reason:"denied"});
  assert.deepEqual(gisLayerReference(scope,layer({source:{...layer().source,stored_crs:null}})),{ok:false,reason:"unsupported_crs"});
  assert.deepEqual(gisLayerReference(scope,layer({source:{...layer().source,stored_crs:{code:5899,unit:"degree"}}})),{ok:false,reason:"unsupported_crs"});
- assert.deepEqual(gisLayerReference(scope,layer({source:{...layer().source,stored_crs:{code:32648,unit:"metre"}}})),{ok:false,reason:"unsupported_crs"});
+ assert.deepEqual(gisLayerReference(scope,layer({source:{...layer().source,stored_crs:{code:32650,unit:"metre"}}})),{ok:false,reason:"unsupported_crs"},"a grid the core does not support natively");
 });
 test("Web Mercator and geographic CRS never qualify for engineering measurement",()=>{
  for(const [code,unit] of [[3857,"metre"],[4326,"degree"]]){
@@ -38,6 +38,7 @@ test("Web Mercator and geographic CRS never qualify for engineering measurement"
   assert.deepEqual(checkReference(r.reference,scope,"measure"),{ok:false,reason:"unsupported_crs"});
  }
  assert.equal(measurementCrs({code:3857,unit:"metre"}),null);assert.equal(measurementCrs({code:3405,unit:"metre"}),3405);
+ for(const code of [32648,32649]){const r=gisLayerReference(scope,layer({source:{...layer().source,stored_crs:{code,unit:"metre"}}}));assert.equal(r.ok,true);assert.ok(r.reference.capabilities.includes("measure"),"UTM "+code)}
 });
 test("CAD reference keeps the original version/sha and requires a reviewed placement",()=>{
  const r=cadDrawingReference(scope,doc,placementMeta(),{read:true});assert.equal(r.ok,true);const ref=r.reference;

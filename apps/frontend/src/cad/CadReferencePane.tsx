@@ -14,6 +14,7 @@ import {cadReferenceEndpoint,parseCadReference,referenceMessage,rejectionFromSta
 import {cadReferenceAt,syncCadReferenceLayers} from "./cad-reference-overlay";
 import {checkGisPage,gisReferenceState,gisToDrawing,type SvgShape} from "./gis-reference";
 import {planRasterUnderlay,rasterTilePath} from "./raster-underlay";
+import {validLink,type CadLink} from "../TileFeaturePanel";
 
 type Frame={doc:CadFileVersion;layer:CadReferenceLayer};
 type MapRef=Frame&{visible:boolean};
@@ -56,7 +57,15 @@ export function CadReferencePane({client,scope,map,ready,layers,rasters,expire}:
   // MapLibre refuses sources while the style is still loading; retry once it settles.
   const sync=()=>{try{syncCadReferenceLayers(m,items)}catch{m.once("idle",sync)}};sync();m.on("style.load",sync);
   return()=>{m.off("style.load",sync);m.off("idle",sync)}},[ready,onMap]);
- useEffect(()=>{const m=map.current;if(!ready||!m)return;const click=(e:ml.MapMouseEvent)=>{const hit=cadReferenceAt(m,[e.point.x,e.point.y]);if(hit)setMessage("Handle CAD "+hit.handle+" · lớp "+hit.cad_layer+" · "+hit.cad_entity)};m.on("click",click);return()=>{m.off("click",click)}},[ready]);
+ // Identify reuses the existing CAD↔feature link lookup (cad_bridge links route); links are only read.
+ useEffect(()=>{const m=map.current;if(!ready||!m)return;let a:AbortController|null=null;
+  const click=(e:ml.MapMouseEvent)=>{const hit=cadReferenceAt(m,[e.point.x,e.point.y]),d=hit&&onMap.find(x=>x.layer.reference.key===hit.reference_key)?.doc;if(!hit||!d)return;
+   const text="Handle CAD "+hit.handle+" · lớp "+hit.cad_layer+" · "+hit.cad_entity;setMessage(text);a?.abort();const c=a=new AbortController();
+   client.request<{items:CadLink[]}>(base+"/documents/"+encodeURIComponent(d.id)+"/versions/"+d.version+"/links?handle="+encodeURIComponent(hit.handle),{signal:c.signal,cache:"no-store"})
+    .then(r=>{if(c.signal.aborted)return;const l=r.items.filter(x=>validLink(x)&&x.document_id===d.id&&x.version===d.version&&x.handle.toUpperCase()===hit.handle.toUpperCase());
+     setMessage(text+(l.length?" · liên kết GIS: "+[...new Set(l.map(x=>x.layer_name))].join(", ")+" ("+l.length+")":" · chưa liên kết GIS"))})
+    .catch(x=>{if(!c.signal.aborted)fail(x)})};
+  m.on("click",click);return()=>{m.off("click",click);a?.abort()}},[ready,onMap]);
  useEffect(()=>()=>{const m=map.current;if(!m)return;const clear=()=>{try{syncCadReferenceLayers(m,[])}catch{m.once("idle",clear)}};clear()},[]);
  // Lost access or a new source revision stops drawing that layer until the user refreshes it.
  useEffect(()=>{const lost=Object.entries(gis).flatMap(([id,g])=>{const s=gisReferenceState(g.ref,layers.find(l=>l.id===id),scope);return s.ok?[]:[[id,s.reason] as const]});if(!lost.length)return;
