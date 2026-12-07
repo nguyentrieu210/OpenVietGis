@@ -50,8 +50,8 @@ try{
  await context.route("**/*",route=>new URL(route.request().url()).hostname==="127.0.0.1"?route.continue():route.abort());
  await context.route("**/api/v1/**",async route=>{
   const u=new URL(route.request().url()),p=u.pathname,m=route.request().method();let body;
-  // Data writes only; the Workbench layout sync is allowed to save.
-  if(m!=="GET"&&/\/(cad|sources|layers|raster|access)(\/|$)/.test(p)&&!p.endsWith("/reference"))writes.push(m+" "+p);
+  // Every write is recorded except the read-only reference POST and the Workbench layout sync.
+  if(m!=="GET"&&m!=="HEAD"&&!p.endsWith("/reference")&&!p.includes("/workbench-layout"))writes.push(m+" "+p);
   if(p.endsWith("/me"))body={id:"fixture",display_name:"CAD GIS Test",status:"active"};
   else if(p.endsWith("/auth/providers"))body=[];
   else if(p.endsWith("/auth/csrf"))body={token:"fixture-csrf"};
@@ -60,10 +60,11 @@ try{
   else if(p.endsWith("/access/mine"))body={restricted:false};
   else if(p.endsWith("/map"))body={configuration_revision:1,configuration:{layers:[],basemap:"grid",default_viewpoint:null}};
   else if(p.endsWith("/effective-permissions"))body={permissions:["project.read","project.edit"]};
-  else if(p.endsWith("/layers"))body={items:[layer],next_after_id:null};
-  else if(p.endsWith("/features"))body=u.searchParams.get("response_crs")==="3857"?page3857:page4326;
+  // Raster routes first: "/raster/layers" also ends with "/layers".
   else if(p.endsWith("/raster/layers"))body={items:[raster]};
   else if(/\/raster\/layers\/[^/]+\/tiles\/\d+\/\d+\/\d+\.png$/.test(p)){tileCalls++;return route.fulfill({body:png,headers:{"content-type":"image/png"}})}
+  else if(p.endsWith("/layers"))body={items:[layer],next_after_id:null};
+  else if(p.endsWith("/features"))body=u.searchParams.get("response_crs")==="3857"?page3857:page4326;
   else if(p.endsWith("/cad/documents"))body={items:[doc]};
   else if(p.endsWith("/cad/documents/"+docId+"/versions"))body={items:[doc]};
   else if(p.endsWith("/cad/documents/"+docId+"/versions/1/download"))return route.fulfill({body:dxf,headers:{"content-type":"application/octet-stream"}});
@@ -130,10 +131,14 @@ try{
  await pane.locator("label",{hasText:"Ảnh nền"}).locator("select").selectOption(rasterId);
  await under.locator("image").first().waitFor({state:"attached"});
  const pixels=Number(await under.locator("[data-ovg-raster-pixels]").getAttribute("data-ovg-raster-pixels"));
- const viewerBox=await pane.locator('svg[aria-label="Bản vẽ DXF 2D"]').boundingBox();
- assert.ok(pixels>0&&pixels<=Math.ceil(viewerBox.width)+1,"tile zoom uses the measured viewer width, got "+pixels);
+ // Drawn width of a letterboxed (xMidYMid meet) viewer: bounded by both sides of the measured box.
+ const drawn=await pane.locator('svg[aria-label="Bản vẽ DXF 2D"]').evaluate(svg=>{const v=svg.viewBox.baseVal;return Math.min(svg.clientWidth,svg.clientHeight*v.width/v.height)});
+ assert.ok(pixels>0&&Math.abs(pixels-drawn)<=1,"tile zoom uses the measured drawn width "+drawn+", got "+pixels);
  const hrefs=await under.locator("image").evaluateAll(els=>els.map(e=>e.getAttribute("href")));
- assert.ok(hrefs.length>=1&&hrefs.length<=64&&hrefs.every(h=>h.includes("/raster/layers/"+"0b7c6c2e-5d4a-4f3e-9c1b-2a3d4e5f6a7b"+"/tiles/")),"bounded tiles from the tile route");
+ assert.ok(hrefs.length>=1&&hrefs.length<=64&&hrefs.every(h=>h.includes("/api/v1/organizations/"+org+"/projects/"+pid+"/raster/layers/"+rasterId+"/tiles/")),"bounded tiles from the tile route: "+hrefs.join(" "));
+ // The browser really loaded them through the authorized tile route.
+ for(let i=0;i<40&&tileCalls<hrefs.length;i++)await page.waitForTimeout(250);
+ assert.ok(tileCalls>=hrefs.length,"tiles fetched: "+tileCalls+" of "+hrefs.length);
  console.log("PASS raster underlay: "+hrefs.length+" tiles at "+pixels+" px");
 
  await page.screenshot({path:join(evidence,"spec102-two-pane.png")});
@@ -141,6 +146,7 @@ try{
 
  // Closing the pane keeps the same map and camera and removes the CAD overlay sources.
  const before=JSON.parse(await page.evaluate(k=>localStorage.getItem(k),cameraKey));
+ assert.deepEqual(before,seeded,"opening the pane and identifying did not move the camera");
  await page.getByRole("button",{name:"CAD ↔ GIS",exact:true}).click();
  await pane.waitFor({state:"detached"});
  assert.equal(await page.locator('canvas[data-ovg-smoke-mark="map"]').count(),1,"map canvas kept after closing the pane");

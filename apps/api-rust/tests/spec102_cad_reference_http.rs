@@ -234,12 +234,21 @@ async fn reference_route_is_read_only_scoped_and_fails_closed() {
         "/api/v1/organizations/{}/projects/{}",
         foreign.id, foreign_project.id
     );
-    for who in 0..2 {
-        let (status, _) = http
-            .reference(who, true, &foreign_base, &dxf, json!({}))
-            .await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "cross-tenant as user {who}");
-    }
+    // B owns the foreign organization: it passes that scope, and the document lookup there
+    // cannot see A's document. A is not a member: refused before any document lookup.
+    let (status, body) = http
+        .reference(1, true, &foreign_base, &dxf, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.to_string().contains("CAD version not found"), "{body}");
+    let (status, body) = http
+        .reference(0, true, &foreign_base, &dxf, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(
+        !body.to_string().contains("CAD version not found"),
+        "{body}"
+    );
 
     // A service credential that can read the project is still refused decoded CAD.
     let mut tx = TenantTx::begin(&s.pool, s.a.0, s.a.1, "SPEC102 A")
@@ -291,6 +300,11 @@ async fn reference_route_is_read_only_scoped_and_fails_closed() {
     );
     let (status, body) = http.bearer(&secret, "POST", &uri, b"{}".to_vec()).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(
+        body.to_string()
+            .contains("CAD references require a signed-in user"),
+        "{body}"
+    );
 
     // A GIS-scoped account cannot get a file-level reference: entities cannot be redacted.
     let (status, rule) = http
@@ -308,6 +322,10 @@ async fn reference_route_is_read_only_scoped_and_fails_closed() {
     assert!(status.is_success(), "{status} {rule}");
     let (status, body) = http.reference(1, true, &base, &dxf, json!({})).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(
+        body.to_string().contains("phạm vi GIS"),
+        "GIS_SCOPE_DENIED: {body}"
+    );
     let (status, _) = http.reference(0, true, &base, &dxf, json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT, "the owner is not scoped");
 
