@@ -1160,6 +1160,7 @@ async fn publish_cloud(
         json!({
             "formula": null, "clip": null, "third": "-", "band_c": c, "factor": null,
             "resampling": null, "sentinel_baseline": null, "params": null,
+            "pmtiles": true,
         })
         .to_string(),
     )
@@ -1221,10 +1222,13 @@ async fn publish_cloud(
         .as_object_mut()
         .and_then(|m| m.remove("tiles"))
         .ok_or_else(|| invalid("Invalid raster tile manifest"))?;
-    // Only the pyramid is kept; the worker's re-encoded copy is discarded with the scratch.
+    let report = metadata.as_object_mut().and_then(|m| m.remove("pmtiles"));
+    // The pyramid and the WebP archive are kept; the worker's re-encoded COG is discarded
+    // with the scratch.
     let tiles = read_tiles(&scratch, manifest, 0).await?;
-    drop(scratch);
+    let archive = verified_archive(&scratch, report, &tiles).await?;
     let size = tiles.iter().map(|t| t.png.len()).sum::<usize>();
+    let derived = archive.as_ref().map_or(0, |(_, bytes, _)| *bytes as usize);
     metadata["tile_count"] = json!(tiles.len());
     metadata["source"] = json!({
         "kind": "cloud_object",
@@ -1251,7 +1255,7 @@ async fn publish_cloud(
         edit.commit().await?;
         return Ok((StatusCode::OK, Json(layer)));
     }
-    check_quota(&mut edit, size).await?;
+    check_quota(&mut edit, size + derived).await?;
     let actor_id = edit.actor_id();
     let (layer, created) = raster::insert_cloud_layer(
         &mut edit,
@@ -1266,12 +1270,122 @@ async fn publish_cloud(
     )
     .await?;
     edit.commit().await?;
+    let layer = match archive {
+        Some(archive) if created => store_archive(&state, &auth, ids, layer, archive).await,
+        _ => layer,
+    };
+    drop(scratch);
     let status = if created {
         StatusCode::CREATED
     } else {
         StatusCode::OK
     };
     Ok((status, Json(layer)))
+}
+
+/// The worker's WebP archive (SPEC 103 FR-006), checked before it leaves the scratch: a
+/// PMTiles v3 file of the reported size whose root directory addresses exactly the PNG
+/// pyramid's tiles, each within one range read. `None` when the worker made none.
+async fn verified_archive(
+    scratch: &Scratch,
+    report: Option<Value>,
+    tiles: &[RasterTile],
+) -> Result<Option<(PathBuf, u64, Value)>> {
+    let Some(report) = report.filter(|report| !report.is_null()) else {
+        return Ok(None);
+    };
+    let bad = || invalid("Invalid WebP tile archive");
+    let path = scratch.path(crate::raster_policy::DERIVED_PMTILES);
+    let meta = tokio::fs::symlink_metadata(&path)
+        .await
+        .map_err(|_| bad())?;
+    let bytes = meta.len();
+    if !meta.is_file()
+        || report["bytes"].as_u64() != Some(bytes)
+        || bytes > (MAX_OUTPUT + MIB) as u64
+    {
+        return Err(bad());
+    }
+    let mut first = vec![0; (bytes as usize).min(ovg_pmtiles::ROOT_LIMIT)];
+    tokio::fs::File::open(&path)
+        .await
+        .map_err(|_| bad())?
+        .read_exact(&mut first)
+        .await
+        .map_err(|_| bad())?;
+    let header = ovg_pmtiles::Header::decode(&first, bytes).map_err(|_| bad())?;
+    let (offset, len) = (header.root.0 as usize, header.root.1 as usize);
+    let entries = ovg_pmtiles::decode_directory(&first[offset..offset + len]).map_err(|_| bad())?;
+    let expected = tiles
+        .iter()
+        .map(|t| ovg_pmtiles::tile_id(t.z as u8, t.x as u32, t.y as u32))
+        .collect::<std::result::Result<HashSet<_>, _>>()
+        .map_err(|_| bad())?;
+    let addressed = entries.len() == expected.len()
+        && entries.iter().all(|e| {
+            expected.contains(&e.id)
+                && e.run == 1
+                && e.len <= u64::from(MAX_RANGE_BYTES)
+                && e.offset.saturating_add(e.len) <= header.tiles.1
+        });
+    if header.tile_type != ovg_pmtiles::WEBP || !addressed {
+        return Err(bad());
+    }
+    let webp = json!({"format": "pmtiles", "tile_format": "webp", "tiles": entries.len(),
+        "minzoom": header.min_zoom, "maxzoom": header.max_zoom});
+    Ok(Some((path, bytes, webp)))
+}
+
+/// Store the verified archive under the layer's derived key and pin it (SPEC 103 FR-006).
+/// The layer is already published with its PNG pyramid: on failure it stays without WebP
+/// and no unpinned object is kept.
+async fn store_archive(
+    state: &AppState,
+    auth: &ReadActor,
+    ids: (Uuid, Uuid),
+    layer: Value,
+    (path, bytes, webp): (PathBuf, u64, Value),
+) -> Value {
+    let Some(id) = layer["id"].as_str().and_then(|v| v.parse::<Uuid>().ok()) else {
+        return layer;
+    };
+    let stored = async {
+        let key = crate::raster_policy::derived_key(ids, id)?;
+        let client = crate::transfers::object_client()?;
+        let head = client.put_file(&key, &path).await?;
+        Ok::<_, TransferError>((client, key, head))
+    }
+    .await;
+    let (client, key, head) = match stored {
+        Ok(stored) => stored,
+        Err(error) => {
+            tracing::warn!(layer = %id, error = ?error, "WebP archive not stored; the layer keeps PNG tiles");
+            return layer;
+        }
+    };
+    let pin = i64::try_from(head.size)
+        .ok()
+        .filter(|size| head.size == bytes && *size > 0)
+        .zip(head.etag.clone());
+    let pinned = async {
+        let (size, etag) = pin.ok_or_else(|| invalid("Stored archive does not match"))?;
+        let mut edit = authorize(state, auth, ids, true).await?;
+        let actor = (edit.actor_id(), auth.display_name().to_owned());
+        let pinned = raster::pin_derived_pmtiles(&mut edit, id, (size, &etag), webp, actor).await?;
+        edit.commit().await?;
+        Ok::<_, ComputeError>(pinned)
+    }
+    .await;
+    match pinned {
+        Ok(Some(pinned)) => pinned,
+        _ => {
+            tracing::warn!(layer = %id, "WebP archive not pinned; removing it, the layer keeps PNG tiles");
+            if client.delete_object(&key).await.is_err() {
+                tracing::warn!(layer = %id, "unpinned WebP archive could not be removed");
+            }
+            layer
+        }
+    }
 }
 
 async fn report(

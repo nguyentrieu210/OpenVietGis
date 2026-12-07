@@ -334,6 +334,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization_id}/projects/{project_id}/raster/layers/{layer_id}/tilejson": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description QA-only candidate (SPEC 103 FR-006), human sessions only. TileJSON 3.0 for the WebP XYZ tiles of a cloud-backed layer whose derived PMTiles archive is stored and pinned (layer `webp`). 404 when it has none or Cloud is off; the PNG tiles stay available. Private, no-store. */
+        get: operations["getRasterTileJson"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization_id}/projects/{project_id}/raster/layers/{layer_id}/tiles/{z}/{x}/{y}.webp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description QA-only candidate (SPEC 103 FR-006). One lossless WebP tile (XYZ scheme) of the layer's pinned PMTiles archive, read from the private bucket as two ETag-pinned ranges of at most 1 MiB (directory, then tile). Pixel for pixel the PNG tile of the same address. Private, no-store. */
+        get: operations["getRasterWebpTile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization_id}/projects/{project_id}/cloud-uploads/{upload_id}/complete": {
         parameters: {
             query?: never;
@@ -778,11 +812,41 @@ export interface components {
                 upload_id: string;
                 filename: string;
                 bytes: number;
-                /** @description SHA-256 of the exact bytes the server read and rendered */
-                sha256: string;
+                /** @description SHA-256 of the exact bytes the server read and rendered; null above 64 MiB, where the object is read only in ranges and pinned by size and ETag */
+                sha256: string | null;
+            };
+            /** @description Present when a larger object was rendered from an internal overview */
+            source_raster?: {
+                width: number;
+                height: number;
+                overview_level: number;
+                published_size: number[];
+            };
+            /** @description Present once the derived WebP PMTiles archive is stored and pinned (SPEC 103 FR-006); then `tiles/{z}/{x}/{y}.webp` and `tilejson` serve it. Omitted while Cloud is off. */
+            webp?: {
+                /** @enum {string} */
+                format: "pmtiles";
+                /** @enum {string} */
+                tile_format: "webp";
+                tiles: number;
+                minzoom: number;
+                maxzoom: number;
             };
         } & {
             [key: string]: unknown;
+        };
+        RasterTileJson: {
+            /** @enum {string} */
+            tilejson: "3.0.0";
+            name: string;
+            /** @enum {string} */
+            scheme: "xyz";
+            /** @enum {string} */
+            format: "webp";
+            tiles: string[];
+            minzoom: number;
+            maxzoom: number;
+            bounds: number[];
         };
         CloudPartUpload: {
             /** @enum {string} */
@@ -825,6 +889,7 @@ export interface components {
         JobId: string;
         ArtifactId: string;
         UploadId: string;
+        LayerId: string;
         PartNumber: number;
     };
     requestBodies: never;
@@ -1510,6 +1575,63 @@ export interface operations {
             502: components["responses"]["TransferError"];
             503: components["responses"]["TransferError"];
             504: components["responses"]["ErrorDetail"];
+        };
+    };
+    getRasterTileJson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+                layer_id: components["parameters"]["LayerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description TileJSON of the layer's WebP tiles */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RasterTileJson"];
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+            404: components["responses"]["ErrorDetail"];
+        };
+    };
+    getRasterWebpTile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+                layer_id: components["parameters"]["LayerId"];
+                z: number;
+                x: number;
+                y: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebP tile */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": string;
+                };
+            };
+            404: components["responses"]["ErrorDetail"];
+            409: components["responses"]["TransferError"];
+            502: components["responses"]["TransferError"];
+            503: components["responses"]["TransferError"];
         };
     };
     completeCloudUpload: {

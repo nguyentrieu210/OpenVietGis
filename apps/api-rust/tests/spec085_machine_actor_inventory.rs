@@ -186,6 +186,7 @@ const HUMAN_GUARDED: &[(&str, &str, &str)] = &[
         "human_only(&auth)?",
     ),
     ("raster_compute.rs", "publish_cloud", "!auth.is_human()"),
+    ("raster_policy.rs", "raster_tilejson", "!auth.is_human()"),
 ];
 
 /// Handlers that authenticate a bearer and then reach a permission check no resource role can

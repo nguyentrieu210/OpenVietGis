@@ -360,6 +360,10 @@
     "0080_raster_cloud_object_source": {
       "up_sha256": "b28e9ee87e052154430435c6979003759aa3572490d34fe35076a2d854bb9957",
       "down_sha256": "371e71d4ed0e45411a66f24361fc287809d51de6dbb96de0c6bd854eb4c4a8d9"
+    },
+    "0081_raster_derived_pmtiles": {
+      "up_sha256": "dade619651f1bd214a6a886b1d49b5a40d9290ecacc483431785c75be84c615c",
+      "down_sha256": "2ffc99c87a679746aa11dc0305f226bbc8d5af38919508e7a8abd770414f72e6"
     }
   }
 }

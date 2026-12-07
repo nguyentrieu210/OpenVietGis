@@ -1100,3 +1100,90 @@ async fn publication_pins_the_verified_object_once_and_stays_in_scope() {
     .unwrap();
     assert!(forced, "a refused downgrade keeps forced row security");
 }
+
+#[tokio::test]
+#[ignore = "needs OVG085_TEST_ISOLATED=1 and the cloud ledger fixture variables"]
+async fn derived_archives_pin_once_stay_server_side_and_block_downgrade() {
+    use ovg_storage::raster;
+    let fixture = fixture().await;
+    set_quota(fixture.id("ORG"), 1000).await;
+    let upload = committed_upload(&fixture, "PROJECT").await;
+    let mut edit = project_read(&fixture, "ORG", "PROJECT", "ADMIN", true).await;
+    let object = raster::committed_cloud_object(&mut edit, upload.id)
+        .await
+        .unwrap()
+        .expect("own committed upload");
+    let mut input = cloud_raster(object);
+    input.actor_id = fixture.id("ADMIN");
+    let (layer, created) = raster::insert_cloud_layer(&mut edit, input).await.unwrap();
+    assert!(created);
+    let id: Uuid = layer["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(raster::derived_pmtiles(&mut edit, id).await.unwrap(), None);
+
+    let webp = serde_json::json!({"format": "pmtiles", "minzoom": 0, "maxzoom": 0, "tiles": 1});
+    let actor = (fixture.id("ADMIN"), "Cloud QA owner".to_owned());
+    let pinned =
+        raster::pin_derived_pmtiles(&mut edit, id, (40, "\"d-1\""), webp.clone(), actor.clone())
+            .await
+            .unwrap()
+            .expect("first pin");
+    // Clients see what the archive offers and its bytes in the layer size, never its pin.
+    assert_eq!(pinned["webp"], webp);
+    assert_eq!(
+        pinned["byte_size"].as_i64(),
+        Some(layer["byte_size"].as_i64().unwrap() + 40)
+    );
+    assert!(!pinned.to_string().contains("d-1"));
+    // The pin is immutable: a second one changes nothing.
+    let again =
+        raster::pin_derived_pmtiles(&mut edit, id, (41, "\"d-2\""), webp.clone(), actor.clone());
+    assert_eq!(again.await.unwrap(), None);
+    assert_eq!(
+        raster::derived_pmtiles(&mut edit, id).await.unwrap(),
+        Some((40, "\"d-1\"".to_owned()))
+    );
+    edit.commit().await.unwrap();
+
+    // Both pin columns or neither (rolled back with this transaction).
+    let mut edit = project_read(&fixture, "ORG", "PROJECT", "ADMIN", true).await;
+    let half = sqlx::query("UPDATE raster.layers SET derived_pmtiles_etag = NULL WHERE id = $1")
+        .bind(id)
+        .execute(&mut **edit.transaction())
+        .await
+        .unwrap_err();
+    assert!(
+        half.to_string().contains("ck_raster_layer_derived_pmtiles"),
+        "{half}"
+    );
+    drop(edit);
+
+    // Another tenant can neither read nor set it.
+    let mut other = project_read(&fixture, "OTHER_ORG", "OTHER_PROJECT", "OTHER_ADMIN", true).await;
+    assert_eq!(raster::derived_pmtiles(&mut other, id).await.unwrap(), None);
+    let foreign = raster::pin_derived_pmtiles(&mut other, id, (1, "x"), webp, actor);
+    assert_eq!(foreign.await.unwrap(), None);
+    drop(other);
+
+    let mut owner = owner().await;
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit.audit_events
+          WHERE resource_id = $1 AND action = 'raster.layer.derive'",
+    )
+    .bind(id)
+    .fetch_one(&mut owner)
+    .await
+    .unwrap();
+    assert_eq!(audits, 1);
+
+    // A downgrade would leave the archive unreferenced, so it is refused while pinned.
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/api/migrations/sql");
+    let set = RevisionSet::load_dir(&dir).unwrap();
+    let down = &set.get("0081_raster_derived_pmtiles").unwrap().down_sql;
+    let mut tx = owner.begin().await.unwrap();
+    let refused = sqlx::raw_sql(down).execute(&mut *tx).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("derived archives"),
+        "{refused}"
+    );
+    tx.rollback().await.unwrap();
+}

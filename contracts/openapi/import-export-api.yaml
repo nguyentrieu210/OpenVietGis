@@ -519,6 +519,52 @@ paths:
         '502': { $ref: '#/components/responses/TransferError' }
         '503': { $ref: '#/components/responses/TransferError' }
         '504': { $ref: '#/components/responses/ErrorDetail' }
+  /api/v1/organizations/{organization_id}/projects/{project_id}/raster/layers/{layer_id}/tilejson:
+    get:
+      operationId: getRasterTileJson
+      description: >-
+        QA-only candidate (SPEC 103 FR-006), human sessions only. TileJSON 3.0 for the WebP
+        XYZ tiles of a cloud-backed layer whose derived PMTiles archive is stored and pinned
+        (layer `webp`). 404 when it has none or Cloud is off; the PNG tiles stay available.
+        Private, no-store.
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/LayerId'
+      responses:
+        '200':
+          description: TileJSON of the layer's WebP tiles
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RasterTileJson'
+        '403': { $ref: '#/components/responses/ErrorDetail' }
+        '404': { $ref: '#/components/responses/ErrorDetail' }
+  /api/v1/organizations/{organization_id}/projects/{project_id}/raster/layers/{layer_id}/tiles/{z}/{x}/{y}.webp:
+    get:
+      operationId: getRasterWebpTile
+      description: >-
+        QA-only candidate (SPEC 103 FR-006). One lossless WebP tile (XYZ scheme) of the
+        layer's pinned PMTiles archive, read from the private bucket as two ETag-pinned
+        ranges of at most 1 MiB (directory, then tile). Pixel for pixel the PNG tile of the
+        same address. Private, no-store.
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/LayerId'
+        - { name: z, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 20 } }
+        - { name: x, in: path, required: true, schema: { type: integer, minimum: 0 } }
+        - { name: y, in: path, required: true, schema: { type: integer, minimum: 0 } }
+      responses:
+        '200':
+          description: WebP tile
+          content:
+            image/webp:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/ErrorDetail' }
+        '409': { $ref: '#/components/responses/TransferError' }
+        '502': { $ref: '#/components/responses/TransferError' }
+        '503': { $ref: '#/components/responses/TransferError' }
   /api/v1/organizations/{organization_id}/projects/{project_id}/cloud-uploads/{upload_id}/complete:
     post:
       operationId: completeCloudUpload
@@ -596,6 +642,11 @@ components:
       schema: { type: string, format: uuid }
     UploadId:
       name: upload_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    LayerId:
+      name: layer_id
       in: path
       required: true
       schema: { type: string, format: uuid }
@@ -1096,9 +1147,57 @@ components:
             filename: { type: string }
             bytes: { type: integer }
             sha256:
-              type: string
+              type: [string, "null"]
               pattern: '^[0-9a-f]{64}$'
-              description: SHA-256 of the exact bytes the server read and rendered
+              description: >-
+                SHA-256 of the exact bytes the server read and rendered; null above 64 MiB,
+                where the object is read only in ranges and pinned by size and ETag
+        source_raster:
+          type: object
+          description: Present when a larger object was rendered from an internal overview
+          required: [width, height, overview_level, published_size]
+          properties:
+            width: { type: integer }
+            height: { type: integer }
+            overview_level: { type: integer }
+            published_size:
+              type: array
+              minItems: 2
+              maxItems: 2
+              items: { type: integer }
+        webp:
+          type: object
+          description: >-
+            Present once the derived WebP PMTiles archive is stored and pinned (SPEC 103
+            FR-006); then `tiles/{z}/{x}/{y}.webp` and `tilejson` serve it. Omitted while
+            Cloud is off.
+          required: [format, tile_format, tiles, minzoom, maxzoom]
+          properties:
+            format: { type: string, enum: [pmtiles] }
+            tile_format: { type: string, enum: [webp] }
+            tiles: { type: integer }
+            minzoom: { type: integer }
+            maxzoom: { type: integer }
+    RasterTileJson:
+      type: object
+      required: [tilejson, name, scheme, format, tiles, minzoom, maxzoom, bounds]
+      properties:
+        tilejson: { type: string, enum: ['3.0.0'] }
+        name: { type: string }
+        scheme: { type: string, enum: [xyz] }
+        format: { type: string, enum: [webp] }
+        tiles:
+          type: array
+          minItems: 1
+          maxItems: 1
+          items: { type: string }
+        minzoom: { type: integer }
+        maxzoom: { type: integer }
+        bounds:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items: { type: number }
     CloudPartUpload:
       type: object
       required: [method, url, headers, expires_in_seconds]

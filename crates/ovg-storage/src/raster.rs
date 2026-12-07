@@ -302,6 +302,69 @@ pub async fn cloud_source(
     .map_err(db_error)
 }
 
+/// The pinned derived WebP archive of a cloud-backed layer (SPEC 103 FR-006, migration 0081):
+/// its verified size and ETag, or `None`.
+pub async fn derived_pmtiles(
+    read: &mut ProjectRead<'_>,
+    layer_id: Uuid,
+) -> Result<Option<(i64, String)>, AppError> {
+    sqlx::query_as(
+        "SELECT derived_pmtiles_bytes, derived_pmtiles_etag FROM raster.layers
+         WHERE organization_id=$1 AND project_id=$2 AND id=$3
+           AND derived_pmtiles_etag IS NOT NULL",
+    )
+    .bind(read.organization_id())
+    .bind(read.project_id())
+    .bind(layer_id)
+    .fetch_optional(&mut **read.transaction())
+    .await
+    .map_err(db_error)
+}
+
+/// Pin a stored derived archive to its cloud-backed layer once: size and ETag stay in
+/// server-only columns, `webp` (format, zooms, tile count) joins the client metadata, the
+/// bytes count towards the layer's size, and an audit event records it. `None` when the layer
+/// is gone, not cloud-backed or already pinned.
+pub async fn pin_derived_pmtiles(
+    edit: &mut ProjectRead<'_>,
+    layer_id: Uuid,
+    (bytes, etag): (i64, &str),
+    webp: Value,
+    actor: (Uuid, String),
+) -> Result<Option<Value>, AppError> {
+    let row = sqlx::query(
+        "UPDATE raster.layers
+         SET derived_pmtiles_bytes=$4, derived_pmtiles_etag=$5, byte_size=byte_size+$4,
+             metadata = metadata || jsonb_build_object('webp', $6::jsonb)
+         WHERE organization_id=$1 AND project_id=$2 AND id=$3
+           AND source_upload_id IS NOT NULL AND derived_pmtiles_etag IS NULL
+         RETURNING id,name,metadata,byte_size,created_at",
+    )
+    .bind(edit.organization_id())
+    .bind(edit.project_id())
+    .bind(layer_id)
+    .bind(bytes)
+    .bind(etag)
+    .bind(&webp)
+    .fetch_optional(&mut **edit.transaction())
+    .await
+    .map_err(db_error)?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let audit = serde_json::json!({"derived": "tiles.pmtiles", "bytes": bytes, "webp": webp});
+    finish_layer(
+        edit,
+        layer_id,
+        Vec::new(),
+        "raster.layer.derive",
+        audit,
+        actor,
+    )
+    .await?;
+    wire(&row).map(Some)
+}
+
 pub struct NewCloudRaster {
     pub name: String,
     pub metadata: Value,
