@@ -1,6 +1,10 @@
 -- revision: 0080_raster_cloud_object_source
 -- Refuses while any layer references a cloud object: dropping the reference would leave a
 -- layer without its data. Delete those layers first (their cloud originals are kept).
+-- FORCE row security would hide rows from the owner, so lift it for the check and restore
+-- it at the end; a refusal rolls the whole run back, restoring it.
+ALTER TABLE raster.layers NO FORCE ROW LEVEL SECURITY;
+
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM raster.layers WHERE source_upload_id IS NOT NULL) THEN
@@ -19,3 +23,5 @@ ALTER TABLE raster.layers
         DROP COLUMN source_object_etag;
 
 ALTER TABLE raster.layers ALTER COLUMN cog SET NOT NULL;
+
+ALTER TABLE raster.layers FORCE ROW LEVEL SECURITY;

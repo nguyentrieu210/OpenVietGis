@@ -209,9 +209,10 @@ async fn resolve_scene(
     input: &SceneWrite,
 ) -> Result<Vec<Value>, SceneStoreError> {
     if let Some(dem) = &input.dem {
+        // Terrain reads COG bytes; cloud-backed layers (ADR-010, `cog IS NULL`) are not DEMs yet.
         let metadata = sqlx::query_scalar::<_, Value>(
             "SELECT metadata FROM raster.layers
-             WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3 AND cog IS NOT NULL",
         )
         .bind(edit.organization_id())
         .bind(edit.project_id())
@@ -602,7 +603,7 @@ async fn resolve_model_profile(
     if let Some(dem_id) = placement.dem_id {
         let meta = sqlx::query_scalar::<_, Value>(
             "SELECT metadata FROM raster.layers
-             WHERE organization_id = $1 AND project_id = $2 AND id = $3",
+             WHERE organization_id = $1 AND project_id = $2 AND id = $3 AND cog IS NOT NULL",
         )
         .bind(edit.organization_id())
         .bind(edit.project_id())

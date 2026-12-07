@@ -354,6 +354,7 @@ pub async fn insert_cloud_layer(
         "byte_size": byte_size,
         "source_upload_id": input.object.upload_id,
         "source_object_bytes": input.object.bytes,
+        "source_sha256": input.metadata.pointer("/source/sha256").cloned().unwrap_or(Value::Null),
     });
     let actor = (input.actor_id, input.actor_display);
     finish_layer(edit, id, input.tiles, "raster.layer.publish", audit, actor).await?;

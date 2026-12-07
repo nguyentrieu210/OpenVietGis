@@ -1,7 +1,7 @@
-//! ADR-010 cloud upload ledger (migration 0078) against real PostGIS, RLS and the transfer
-//! project guard. UNVERIFIED until run.
+//! ADR-010 cloud upload ledger (0078/0079) and raster publication (0080) against real PostGIS,
+//! RLS and the transfer project guard.
 //!
-//! Always ignored: needs a DISPOSABLE database migrated through 0079 (never live data) and
+//! Always ignored: needs a DISPOSABLE database migrated through 0080 (never live data) and
 //! OVG085_TEST_ISOLATED=1. Variables (all OVG085_TEST_*):
 //! - RUNTIME_URL: `openvietgis_runtime` connection; MIGRATION_URL: an owner role that bypasses
 //!   row security on the scratch database (it sets quota limits, which the runtime never can).
@@ -1092,4 +1092,11 @@ async fn publication_pins_the_verified_object_once_and_stays_in_scope() {
         "{refused}"
     );
     tx.rollback().await.unwrap();
+    let forced: bool = sqlx::query_scalar(
+        "SELECT relforcerowsecurity FROM pg_catalog.pg_class WHERE oid = 'raster.layers'::regclass",
+    )
+    .fetch_one(&mut owner)
+    .await
+    .unwrap();
+    assert!(forced, "a refused downgrade keeps forced row security");
 }
