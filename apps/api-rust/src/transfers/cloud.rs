@@ -331,7 +331,7 @@ pub(super) async fn complete_cloud_upload(
         }
     };
     let Ok(head) = client
-        .complete_verified(&key, provider, &uploaded, completing.total_bytes)
+        .complete_verified(&key, provider, &uploaded, &completing.parts)
         .await
     else {
         // The completion request may have been applied: stay `completing`, never retry.

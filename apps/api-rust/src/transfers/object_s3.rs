@@ -716,12 +716,13 @@ impl S3Client {
         declared: &[DeclaredPart],
     ) -> Result<ObjectHead, TransferError> {
         let uploaded = self.verify_parts(key, upload_id, declared).await?;
-        self.complete_verified(key, upload_id, &uploaded, validate_plan(declared)?)
+        self.complete_verified(key, upload_id, &uploaded, declared)
             .await
     }
 
-    /// Read-only: the provider's parts, only when they exactly match the declared plan.
-    /// An error here means nothing was mutated.
+    /// Read-only: the provider's parts, only when numbers and sizes match the declared plan
+    /// and every checksum the provider lists is the declared one. Providers that do not list
+    /// part checksums (SeaweedFS) are proven at completion instead. Nothing is mutated.
     pub(crate) async fn verify_parts(
         &self,
         key: &TenantKey,
@@ -734,8 +735,10 @@ impl S3Client {
             && uploaded.iter().zip(declared).all(|(actual, expected)| {
                 actual.number == expected.number
                     && actual.size == expected.size
-                    // A provider that does not report the checksum cannot prove integrity.
-                    && actual.checksum_sha256.as_deref() == Some(expected.checksum_sha256.as_str())
+                    && actual
+                        .checksum_sha256
+                        .as_deref()
+                        .is_none_or(|listed| listed == expected.checksum_sha256)
             });
         if !matches {
             return Err(integrity_failed());
@@ -743,22 +746,38 @@ impl S3Client {
         Ok(uploaded)
     }
 
-    /// The one externally mutating completion request for parts from `verify_parts`,
-    /// then a HEAD proving size and ETag. Any error here leaves the outcome unknown.
+    /// The one externally mutating completion request for parts from `verify_parts`, sent
+    /// with the declared checksums so the provider compares them with the stored parts, then
+    /// a HEAD proving size, ETag and integrity: every part checksum listed, or the object's
+    /// composite SHA-256 equal to the one the plan implies. Any error leaves the outcome unknown.
     pub(crate) async fn complete_verified(
         &self,
         key: &TenantKey,
         upload_id: &str,
         uploaded: &[UploadedPart],
-        total: u64,
+        declared: &[DeclaredPart],
     ) -> Result<ObjectHead, TransferError> {
+        let total = validate_plan(declared)?;
+        let aligned = uploaded.len() == declared.len()
+            && uploaded.iter().zip(declared).all(|(actual, expected)| {
+                actual.number == expected.number
+                    && actual.size == expected.size
+                    && actual
+                        .checksum_sha256
+                        .as_deref()
+                        .is_none_or(|listed| listed == expected.checksum_sha256)
+            });
+        if !aligned {
+            return Err(integrity_failed());
+        }
+        let listed = uploaded.iter().all(|part| part.checksum_sha256.is_some());
         let mut xml = String::from("<CompleteMultipartUpload>");
-        for part in uploaded {
+        for (part, expected) in uploaded.iter().zip(declared) {
             xml.push_str(&format!(
                 "<Part><PartNumber>{}</PartNumber><ETag>{}</ETag><ChecksumSHA256>{}</ChecksumSHA256></Part>",
                 part.number,
                 xml_escape(&part.etag),
-                xml_escape(part.checksum_sha256.as_deref().unwrap_or_default())
+                xml_escape(&expected.checksum_sha256)
             ));
         }
         xml.push_str("</CompleteMultipartUpload>");
@@ -788,8 +807,9 @@ impl S3Client {
         let completed_etag = xml_text(&document, "ETag")
             .filter(|value| !value.is_empty())
             .ok_or_else(provider_error)?;
-        let head = self.head(key).await?.ok_or_else(provider_error)?;
-        if head.size != total || head.etag.as_deref() != Some(completed_etag.as_str()) {
+        let (head, checksum) = self.head_checked(key).await?.ok_or_else(provider_error)?;
+        let proven = listed || checksum.is_some_and(|value| composite_matches(&value, declared));
+        if head.size != total || head.etag.as_deref() != Some(completed_etag.as_str()) || !proven {
             return Err(integrity_failed());
         }
         Ok(head)
@@ -851,10 +871,92 @@ impl S3Client {
         Ok(())
     }
 
+    /// Store a server-made derived artifact (ADR-010 DerivedArtifact, e.g. `tiles.pmtiles`)
+    /// from a local file in 8 MiB parts, each signed with its SHA-256, through the same
+    /// verified completion as client uploads. Memory stays one part. On any failure the
+    /// upload is aborted and the key deleted, so a fresh key never keeps unverified bytes.
+    pub(crate) async fn put_file(
+        &self,
+        key: &TenantKey,
+        path: &std::path::Path,
+    ) -> Result<ObjectHead, TransferError> {
+        let upload_id = self.create_multipart(key).await?;
+        let stored = self.put_parts(key, &upload_id, path).await;
+        if stored.is_err() {
+            let _ = self.abort_multipart(key, &upload_id).await;
+            let _ = self.delete_object(key).await;
+        }
+        stored
+    }
+
+    async fn put_parts(
+        &self,
+        key: &TenantKey,
+        upload_id: &str,
+        path: &std::path::Path,
+    ) -> Result<ObjectHead, TransferError> {
+        use base64::Engine;
+        use tokio::io::AsyncReadExt;
+        const PART: u64 = 8 * 1024 * 1024;
+        let unreadable = |_| TransferError::internal("derived artifact is unreadable");
+        let mut file = tokio::fs::File::open(path).await.map_err(unreadable)?;
+        let mut declared = Vec::new();
+        loop {
+            let mut part = Vec::new();
+            (&mut file)
+                .take(PART)
+                .read_to_end(&mut part)
+                .await
+                .map_err(unreadable)?;
+            if part.is_empty() {
+                break;
+            }
+            let number = u32::try_from(declared.len() + 1).map_err(|_| invalid_part())?;
+            let checksum = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(&part));
+            declared.push(DeclaredPart {
+                number,
+                size: part.len() as u64,
+                checksum_sha256: checksum.clone(),
+            });
+            let params = [
+                ("partNumber".to_owned(), number.to_string()),
+                ("uploadId".to_owned(), upload_id.to_owned()),
+            ];
+            let checksum = [("x-amz-checksum-sha256", checksum)];
+            let answer = self
+                .send(reqwest::Method::PUT, key, &params, &checksum, part)
+                .await?;
+            if answer.status != 200 {
+                return Err(status_error(answer.status, &answer.body));
+            }
+        }
+        self.complete_multipart(key, upload_id, &declared).await
+    }
+
+    /// Delete one object; an absent object counts as deleted.
+    pub(crate) async fn delete_object(&self, key: &TenantKey) -> Result<(), TransferError> {
+        let answer = self
+            .send(reqwest::Method::DELETE, key, &[], &[], Vec::new())
+            .await?;
+        match answer.status {
+            200 | 204 | 404 => Ok(()),
+            status => Err(status_error(status, &answer.body)),
+        }
+    }
+
     /// Size and ETag of a stored object, or `None` when it does not exist.
     pub(crate) async fn head(&self, key: &TenantKey) -> Result<Option<ObjectHead>, TransferError> {
+        Ok(self.head_checked(key).await?.map(|(head, _)| head))
+    }
+
+    /// HEAD that also asks for the stored object's SHA-256 (`x-amz-checksum-mode`).
+    async fn head_checked(
+        &self,
+        key: &TenantKey,
+    ) -> Result<Option<(ObjectHead, Option<String>)>, TransferError> {
+        let mode = [("x-amz-checksum-mode", "ENABLED".to_owned())];
         let answer = self
-            .send(reqwest::Method::HEAD, key, &[], &[], Vec::new())
+            .send(reqwest::Method::HEAD, key, &[], &mode, Vec::new())
             .await?;
         match answer.status {
             200 => {
@@ -868,10 +970,11 @@ impl S3Client {
                 let size = header("content-length")
                     .and_then(|v| v.parse().ok())
                     .ok_or_else(provider_error)?;
-                Ok(Some(ObjectHead {
+                let head = ObjectHead {
                     size,
                     etag: header("etag"),
-                }))
+                };
+                Ok(Some((head, header("x-amz-checksum-sha256"))))
             }
             404 => Ok(None),
             status => Err(status_error(status, &answer.body)),
@@ -932,6 +1035,23 @@ impl S3Client {
         }
         Ok(answer.body)
     }
+}
+
+/// True when `value` is the S3 composite SHA-256 of the declared parts: the SHA-256 of their
+/// concatenated digests, optionally suffixed `-{part count}`.
+fn composite_matches(value: &str, declared: &[DeclaredPart]) -> bool {
+    use base64::Engine;
+    let engine = base64::engine::general_purpose::STANDARD;
+    let mut digests = Sha256::new();
+    for part in declared {
+        match engine.decode(&part.checksum_sha256) {
+            Ok(raw) if raw.len() == 32 => digests.update(raw),
+            _ => return false,
+        }
+    }
+    let expected = engine.encode(digests.finalize());
+    let suffix = format!("-{}", declared.len());
+    value == expected || value.strip_suffix(suffix.as_str()) == Some(expected.as_str())
 }
 
 /// Largest single range read; well inside the response cap.
@@ -1195,7 +1315,7 @@ Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
     #[derive(Debug, Clone)]
     pub(crate) struct Seen {
         method: String,
-        target: String,
+        pub(crate) target: String,
         headers: Vec<(String, String)>,
         body: Vec<u8>,
     }
@@ -1215,6 +1335,16 @@ Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
     /// Scripted loopback S3 endpoint: answers each connection with the next response
     /// (`None` = accept and never answer) and records what it received.
     pub(crate) async fn fixture(responses: Vec<Scripted>) -> (S3Client, Arc<Mutex<Vec<Seen>>>) {
+        let bytes = responses
+            .into_iter()
+            .map(|r| r.map(|(s, h, b)| (s, h, b.into_bytes())));
+        fixture_bytes(bytes.collect()).await
+    }
+
+    /// [`fixture`] with binary bodies.
+    pub(crate) async fn fixture_bytes(
+        responses: Vec<Option<(u16, Vec<(&'static str, String)>, Vec<u8>)>>,
+    ) -> (S3Client, Arc<Mutex<Vec<Seen>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -1268,10 +1398,11 @@ Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
                     reply.push_str(&format!("content-length: {}\r\n", body.len()));
                 }
                 reply.push_str("\r\n");
+                let mut reply = reply.into_bytes();
                 if method != "HEAD" {
-                    reply.push_str(&body);
+                    reply.extend_from_slice(&body);
                 }
-                socket.write_all(reply.as_bytes()).await.unwrap();
+                socket.write_all(&reply).await.unwrap();
                 socket.shutdown().await.ok();
             }
         });
@@ -1430,7 +1561,6 @@ Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
             list_xml(&[(1, 4, &a)], None),
             list_xml(&[(1, 3, &checksum(b"z"))], None),
             list_xml(&[], None),
-            "<ListPartsResult><Part><PartNumber>1</PartNumber><ETag>e</ETag><Size>3</Size></Part></ListPartsResult>".to_owned(),
         ] {
             let (client, seen) = fixture(vec![Some((200, vec![], listed))]).await;
             let error = client
@@ -1446,6 +1576,58 @@ Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
             ));
             // Nothing was completed: only the ListParts request reached the provider.
             assert_eq!(seen.lock().unwrap().len(), 1);
+        }
+    }
+
+    /// SeaweedFS lists parts without checksums: the object's composite SHA-256 must prove them.
+    #[tokio::test]
+    async fn unlisted_part_checksums_are_proven_by_the_composite() {
+        use base64::Engine;
+        let a = checksum(b"a");
+        let declared = vec![DeclaredPart {
+            number: 1,
+            size: 3,
+            checksum_sha256: a.clone(),
+        }];
+        let engine = base64::engine::general_purpose::STANDARD;
+        let composite = engine.encode(Sha256::digest(engine.decode(&a).unwrap()));
+        let unlisted = "<ListPartsResult><Part><PartNumber>1</PartNumber><ETag>e</ETag><Size>3</Size></Part></ListPartsResult>";
+        let done =
+            "<CompleteMultipartUploadResult><ETag>m-1</ETag></CompleteMultipartUploadResult>";
+        for (reported, ok) in [
+            (Some(format!("{composite}-1")), true),
+            (Some(composite.clone()), true),
+            (Some(format!("{composite}-2")), false),
+            (Some(checksum(b"z")), false),
+            (None, false),
+        ] {
+            let mut head = vec![
+                ("content-length", "3".to_owned()),
+                ("etag", "m-1".to_owned()),
+            ];
+            head.extend(reported.map(|value| ("x-amz-checksum-sha256", value)));
+            let (client, seen) = fixture(vec![
+                Some((200, vec![], unlisted.into())),
+                Some((200, vec![], done.into())),
+                Some((200, head, String::new())),
+            ])
+            .await;
+            let result = client.complete_multipart(&key(), "up-1", &declared).await;
+            assert_eq!(result.is_ok(), ok, "{result:?}");
+            if !ok {
+                assert!(matches!(
+                    result.unwrap_err(),
+                    TransferError::Coded {
+                        code: "UPLOAD_INTEGRITY_FAILED",
+                        ..
+                    }
+                ));
+            }
+            let seen = seen.lock().unwrap().clone();
+            // The declared checksum, not the (absent) listed one, goes to the provider.
+            let body = String::from_utf8(seen[1].body.clone()).unwrap();
+            assert!(body.contains(&format!("<ChecksumSHA256>{a}</ChecksumSHA256>")));
+            assert_eq!(seen[2].header("x-amz-checksum-mode"), Some("ENABLED"));
         }
     }
 

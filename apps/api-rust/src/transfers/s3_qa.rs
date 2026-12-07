@@ -132,9 +132,10 @@ async fn s3_qa_multipart_commit_and_pinned_ranges() {
             checksum_sha256: checksum(&second),
         },
     ];
-    // A plan other than what the provider holds is refused before anything mutates.
+    // A plan other than what the provider holds is refused: another size before anything
+    // mutates, another SHA-256 at the latest by the completion, which then stores nothing.
     let mut wrong = declared.clone();
-    wrong[1].checksum_sha256 = checksum(b"other bytes");
+    wrong[1].size += 1;
     assert_eq!(
         code(
             client
@@ -147,11 +148,18 @@ async fn s3_qa_multipart_commit_and_pinned_ranges() {
     let uploaded = client
         .verify_parts(&key, &upload_id, &declared)
         .await
-        .expect("provider reports part sizes and SHA-256");
-    let head = client
-        .complete_verified(&key, &upload_id, &uploaded, total)
+        .expect("provider parts match the plan");
+    let mut wrong = declared.clone();
+    wrong[1].checksum_sha256 = checksum(b"other bytes");
+    assert!(client
+        .complete_verified(&key, &upload_id, &uploaded, &wrong)
         .await
-        .expect("verified completion");
+        .is_err());
+    assert_eq!(client.head(&key).await.expect("head"), None);
+    let head = client
+        .complete_verified(&key, &upload_id, &uploaded, &declared)
+        .await
+        .expect("completion proven by part checksums or the composite SHA-256");
     assert_eq!(head.size, total);
     let etag = head.etag.clone().expect("completed object has an ETag");
     assert_eq!(client.head(&key).await.expect("head"), Some(head));
@@ -324,4 +332,43 @@ async fn s3_qa_rejects_mismatched_parts_and_aborts_cleanly() {
         "UPLOAD_NOT_FOUND"
     );
     assert_eq!(client.head(&key).await.expect("head"), None);
+}
+
+#[tokio::test]
+#[ignore = "needs the job-local SeaweedFS fixture (rauthy-migration-trial.yml)"]
+async fn s3_qa_derived_artifact_is_stored_verified_and_deleted() {
+    let _ = target();
+    let client = object_client().expect("client");
+    let key = TenantKey::new(
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        1,
+        "tiles.pmtiles",
+    )
+    .expect("key");
+    // Two server-side parts: 8 MiB and the rest.
+    let body = pattern(9 * 1024 * 1024 + 123, 0x33);
+    let path = std::env::temp_dir().join(format!("ovg-s3-qa-{}.pmtiles", Uuid::new_v4()));
+    std::fs::write(&path, &body).expect("write");
+    let stored = client.put_file(&key, &path).await;
+    let _ = std::fs::remove_file(&path);
+    let head = stored.expect("stored and proven");
+    assert_eq!(head.size, body.len() as u64);
+    let etag = head.etag.clone().expect("etag");
+    let reader =
+        CommittedObjectReader::open(object_client().unwrap(), key.clone(), head.size, &etag)
+            .await
+            .expect("open at the stored version");
+    let offset = 8 * 1024 * 1024 - 7;
+    assert_eq!(
+        reader.read(offset as u64, 100).await.expect("range"),
+        body[offset..offset + 100]
+    );
+    client.delete_object(&key).await.expect("delete");
+    assert_eq!(client.head(&key).await.expect("head"), None);
+    client
+        .delete_object(&key)
+        .await
+        .expect("deleting an absent object succeeds");
 }
