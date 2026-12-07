@@ -132,6 +132,7 @@ pub(super) async fn start_cloud_upload(
     raw: Bytes,
 ) -> Reply {
     write_gate(&state.config)?;
+    super::human_only(&auth)?;
     let mut scope = prelude(&state, &auth, &headers, &params, true).await?;
     scope.authorize(true).await?;
     let input: StartBody = body(&raw)?;
@@ -209,6 +210,7 @@ pub(super) async fn verify_cloud_resume(
     raw: Bytes,
 ) -> Reply {
     write_gate(&state.config)?;
+    super::human_only(&auth)?;
     let mut scope = prelude(&state, &auth, &headers, &params, true).await?;
     let id = upload_id(&params)?;
     let input: ResumeBody = body(&raw)?;
@@ -227,6 +229,7 @@ pub(super) async fn presign_cloud_part(
     Path(params): Params,
 ) -> Reply {
     write_gate(&state.config)?;
+    super::human_only(&auth)?;
     let mut scope = prelude(&state, &auth, &headers, &params, true).await?;
     scope.authorize(true).await?;
     let id = upload_id(&params)?;
@@ -302,6 +305,7 @@ pub(super) async fn complete_cloud_upload(
     raw: Bytes,
 ) -> Reply {
     write_gate(&state.config)?;
+    super::human_only(&auth)?;
     let mut scope = prelude(&state, &auth, &headers, &params, true).await?;
     scope.authorize(true).await?;
     let id = upload_id(&params)?;
@@ -355,6 +359,7 @@ pub(super) async fn abort_cloud_upload(
     raw: Bytes,
 ) -> Reply {
     write_gate(&state.config)?;
+    super::human_only(&auth)?;
     let mut scope = prelude(&state, &auth, &headers, &params, true).await?;
     scope.authorize(true).await?;
     let id = upload_id(&params)?;

@@ -255,6 +255,7 @@ async fn list_cloud_uploads(
 ) -> Reply {
     use ovg_storage::transfers::cloud_uploads::{ListCursor, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT};
     cloud_candidate(&state.config)?;
+    human_only(&auth)?;
     let limit = match query.get("limit") {
         None => DEFAULT_LIST_LIMIT,
         Some(raw) => raw
@@ -284,6 +285,7 @@ async fn get_cloud_quota(
     Path(params): Params,
 ) -> Reply {
     cloud_candidate(&state.config)?;
+    human_only(&auth)?;
     let mut scope = prelude(&state, &auth, &headers, &params, false).await?;
     let quota = scope.cloud_quota().await?;
     let writable = scope.authorize(true).await.is_ok()
@@ -299,6 +301,7 @@ async fn get_cloud_upload(
     Path(params): Params,
 ) -> Reply {
     cloud_candidate(&state.config)?;
+    human_only(&auth)?;
     let mut scope = prelude(&state, &auth, &headers, &params, false).await?;
     let upload_id = param(&params, "upload_id").ok_or_else(invalid)?;
     let upload = scope.cloud_upload(upload_id).await?;

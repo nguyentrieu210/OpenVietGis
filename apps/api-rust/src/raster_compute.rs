@@ -994,6 +994,13 @@ async fn publish_cloud(
     if !crate::transfers::publication_enabled(&state.config) {
         return Err(detail(StatusCode::NOT_FOUND, "Not Found"));
     }
+    // Rust-only route: machine principals are not granted it.
+    if !auth.is_human() {
+        return Err(detail(
+            StatusCode::FORBIDDEN,
+            "Human project access required",
+        ));
+    }
     csrf_as(&state, &auth, req.headers())?;
     let (_, data) = body(req, 16 * 1024).await?;
     let input: PublishCloud =

@@ -152,6 +152,40 @@ const HUMAN_GUARDED: &[(&str, &str, &str)] = &[
         "retry_pinned_transfer_job",
         "human_only(&auth)?",
     ),
+    // Rust-only ADR-010 Cloud Drive candidate: browser sessions only
+    (
+        "transfers/mod.rs",
+        "list_cloud_uploads",
+        "human_only(&auth)?",
+    ),
+    ("transfers/mod.rs", "get_cloud_quota", "human_only(&auth)?"),
+    ("transfers/mod.rs", "get_cloud_upload", "human_only(&auth)?"),
+    (
+        "transfers/cloud.rs",
+        "start_cloud_upload",
+        "human_only(&auth)?",
+    ),
+    (
+        "transfers/cloud.rs",
+        "verify_cloud_resume",
+        "human_only(&auth)?",
+    ),
+    (
+        "transfers/cloud.rs",
+        "presign_cloud_part",
+        "human_only(&auth)?",
+    ),
+    (
+        "transfers/cloud.rs",
+        "complete_cloud_upload",
+        "human_only(&auth)?",
+    ),
+    (
+        "transfers/cloud.rs",
+        "abort_cloud_upload",
+        "human_only(&auth)?",
+    ),
+    ("raster_compute.rs", "publish_cloud", "!auth.is_human()"),
 ];
 
 /// Handlers that authenticate a bearer and then reach a permission check no resource role can
@@ -230,6 +264,7 @@ fn read_actor_handlers(text: &str) -> Vec<String> {
     for (index, line) in lines.iter().enumerate() {
         let trimmed = line.trim_start();
         let trimmed = trimmed.strip_prefix("pub(crate) ").unwrap_or(trimmed);
+        let trimmed = trimmed.strip_prefix("pub(super) ").unwrap_or(trimmed);
         let trimmed = trimmed.strip_prefix("pub ").unwrap_or(trimmed);
         let trimmed = trimmed.strip_prefix("async ").unwrap_or(trimmed);
         let Some(rest) = trimmed.strip_prefix("fn ") else {
