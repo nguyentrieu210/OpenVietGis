@@ -512,6 +512,9 @@ paths:
             application/json:
               schema: {}
         '429': { $ref: '#/components/responses/ErrorDetail' }
+        '502': { $ref: '#/components/responses/TransferError' }
+        '503': { $ref: '#/components/responses/TransferError' }
+        '504': { $ref: '#/components/responses/ErrorDetail' }
   /api/v1/organizations/{organization_id}/projects/{project_id}/cloud-uploads/{upload_id}/complete:
     post:
       operationId: completeCloudUpload

@@ -1507,6 +1507,9 @@ export interface operations {
                 };
             };
             429: components["responses"]["ErrorDetail"];
+            502: components["responses"]["TransferError"];
+            503: components["responses"]["TransferError"];
+            504: components["responses"]["ErrorDetail"];
         };
     };
     completeCloudUpload: {

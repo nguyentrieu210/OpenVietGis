@@ -979,7 +979,7 @@ impl CommittedObjectReader {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     use base64::Engine;
@@ -1193,7 +1193,7 @@ Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
 
     /// A request the loopback fixture received.
     #[derive(Debug, Clone)]
-    struct Seen {
+    pub(crate) struct Seen {
         method: String,
         target: String,
         headers: Vec<(String, String)>,
@@ -1201,7 +1201,7 @@ Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
     }
 
     impl Seen {
-        fn header(&self, name: &str) -> Option<&str> {
+        pub(crate) fn header(&self, name: &str) -> Option<&str> {
             self.headers
                 .iter()
                 .find(|(k, _)| k == name)
@@ -1210,11 +1210,11 @@ Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
     }
 
     /// One scripted answer: status, headers and body (`None` = never answer).
-    type Scripted = Option<(u16, Vec<(&'static str, String)>, String)>;
+    pub(crate) type Scripted = Option<(u16, Vec<(&'static str, String)>, String)>;
 
     /// Scripted loopback S3 endpoint: answers each connection with the next response
     /// (`None` = accept and never answer) and records what it received.
-    async fn fixture(responses: Vec<Scripted>) -> (S3Client, Arc<Mutex<Vec<Seen>>>) {
+    pub(crate) async fn fixture(responses: Vec<Scripted>) -> (S3Client, Arc<Mutex<Vec<Seen>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -1334,7 +1334,7 @@ Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
         assert!(!format!("{seen:?}").contains(SK));
     }
 
-    fn key() -> TenantKey {
+    pub(crate) fn key() -> TenantKey {
         TenantKey::new(Uuid::nil(), Uuid::nil(), Uuid::nil(), 1, "ortho.tif").unwrap()
     }
 

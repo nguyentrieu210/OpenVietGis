@@ -40,6 +40,8 @@ const MAX_TILES: usize = 1024;
 /// Point clouds and vector features for interpolate/rasterize travel in `params`.
 const MAX_PARAMS: usize = 12 * MIB;
 static GATE: Semaphore = Semaphore::const_new(1);
+/// Provider reads for one publication (at most 64 MiB, about 0.5 MiB/s minimum).
+const STAGE_SECONDS: u64 = 120;
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
@@ -1000,13 +1002,14 @@ async fn publish_cloud(
     let name = input.name.trim().to_owned();
 
     let mut edit = authorize(&state, &auth, ids, true).await?;
+    // Ownership first, also for repeats: another member's upload is not found.
+    let object = raster::committed_cloud_object(&mut edit, input.upload_id)
+        .await?
+        .ok_or_else(|| detail(StatusCode::NOT_FOUND, "Committed cloud upload not found"))?;
     if let Some(layer) = raster::cloud_layer_for_upload(&mut edit, input.upload_id).await? {
         edit.commit().await?;
         return Ok((StatusCode::OK, Json(layer)));
     }
-    let object = raster::committed_cloud_object(&mut edit, input.upload_id)
-        .await?
-        .ok_or_else(|| detail(StatusCode::NOT_FOUND, "Committed cloud upload not found"))?;
     let bytes = u64::try_from(object.bytes)
         .map_err(|_| ComputeError::Domain(AppError::internal("invalid cloud object size")))?;
     if bytes > MAX_INPUT as u64 {
@@ -1021,11 +1024,21 @@ async fn publish_cloud(
     let _permit = gate()?;
     let key = TenantKey::stored(ids.0, ids.1, &object.object_key).map_err(ComputeError::Storage)?;
     let client = crate::transfers::object_client().map_err(ComputeError::Storage)?;
-    let reader = CommittedObjectReader::open(client, key, bytes, &object.etag)
-        .await
-        .map_err(ComputeError::Storage)?;
     let scratch = Scratch::create()?;
-    let (source, sha256) = stage_cloud_object(&scratch, &reader).await?;
+    // One overall limit, so a slow provider cannot hold the single raster gate for long.
+    let (source, sha256) = tokio::time::timeout(Duration::from_secs(STAGE_SECONDS), async {
+        let reader = CommittedObjectReader::open(client, key, bytes, &object.etag)
+            .await
+            .map_err(ComputeError::Storage)?;
+        stage_cloud_object(&scratch, &reader).await
+    })
+    .await
+    .map_err(|_| {
+        detail(
+            StatusCode::GATEWAY_TIMEOUT,
+            "Cloud storage did not return the object in time; retry later",
+        )
+    })??;
     let config = scratch.path("config.json");
     tokio::fs::write(
         &config,
@@ -1081,6 +1094,11 @@ async fn publish_cloud(
             StatusCode::CONFLICT,
             "The cloud upload changed during publication",
         ));
+    }
+    // A concurrent request may have published it meanwhile: answer it, not a quota refusal.
+    if let Some(layer) = raster::cloud_layer_for_upload(&mut edit, object.upload_id).await? {
+        edit.commit().await?;
+        return Ok((StatusCode::OK, Json(layer)));
     }
     check_quota(&mut edit, size).await?;
     let actor_id = edit.actor_id();
@@ -1304,6 +1322,68 @@ mod tests {
 
     fn publish(body: &str) -> std::result::Result<PublishCloud, serde_json::Error> {
         serde_json::from_str(body)
+    }
+
+    #[tokio::test]
+    async fn cloud_objects_stage_in_pinned_chunks_hashed_and_geotiff_only() {
+        use crate::transfers::object_s3::tests::{fixture, key, Scripted};
+        use sha2::{Digest, Sha256};
+        fn answers(chunks: &[String]) -> Vec<Scripted> {
+            let size: usize = chunks.iter().map(String::len).sum();
+            let tag = |extra: (&'static str, String)| vec![("etag", "\"v1\"".to_owned()), extra];
+            let mut out = vec![Some((
+                200,
+                tag(("content-length", size.to_string())),
+                String::new(),
+            ))];
+            let mut start = 0;
+            for chunk in chunks {
+                let end = start + chunk.len() - 1;
+                let range = format!("bytes {start}-{end}/{size}");
+                out.push(Some((206, tag(("content-range", range)), chunk.clone())));
+                start = end + 1;
+            }
+            out
+        }
+        let mib = MAX_RANGE_BYTES as usize;
+        let chunks = [format!("II*\u{0}{}", "a".repeat(mib - 4)), "xyz".to_owned()];
+        let object: String = chunks.concat();
+        let (client, seen) = fixture(answers(&chunks)).await;
+        let size = object.len() as u64;
+        let Ok(reader) = CommittedObjectReader::open(client, key(), size, "\"v1\"").await else {
+            panic!("the verified version opens");
+        };
+        let scratch = Scratch::create().ok().unwrap();
+        let Ok((path, sha256)) = stage_cloud_object(&scratch, &reader).await else {
+            panic!("a GeoTIFF object stages");
+        };
+        assert_eq!(std::fs::read(&path).unwrap(), object.as_bytes());
+        assert_eq!(sha256, hex::encode(Sha256::digest(object.as_bytes())));
+        {
+            let seen = seen.lock().unwrap();
+            let ranges: Vec<_> = seen[1..].iter().map(|s| s.header("range")).collect();
+            assert_eq!(
+                ranges,
+                [
+                    Some(format!("bytes=0-{}", mib - 1).as_str()),
+                    Some(format!("bytes={mib}-{}", mib + 2).as_str())
+                ]
+            );
+            assert!(seen[1..]
+                .iter()
+                .all(|s| s.header("if-match") == Some("\"v1\"")));
+        }
+
+        // Anything that is not a TIFF is refused after the first chunk.
+        let zip = ["PK\u{3}\u{4}not a raster".to_owned()];
+        let (client, _) = fixture(answers(&zip)).await;
+        let Ok(reader) =
+            CommittedObjectReader::open(client, key(), zip[0].len() as u64, "\"v1\"").await
+        else {
+            panic!("the verified version opens");
+        };
+        let scratch = Scratch::create().ok().unwrap();
+        assert!(stage_cloud_object(&scratch, &reader).await.is_err());
     }
 
     #[test]

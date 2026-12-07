@@ -189,6 +189,10 @@ async fn raster_file(
         .map_err(RasterHttpError::Domain)?
     {
         read.commit().await.map_err(RasterHttpError::Domain)?;
+        // Switching Cloud off stops provider reads; the stored tiles keep rendering.
+        if !state.config.cloud_uploads_candidate {
+            return Err(RasterHttpError::NotFound("Raster file not available"));
+        }
         return cloud_range(
             organization_id,
             project_id,
