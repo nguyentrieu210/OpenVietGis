@@ -356,6 +356,10 @@
     "0079_cloud_upload_list_index": {
       "up_sha256": "58f70b8b3fe3c5c397a8ed663701806e750be2a0010a8a5d343246f5addc2c87",
       "down_sha256": "ed5a461072cda07e974365628e029e0e163b3aaa86928059f73dd7b2e51d606b"
+    },
+    "0080_raster_cloud_object_source": {
+      "up_sha256": "b28e9ee87e052154430435c6979003759aa3572490d34fe35076a2d854bb9957",
+      "down_sha256": "de199234b89606f6073c9ea1f2f043c6685f55f667e44ee8a060cd5556608b73"
     }
   }
 }

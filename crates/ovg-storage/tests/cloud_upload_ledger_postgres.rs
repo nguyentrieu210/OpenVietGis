@@ -932,3 +932,164 @@ async fn downgrade_refuses_a_nonempty_ledger() {
     .unwrap();
     assert!(kept);
 }
+
+/// A committed upload ready to publish: the ADMIN's own, with a verified ETag.
+async fn committed_upload(fixture: &Fixture, project: &str) -> CloudUpload {
+    let upload = created(
+        fixture
+            .begin(
+                project,
+                &fresh_key(),
+                &fixture.object_key(project),
+                &[part(1, 7)],
+                600,
+            )
+            .await
+            .unwrap(),
+    );
+    let mut scope = fixture.admin(project).await;
+    let upload = scope
+        .cloud_upload_started(upload.id, upload.revision, "up-p")
+        .await
+        .unwrap();
+    let upload = scope
+        .cloud_upload_completing(upload.id, upload.revision)
+        .await
+        .unwrap();
+    let upload = scope
+        .cloud_upload_committed(upload.id, upload.revision, 7, Some("\"v-1\""))
+        .await
+        .unwrap();
+    scope.commit().await.unwrap();
+    upload
+}
+
+async fn project_read<'a>(
+    fixture: &'a Fixture,
+    org: &str,
+    project: &str,
+    actor: &str,
+    edit: bool,
+) -> ovg_storage::catalog::ProjectRead<'a> {
+    use ovg_storage::catalog::{ProjectRead, ProjectReadPolicy};
+    let policy = if edit {
+        ProjectReadPolicy::UnrestrictedEdit
+    } else {
+        ProjectReadPolicy::Unrestricted
+    };
+    ProjectRead::begin(
+        &fixture.pool,
+        fixture.id(org),
+        fixture.id(project),
+        fixture.id(actor),
+        fixture.id(&format!("{actor}_SESSION")),
+        policy,
+    )
+    .await
+    .unwrap()
+}
+
+fn cloud_raster(
+    object: ovg_storage::raster::CommittedObject,
+) -> ovg_storage::raster::NewCloudRaster {
+    ovg_storage::raster::NewCloudRaster {
+        name: "Ortho".into(),
+        metadata: serde_json::json!({"method": "rgb", "epsg": 9210, "maxzoom": 0,
+            "bounds": [105.0, 20.0, 106.0, 21.0]}),
+        tiles: vec![ovg_storage::raster::RasterTile {
+            z: 0,
+            x: 0,
+            y: 0,
+            png: vec![1, 2, 3],
+        }],
+        object,
+        actor_id: Uuid::nil(),
+        actor_display: "Cloud QA owner".into(),
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs OVG085_TEST_ISOLATED=1 and the cloud ledger fixture variables"]
+async fn publication_pins_the_verified_object_once_and_stays_in_scope() {
+    use ovg_storage::raster;
+    let fixture = fixture().await;
+    set_quota(fixture.id("ORG"), 1000).await;
+    let upload = committed_upload(&fixture, "PROJECT").await;
+
+    // Only the uploader, in the upload's own project, sees the committed object.
+    let mut viewer = project_read(&fixture, "ORG", "PROJECT", "VIEWER", false).await;
+    assert_eq!(
+        raster::committed_cloud_object(&mut viewer, upload.id)
+            .await
+            .unwrap(),
+        None
+    );
+    drop(viewer);
+    let mut elsewhere = project_read(&fixture, "ORG", "PROJECT_2", "ADMIN", true).await;
+    assert_eq!(
+        raster::committed_cloud_object(&mut elsewhere, upload.id)
+            .await
+            .unwrap(),
+        None
+    );
+    drop(elsewhere);
+
+    let mut edit = project_read(&fixture, "ORG", "PROJECT", "ADMIN", true).await;
+    let object = raster::committed_cloud_object(&mut edit, upload.id)
+        .await
+        .unwrap()
+        .expect("own committed upload");
+    assert_eq!((object.bytes, object.etag.as_str()), (7, "\"v-1\""));
+    let mut input = cloud_raster(object.clone());
+    input.actor_id = fixture.id("ADMIN");
+    let (layer, created) = raster::insert_cloud_layer(&mut edit, input).await.unwrap();
+    assert!(created);
+    edit.commit().await.unwrap();
+
+    // A repeat (or a lost response retried) returns the same layer and adds nothing.
+    let mut edit = project_read(&fixture, "ORG", "PROJECT", "ADMIN", true).await;
+    let mut input = cloud_raster(object.clone());
+    input.actor_id = fixture.id("ADMIN");
+    let (again, created) = raster::insert_cloud_layer(&mut edit, input).await.unwrap();
+    assert!(!created);
+    assert_eq!(again["id"], layer["id"]);
+    let id: Uuid = layer["id"].as_str().unwrap().parse().unwrap();
+    // The layer keeps no COG bytes: bytea readers skip it and the pinned version is returned.
+    assert_eq!(raster::file_size(&mut edit, id).await.unwrap(), None);
+    assert_eq!(
+        raster::cloud_source(&mut edit, id).await.unwrap(),
+        Some((object.object_key.clone(), 7, "\"v-1\"".to_owned()))
+    );
+    edit.commit().await.unwrap();
+    let mut owner = owner().await;
+    let (tiles, audits): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM raster.tiles WHERE layer_id = $1),
+                (SELECT count(*) FROM audit.audit_events
+                  WHERE resource_id = $1 AND action = 'raster.layer.publish')",
+    )
+    .bind(id)
+    .fetch_one(&mut owner)
+    .await
+    .unwrap();
+    assert_eq!((tiles, audits), (1, 1));
+
+    // Another tenant can neither see the layer nor attach a layer to this upload.
+    let mut other = project_read(&fixture, "OTHER_ORG", "OTHER_PROJECT", "OTHER_ADMIN", true).await;
+    assert_eq!(raster::cloud_source(&mut other, id).await.unwrap(), None);
+    assert!(raster::insert_cloud_layer(&mut other, cloud_raster(object))
+        .await
+        .is_err());
+    drop(other);
+
+    // A downgrade would orphan the layer's data, so it is refused while the layer exists.
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/api/migrations/sql");
+    let set = RevisionSet::load_dir(&dir).unwrap();
+    let down = &set.get("0080_raster_cloud_object_source").unwrap().down_sql;
+    let mut tx = owner.begin().await.unwrap();
+    let refused = sqlx::raw_sql(down).execute(&mut *tx).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("reference cloud objects"),
+        "{refused}"
+    );
+    tx.rollback().await.unwrap();
+}
