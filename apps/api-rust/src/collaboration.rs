@@ -34,7 +34,7 @@ const SPATIAL_CHANGE: &str = "event: spatial_change\ndata: {}\n\n";
 const LOCK_CHANGE: &str = "event: lock_change\ndata: {}\n\n";
 const CONTACTS: &str = "event: contacts\ndata: {}\n\n";
 
-/// Dedicated PostgreSQL listener connections per process and module (Python `MAX_LISTENERS`).
+/// Open streams per process and module (Python `MAX_LISTENERS`); they share one LISTEN connection.
 static PROJECT_LISTENERS: Semaphore = Semaphore::const_new(40);
 static CHAT_LISTENERS: Semaphore = Semaphore::const_new(40);
 
@@ -275,12 +275,10 @@ async fn listen(
     };
     // Authenticate after LISTEN and before the first refresh, then on every
     // relevant commit or heartbeat. Payloads carry no user-facing content.
-    let Ok(mut listener) = ChangeListener::connect(pool, feed.channel()).await else {
+    let Ok(mut listener) = state.notices.listen(pool, feed.channel()).await else {
         return Some(UNAVAILABLE);
     };
-    let last = deliver(state, sender, feed, &mut listener).await;
-    listener.close().await;
-    last
+    deliver(state, sender, feed, &mut listener).await
 }
 
 async fn deliver(

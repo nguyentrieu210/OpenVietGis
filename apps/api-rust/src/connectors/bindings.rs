@@ -13,7 +13,6 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use ovg_storage::collaboration::ChangeListener;
 use ovg_storage::editing::{EditError, EditScope, Guard, Permission, ServiceAuth};
 use ovg_storage::integration_hub::{
     self, is_valid_binding_field_id, is_valid_dataset_ref, ConflictItemInput, CreateBindingInput,
@@ -31,6 +30,7 @@ const HUB_BASE: &str = "/organizations/{organization_id}/projects/{project_id}/i
 const BIND_BASE: &str =
     "/organizations/{organization_id}/projects/{project_id}/integration-hub/bindings";
 
+/// Open integration streams per process; they share one LISTEN connection.
 static INTEGRATION_LISTENERS: Semaphore = Semaphore::const_new(40);
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(15);
 const READY: &str = "retry: 3000\nevent: ready\ndata: {}\n\n";
@@ -632,13 +632,12 @@ async fn listen_spatial_changes(
     proj_id: Uuid,
 ) -> Option<&'static str> {
     let pool = state.db_pool.as_ref()?;
-    let Ok(mut listener) = ChangeListener::connect(pool, "ovg_team_collaboration").await else {
+    let Ok(mut listener) = state.notices.listen(pool, "ovg_team_collaboration").await else {
         return Some(UNAVAILABLE);
     };
     let org_str = org_id.to_string();
     let proj_str = proj_id.to_string();
     if sender.send(READY.to_owned()).await.is_err() {
-        listener.close().await;
         return None;
     }
     let mut heartbeat = Instant::now() + HEARTBEAT_EVERY;
@@ -674,7 +673,6 @@ async fn listen_spatial_changes(
             }
         }
     };
-    listener.close().await;
     terminal
 }
 

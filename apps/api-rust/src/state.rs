@@ -6,6 +6,7 @@ use crate::tile_cache::TileCache;
 use ovg_module_house_numbering::HouseNumberingModule;
 use ovg_module_sdk::ModuleRegistry;
 use ovg_processing::{ExecutorConfig, JobExecutor};
+use ovg_storage::collaboration::NoticeHub;
 use ovg_storage::DbPool;
 use ovg_sync::SyncBroadcaster;
 use std::sync::Arc;
@@ -17,6 +18,8 @@ pub struct AppState {
     pub modules: ModuleRegistry,
     pub metrics: MetricsRegistry,
     pub broadcaster: SyncBroadcaster,
+    /// The one LISTEN connection that collaboration, chat, managed and integration streams share.
+    pub notices: NoticeHub,
     pub jobs: JobExecutor,
     pub tile_cache: TileCache,
     pub(crate) plugin_catalog_snapshot: crate::extensions::marketplace_v2::SnapshotCache,
@@ -38,6 +41,7 @@ impl AppState {
             modules,
             metrics: MetricsRegistry::new(),
             broadcaster: SyncBroadcaster::new(256),
+            notices: NoticeHub::default(),
             jobs,
             tile_cache: TileCache::new(),
             plugin_catalog_snapshot: Default::default(),
