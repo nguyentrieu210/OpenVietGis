@@ -348,6 +348,14 @@
     "0077_native_identity": {
       "up_sha256": "84fb0943efd0fa13d8fd634bdea52dcc1db50b00d696444119c1d9661cd3f25e",
       "down_sha256": "d458b0932c0fa1e9e3ae5e5c7d68b4485e9c18528ae50063a65bce90b7a3528f"
+    },
+    "0078_cloud_upload_sessions": {
+      "up_sha256": "53a78910c0cce5f5d31786d029afd4d7973cb98110df83b71d7ba8cab9faab18",
+      "down_sha256": "ac2d554c1d5bcb3d0ca6ad6d4e4ae2e2778edec3869e89da6d4d3a7c6a8c9eec"
+    },
+    "0079_cloud_upload_list_index": {
+      "up_sha256": "58f70b8b3fe3c5c397a8ed663701806e750be2a0010a8a5d343246f5addc2c87",
+      "down_sha256": "ed5a461072cda07e974365628e029e0e163b3aaa86928059f73dd7b2e51d606b"
     }
   }
 }
