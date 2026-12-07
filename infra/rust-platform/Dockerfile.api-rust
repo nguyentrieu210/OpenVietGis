@@ -20,15 +20,22 @@ COPY modules/house_numbering/migrations/sql modules/house_numbering/migrations/s
 # Preserve the existing core-only staging profile; the full candidate enables
 # the same house-numbering feature as the observed live Rust service.
 ARG OVG_RUST_PROFILE=core
-# Opt-in performance candidates only; empty (the default) leaves the shipped feature set unchanged.
+# Opt-in candidates, comma-separated; empty (the default) leaves the shipped feature set unchanged.
+# - geoarrow-viewport-candidate: performance.
+# - desktop-auth-candidate, mobile-auth-candidate: Desktop/Mobile sign-in routes, qualified against
+#   Rauthy in rauthy-migration-trial.yml (full profile). They fail closed: offline leases need
+#   OVG_{DESKTOP,MOBILE}_OFFLINE_SIGNING_KEY_HEX and _KEY_ID, and online edits stay off until
+#   OVG_{DESKTOP,MOBILE}_ONLINE_EDIT_ENABLED=1.
 ARG OVG_RUST_FEATURES=
 RUN --mount=type=cache,id=ovg-cargo-registry-rust185,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=ovg-cargo-git-rust185,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=ovg-cargo-target-rust189-${OVG_RUST_PROFILE},target=/src/target,sharing=locked \
-    case "$OVG_RUST_FEATURES" in \
-      ""|geoarrow-viewport-candidate) ;; \
-      *) echo "Unsupported Rust feature" >&2; exit 1 ;; \
-    esac && case "$OVG_RUST_PROFILE" in \
+    for feature in $(printf '%s' "$OVG_RUST_FEATURES" | tr ',' ' '); do \
+      case "$feature" in \
+        geoarrow-viewport-candidate|desktop-auth-candidate|mobile-auth-candidate) ;; \
+        *) echo "Unsupported Rust feature: $feature" >&2; exit 1 ;; \
+      esac; \
+    done && case "$OVG_RUST_PROFILE" in \
       core) cargo build --locked --release --no-default-features --features "$OVG_RUST_FEATURES" -p openvietgis-api-rust ;; \
       full) cargo build --locked --release --features "$OVG_RUST_FEATURES" -p openvietgis-api-rust ;; \
       *) echo "Unsupported Rust profile" >&2; exit 1 ;; \

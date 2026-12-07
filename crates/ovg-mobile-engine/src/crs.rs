@@ -30,6 +30,8 @@ pub fn transform_wkb(wkb:&[u8],source:u32,target:u32)->Result<Vec<u8>,Error>{
 fn parse(wkb:&[u8])->Result<geo::Geometry<f64>,Error>{
  Ok(ovg_spatial::parse_xy_wkb(wkb,&ovg_spatial::ValidationLimits::default()).map_err(|_|Error::InvalidBatch)?.geometry)
 }
+/// `g` from `source` to `target` on the national route, vertex by vertex.
+pub fn transform_geometry(g:&geo::Geometry<f64>,source:u32,target:u32)->Result<geo::Geometry<f64>,Error>{national(g,source,target)}
 fn national(g:&geo::Geometry<f64>,source:u32,target:u32)->Result<geo::Geometry<f64>,Error>{
  use geo::MapCoords;
  g.try_map_coords(|c|ovg_spatial::transform_national(source,target,Coord2D::new(c.x,c.y)).map(|p|geo::Coord{x:p.x,y:p.y}).map_err(|e|Error::Spatial(e.code().to_owned())))
@@ -55,6 +57,17 @@ pub fn edit_to_layer_crs(wkb:&[u8],target:u32,stored:&[&[u8]])->Result<Vec<u8>,E
   None=>ovg_spatial::transform_national(4326,target,Coord2D::new(c.x,c.y)).map(|p|geo::Coord{x:p.x,y:p.y}).map_err(|e|Error::Spatial(e.code().to_owned())),
  })?;
  ovg_spatial::encode_wkb(&mapped,None).map_err(|_|Error::InvalidBatch)
+}
+/// Distinct sketch vertices (WGS 84) in layer CRS `target`, to find the stored features they
+/// may be snapped to. Vertices of `own` (the edited feature as stored, layer CRS) keep their
+/// stored value anyway and are left out, as are vertices outside the route area: the edit
+/// itself refuses those.
+pub fn vertices_in(wkb:&[u8],target:u32,own:Option<&[u8]>)->Result<Vec<[f64;2]>,Error>{
+ use geo::CoordsIter;
+ let key=|c:geo::Coord<f64>|((c.x*1e9).round() as i64,(c.y*1e9).round() as i64);
+ let mut skip=std::collections::HashSet::new();
+ if let Some(own)=own{skip.extend(parse(&transform_wkb(own,target,4326)?)?.coords_iter().map(key));}
+ Ok(parse(wkb)?.coords_iter().filter(|c|skip.insert(key(*c))).filter_map(|c|ovg_spatial::transform_national(4326,target,Coord2D::new(c.x,c.y)).ok().map(|p|[p.x,p.y])).collect())
 }
 /// Reproject one stored geometry (SPEC 101 FR-003): `transform_wkb`, and a geometry that was
 /// valid must stay valid. Already-invalid input is carried over unchanged in shape, as QGIS does.

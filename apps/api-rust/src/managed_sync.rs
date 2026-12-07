@@ -35,7 +35,7 @@ const SESSION_REVOKED: &str = "event: session_revoked\ndata: {\"revoked\":true}\
 const HEARTBEAT: &str = "event: heartbeat\ndata: {\"ok\":true}\n\n";
 const UNAVAILABLE: &str = "event: unavailable\ndata: {}\n\n";
 
-/// Dedicated LISTEN connections for managed streams per process (like `MAX_LISTENERS`).
+/// Open managed streams per process (like `MAX_LISTENERS`); they share one LISTEN connection.
 static MANAGED_LISTENERS: Semaphore = Semaphore::const_new(40);
 
 pub(crate) fn router() -> Router<AppState> {
@@ -532,7 +532,7 @@ async fn pump(state: AppState, sender: mpsc::Sender<String>, feed: ManagedFeed) 
     if sender.send(RETRY.to_owned()).await.is_err() {
         return;
     }
-    // Bounded like the other streams: each one holds a dedicated LISTEN connection.
+    // Bounded like the other streams.
     // A terminal frame (not a silent end) keeps clients on their 3 s retry.
     let Ok(_slot) = MANAGED_LISTENERS.try_acquire() else {
         let _ = sender.send(UNAVAILABLE.to_owned()).await;
@@ -540,7 +540,7 @@ async fn pump(state: AppState, sender: mpsc::Sender<String>, feed: ManagedFeed) 
     };
     let channel = "ovg_team_collaboration";
     let connected = match state.db_pool.as_ref() {
-        Some(pool) => ChangeListener::connect(pool, channel).await.ok(),
+        Some(pool) => state.notices.listen(pool, channel).await.ok(),
         None => None,
     };
     let Some(mut listener) = connected else {
@@ -548,7 +548,6 @@ async fn pump(state: AppState, sender: mpsc::Sender<String>, feed: ManagedFeed) 
         return;
     };
     wake(&state, &sender, &feed, &mut listener).await;
-    listener.close().await;
 }
 
 async fn wake(

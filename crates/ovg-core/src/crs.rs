@@ -829,36 +829,46 @@ impl CrsRoute {
     }
 }
 
+/// Profile of `crs_route(source_code, target_code)` without building its steps; per-vertex
+/// callers need only its area of use.
+#[must_use]
+pub fn crs_route_profile(
+    source_code: u32,
+    target_code: u32,
+) -> Option<&'static TransformationProfile> {
+    if source_code == target_code || !is_exchange_crs(source_code) || !is_exchange_crs(target_code)
+    {
+        return None;
+    }
+    let geographic = |code| if is_native_vn2000(code) { 4756 } else { 4326 };
+    Some(match (geographic(source_code), geographic(target_code)) {
+        (4756, 4326) => &DATUM_NATIONAL,
+        (4326, 4756) => &DATUM_NATIONAL_INVERSE,
+        _ if matches!(source_code, 4326 | 3857) && matches!(target_code, 4326 | 3857) => {
+            reference_transformation(source_code, target_code)?
+        }
+        (4326, 4326) => &PROJECTION_WGS84_UTM,
+        _ => &PROJECTION_NATIONAL,
+    })
+}
+
 /// Route between two different exchange CRS. VN-2000 <-> WGS 84 always uses
 /// EPSG:6960 inside `VIETNAM_EXTENT`; WGS 84 <-> Web Mercator keeps its world profile;
 /// WGS 84 UTM <-> 4326/3857/UTM is a projection only, inside `WGS84_UTM_EXTENT`.
 #[must_use]
 pub fn crs_route(source_code: u32, target_code: u32) -> Option<CrsRoute> {
-    if source_code == target_code || !is_exchange_crs(source_code) || !is_exchange_crs(target_code)
-    {
-        return None;
-    }
+    let profile = crs_route_profile(source_code, target_code)?;
     let geographic = |code| if is_native_vn2000(code) { 4756 } else { 4326 };
     let (from, to) = (geographic(source_code), geographic(target_code));
     let mut steps = Vec::with_capacity(3);
     if let Some(pipeline) = projection_pipeline(source_code) {
         steps.push(step(source_code, from, pipeline, true));
     }
-    let profile = match (from, to) {
-        (4756, 4326) => {
-            steps.push(DATUM_FORWARD_STEP);
-            &DATUM_NATIONAL
-        }
-        (4326, 4756) => {
-            steps.push(DATUM_INVERSE_STEP);
-            &DATUM_NATIONAL_INVERSE
-        }
-        _ if matches!(source_code, 4326 | 3857) && matches!(target_code, 4326 | 3857) => {
-            reference_transformation(source_code, target_code)?
-        }
-        (4326, 4326) => &PROJECTION_WGS84_UTM,
-        _ => &PROJECTION_NATIONAL,
-    };
+    match (from, to) {
+        (4756, 4326) => steps.push(DATUM_FORWARD_STEP),
+        (4326, 4756) => steps.push(DATUM_INVERSE_STEP),
+        _ => {}
+    }
     if let Some(pipeline) = projection_pipeline(target_code) {
         steps.push(step(to, target_code, pipeline, false));
     }
