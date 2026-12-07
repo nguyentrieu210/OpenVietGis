@@ -2,7 +2,7 @@
 //! network access or credentials: each read is a request frame to the parent API on stdout
 //! (`R`, u64 LE offset, u32 LE length ≤ 1 MiB) answered on stdin (u32 LE length, bytes). The
 //! parent pins every range to the verified ETag and enforces the byte, request and time budget.
-use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::ffi::{c_char, c_int, c_void, CStr};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
@@ -11,7 +11,8 @@ use gdal_sys::{vsi_l_offset, VSIStatBufL};
 
 use crate::Result;
 
-const PREFIX: &str = "/vsiovgbroker/";
+/// `'static`: GDAL keeps this pointer, not a copy (`VSIPluginFilesystemHandler::m_Prefix`).
+const PREFIX: &CStr = c"/vsiovgbroker/";
 pub(crate) const PATH: &str = "/vsiovgbroker/source.tif";
 const CHUNK: usize = 1024 * 1024;
 static SIZE: OnceLock<u64> = OnceLock::new();
@@ -158,7 +159,6 @@ pub(crate) fn install(size: u64) -> Result<&'static str> {
     if size == 0 || SIZE.set(size).is_err() {
         return Err("Invalid brokered raster size".into());
     }
-    let prefix = CString::new(PREFIX)?;
     // SAFETY: the callbacks only touch handles they created; GDAL keeps its own copy of the
     // struct, which this one-shot process never frees.
     let status = unsafe {
@@ -176,7 +176,7 @@ pub(crate) fn install(size: u64) -> Result<&'static str> {
         // GDAL caches reads in 64 KiB blocks, so IFD and tile reads are not repeated.
         (*cb).nBufferSize = 64 * 1024;
         (*cb).nCacheSize = 16 * 1024 * 1024;
-        gdal_sys::VSIInstallPluginHandler(prefix.as_ptr(), cb)
+        gdal_sys::VSIInstallPluginHandler(PREFIX.as_ptr(), cb)
     };
     if status != 0 {
         return Err("Range broker unavailable".into());
@@ -187,6 +187,7 @@ pub(crate) fn install(size: u64) -> Result<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::CString;
 
     #[test]
     fn only_the_one_brokered_name_is_served() {

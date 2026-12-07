@@ -1344,6 +1344,8 @@ Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
 
     /// One scripted answer: status, headers and body (`None` = never answer).
     pub(crate) type Scripted = Option<(u16, Vec<(&'static str, String)>, String)>;
+    /// [`Scripted`] with a binary body.
+    pub(crate) type ScriptedBytes = Option<(u16, Vec<(&'static str, String)>, Vec<u8>)>;
 
     /// Scripted loopback S3 endpoint: answers each connection with the next response
     /// (`None` = accept and never answer) and records what it received.
@@ -1356,7 +1358,7 @@ Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
 
     /// [`fixture`] with binary bodies.
     pub(crate) async fn fixture_bytes(
-        responses: Vec<Option<(u16, Vec<(&'static str, String)>, Vec<u8>)>>,
+        responses: Vec<ScriptedBytes>,
     ) -> (S3Client, Arc<Mutex<Vec<Seen>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
