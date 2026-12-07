@@ -65,6 +65,27 @@ candidate SPEC 102 (#231) are unaffected.
   serve only single pinned ranges of at most 1 MiB.
 - **FR-006** WebP XYZ tiles with TileJSON, packaged as PMTiles v3 in the private bucket and delivered
   through pinned ranges, only once native generation and an independent reader verify them.
+  Implemented for publications (FR-002 to FR-004):
+  - The worker encodes every PNG pyramid tile as lossless WebP (GDAL WEBP driver) into one
+    `tiles.pmtiles`: PMTiles v3, one clustered root directory in the first 16 KiB, directories
+    and metadata in stored (uncompressed) gzip, tiles uncompressed (`crates/ovg-pmtiles`, no
+    dependencies, shared by worker and API).
+  - The API checks the archive before it leaves the scratch: reported size, header, and a root
+    directory addressing exactly the pyramid's tiles, each at most 1 MiB.
+  - After the layer commits, the API stores the archive as a DerivedArtifact at
+    `orgs/{org}/projects/{project}/artifacts/{layer}/v1/tiles.pmtiles` with the verified
+    multipart completion (8 MiB parts, SHA-256 each). It then pins size and ETag in server-only
+    columns (migration 0081), adds `webp` to the layer metadata, counts the bytes in the layer
+    size and records `raster.layer.derive`.
+  - A failure leaves the layer with its PNG tiles and removes the unpinned object.
+  - `tiles/{z}/{x}/{y}.webp` reads the header and root, then the tile, as two `If-Match`
+    ranges. `tilejson` (TileJSON 3.0, human sessions) lists them. Both answer 404 while Cloud is
+    off, and the catalog then omits `webp`. Deleting the layer deletes the archive and keeps the
+    original.
+  - Verification: GDAL decodes every WebP tile and matches it pixel for pixel to its PNG
+    (`crates/ovg-raster-worker/tests/pmtiles.rs`). CI then reads the archive with the reference
+    `pmtiles` 3.8.1 Python reader, pinned by hash, which must return those exact bytes at every
+    z/x/y (`tests/pmtiles_reference.py`).
 - **FR-007** Positive and negative tests on real boundaries: PostGIS (quota races, cross-tenant,
   idempotency, downgrade guards), an S3-compatible server (multipart, integrity mismatch, ETag pin,
   abort), the browser (upload and publish), and the worker (multi-GB sparse BigTIFF fixtures).
@@ -79,6 +100,9 @@ candidate SPEC 102 (#231) are unaffected.
 | Worker | 1 GiB address space, 55 s CPU (store), 256 MiB output files, one GDAL thread, 32 MiB block cache, no network |
 | Selected level (FR-004) | ≤ 12,582,912 pixels (band) or 4,194,304 (RGB), 1–16 bands; the existing 20,000,000-pixel limit is not raised |
 | Tile pyramid | ≤ 1024 tiles, ≤ 128 MiB with the COG |
+| WebP archive (FR-006) | ≤ 1024 lossless WebP tiles, ≤ 128 MiB of tiles; root directory ≤ 16 KiB; counted in the project raster quota (512 MiB) |
+| Derived upload | 8 MiB parts from the scratch file (one part in memory), 30 s per provider request |
+| WebP tile read | 2 pinned ranges: ≤ 16 KiB (header and root), then the tile (≤ 1 MiB) |
 | Concurrency | one publication rendering at a time per API process |
 
 ## Success criteria
@@ -89,8 +113,24 @@ candidate SPEC 102 (#231) are unaffected.
   read succeeds; candidate flags off hide every route.
 - **SC-003** Each typed refusal (oversize, no overview, range-only, quota, foreign upload) is tested.
 
-## Acceptance gaps at reservation
+## Integrity proof across providers
 
-Durable background jobs for publication; direct Desktop publish; analysis and 3D terrain on
-cloud-backed rasters; real VNData or Milion SeaweedFS evidence (credentials not available to agents);
-FR-006 until its verification exists.
+SeaweedFS 4.55 (the QA provider) enforces the signed `x-amz-checksum-sha256` on every part, but
+its ListParts does not report part checksums. The adapter therefore:
+
+- before completion, checks part numbers and sizes, and any checksum the provider lists;
+- completes with the declared checksums, which the provider compares with the stored parts;
+- after completion, accepts the object only when every part checksum was listed, or when its
+  composite SHA-256 (HEAD with `x-amz-checksum-mode: ENABLED`) equals the composite of the plan.
+
+A provider that offers neither proof cannot commit an upload.
+
+## Acceptance gaps
+
+- Durable background jobs for publication: rendering and the WebP upload run inside the request.
+- Direct Desktop publish.
+- Analysis and 3D terrain on cloud-backed rasters.
+- Real VNData or Milion SeaweedFS evidence: credentials are not available to agents, and CI
+  uses a job-local SeaweedFS.
+- WebP archives are not made for layers published before 0081 or for non-cloud layers.
+- The browser map requests `.webp` only for layers whose catalog entry carries `webp`.
