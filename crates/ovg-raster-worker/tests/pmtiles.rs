@@ -38,10 +38,17 @@ fn store(source: &Path, root: &Path, pmtiles: bool) -> Value {
     serde_json::from_slice(&reply.stdout).unwrap()
 }
 
+/// RGBA planes. libwebp drops an alpha channel that is opaque everywhere, so GDAL decodes such
+/// a tile as RGB: its alpha is 255, which the caller still compares with the PNG's.
 fn rgba(path: &Path) -> Vec<Vec<u8>> {
     let ds = Dataset::open(path).unwrap();
-    assert_eq!(ds.raster_count(), 4, "{}", path.display());
-    (1..=4)
+    let bands = ds.raster_count();
+    assert!(
+        bands == 3 || bands == 4,
+        "{}: {bands} bands",
+        path.display()
+    );
+    let mut planes: Vec<Vec<u8>> = (1..=bands)
         .map(|i| {
             ds.rasterband(i)
                 .unwrap()
@@ -50,7 +57,11 @@ fn rgba(path: &Path) -> Vec<Vec<u8>> {
                 .data()
                 .to_vec()
         })
-        .collect()
+        .collect();
+    if bands == 3 {
+        planes.push(vec![255; 256 * 256]);
+    }
+    planes
 }
 
 #[test]
