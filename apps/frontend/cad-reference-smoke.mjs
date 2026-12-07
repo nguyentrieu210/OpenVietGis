@@ -107,17 +107,21 @@ try{
  await pane.getByRole("button",{name:"Hiện trên bản đồ GIS"}).click();
  await pane.getByRole("checkbox",{name:/mat-bang\.dxf · v1 · 3 đối tượng/}).waitFor();
  let identified=false;
- for(let i=0;i<20&&!identified;i++){
+ // Each click restarts the read-only links lookup, so wait for its answer before clicking again
+ // (the overlay source may still be uploading to the GPU on the first click).
+ for(let i=0;i<5&&!identified;i++){
   const b=await canvas.boundingBox();await page.mouse.click(b.x+b.width/2,b.y+b.height/2);
-  identified=await status(/Handle CAD A1 · lớp SURVEY · POINT · chưa liên kết GIS/).isVisible().catch(()=>false);
-  if(!identified)await page.waitForTimeout(250);
+  identified=await status(/Handle CAD A1 · lớp SURVEY · POINT · chưa liên kết GIS/).waitFor({timeout:3000}).then(()=>true,()=>false);
  }
  assert.ok(identified,"clicking the CAD point on the map identifies handle A1; pane said "+JSON.stringify(await pane.getByRole("status").allTextContents())+", camera "+await page.evaluate(k=>localStorage.getItem(k),cameraKey));
  console.log("PASS CAD overlay on the GIS map identifies handle A1");
 
  // GIS in CAD: the layer is drawn under the drawing in drawing units.
- await pane.getByRole("checkbox",{name:"Parcels"}).check();
+ // The box is ticked only after the pinned feature read succeeds, so click and wait for the answer.
+ const parcels=pane.getByRole("checkbox",{name:"Parcels"});
+ await parcels.click();
  await status("Đã vẽ lớp Parcels dưới bản vẽ (chỉ đọc).").waitFor();
+ assert.equal(await parcels.isChecked(),true);
  const under=pane.locator('svg[aria-label="Bản vẽ DXF 2D"] > g[aria-hidden="true"]');
  assert.ok(await under.locator("path").count()>=1,"GIS polygon drawn under the drawing");
  console.log("PASS GIS layer drawn under the DXF");
