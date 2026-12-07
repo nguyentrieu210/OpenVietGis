@@ -7,6 +7,17 @@ const forbidsRight = new Set<ProcessingOp>(["buffer", "dissolve", "reproject"]);
 /** Per-side bound when the host does not advertise one (advanced store profile). */
 export const DEFAULT_MAX_FEATURES = 16;
 
+/** SPEC 101: `<source> (EPSG:<code>)`, the NFC source cut at a code point so the name fits 256 UTF-8 bytes. */
+export function reprojectLayerName(source: string, target: number): string {
+  const suffix = ` (EPSG:${target})`, encoder = new TextEncoder();
+  let head = "";
+  for (const ch of source.normalize("NFC")) {
+    if (encoder.encode(head + ch + suffix).byteLength > 256) break;
+    head += ch;
+  }
+  return head + suffix;
+}
+
 export function validProcessingDistance(value: string): number | null {
   if (!value.trim()) return null;
   const parsed = Number(value);

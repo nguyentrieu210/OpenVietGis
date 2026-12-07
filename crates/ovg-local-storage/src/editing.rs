@@ -21,7 +21,7 @@ fn read(tx:&Transaction<'_>,srid:u32,id:Uuid)->Result<(u64,Option<Image>),Error>
  Ok((rev,img))
 }
 pub(super) fn schema(tx:&Transaction<'_>)->Result<Option<Vec<attributes::Field>>,Error>{
- let s:Option<String>=tx.query_row("SELECT fields_json FROM ovg_attribute_schema WHERE singleton=1",[],|r|r.get(0)).optional()?;
+ let s:Option<String>=tx.prepare_cached("SELECT fields_json FROM ovg_attribute_schema WHERE singleton=1")?.query_row([],|r|r.get(0)).optional()?;
  s.map(|s|serde_json::from_str(&s).map_err(|_|Error::Invalid)).transpose()
 }
 impl LocalStore{
@@ -100,7 +100,7 @@ impl LocalStore{
         let Some(w)=&e.wkb else{return Ok(e.clone())};
         edit::validate(w).map_err(|_|Error::Invalid)?;
         let own=read(&tx,self.srid,e.feature_id)?.1;
-        let near=self.neighbours(&tx,w)?;
+        let near=self.neighbours(&tx,w,own.as_ref().map(|i|i.wkb.as_slice()))?;
         let stored:Vec<&[u8]>=own.iter().map(|i|i.wkb.as_slice()).chain(near.iter().map(Vec::as_slice)).collect();
         let wkb=ovg_mobile_engine::crs::edit_to_layer_crs(w,self.srid,&stored).map_err(|e|match e{
           ovg_mobile_engine::Error::Spatial(c) if c=="TRANSFORMATION_OUT_OF_AREA"=>Error::OutOfArea,
@@ -112,15 +112,22 @@ impl LocalStore{
     }
     tx.commit()?;Ok(())
  }
- /// Stored geometries (store CRS) whose index box meets the sketch `wkb` (WGS 84): the vertices
- /// a sketch may have snapped to.
- /// shortcut: the first 512 features in the sketch box only; enough for parcel-scale snapping.
- fn neighbours(&self,tx:&Transaction<'_>,wkb:&[u8])->Result<Vec<Vec<u8>>,Error>{
-    let b=super::wkb_bbox(wkb)?;
-    let Some([x0,y0,x1,y1])=super::native_envelope(self.srid,[b.min_x,b.min_y,b.max_x,b.max_y])? else{return Ok(Vec::new())};
-    let mut stmt=tx.prepare("SELECT f.geom FROM rtree_features_geom r JOIN features f ON f.fid=r.id WHERE r.maxx>=?1 AND r.minx<=?2 AND r.maxy>=?3 AND r.miny<=?4 LIMIT 512")?;
-    let blobs=stmt.query_map(params![x0,x1,y0,y1],|r|r.get::<_,Vec<u8>>(0))?.collect::<Result<Vec<_>,_>>()?;
-    blobs.iter().map(|g|->Result<Vec<u8>,Error>{Ok(unpack(self.srid,g)?.to_vec())}).collect()
+ /// Stored geometries (store CRS) whose index box holds a vertex of the sketch `wkb` (WGS 84):
+ /// the features a sketch vertex may have been snapped to.
+ fn neighbours(&self,tx:&Transaction<'_>,wkb:&[u8],own:Option<&[u8]>)->Result<Vec<Vec<u8>>,Error>{
+    // A snapped vertex is a stored vertex after the native -> WGS 84 -> native round trip (< 1 cm).
+    let tol=if self.srid==4756{1e-6}else{0.1};
+    let mut hit=tx.prepare("SELECT id FROM rtree_features_geom WHERE maxx>=?1 AND minx<=?2 AND maxy>=?3 AND miny<=?4")?;
+    let mut fids=std::collections::BTreeSet::new();
+    'vertices: for [x,y] in ovg_mobile_engine::crs::vertices_in(wkb,self.srid,own).map_err(|_|Error::Invalid)?{
+        for fid in hit.query_map(params![x-tol,x+tol,y-tol,y+tol],|r|r.get::<_,i64>(0))?{
+            fids.insert(fid?);
+            // shortcut: at most 512 candidate features per edit; ample for vertex snapping.
+            if fids.len()>=512{break 'vertices}
+        }
+    }
+    let mut geom=tx.prepare("SELECT geom FROM features WHERE fid=?1")?;
+    fids.into_iter().map(|fid|->Result<Vec<u8>,Error>{let g:Vec<u8>=geom.query_row([fid],|r|r.get(0))?;Ok(unpack(self.srid,&g)?.to_vec())}).collect()
  }
  /// One undo step from geometry already in the store CRS.
  fn commit_stored(&self,command:Uuid,edits:&[Edit])->Result<(),Error>{
@@ -198,7 +205,13 @@ impl LocalStore{
     let (revision,image)={let mut db=self.lock()?;let tx=db.transaction()?;read(&tx,self.srid,id)?};
     if revision!=expected{return Err(Error::Conflict);}
     let image=image.ok_or(Error::Conflict)?;
-    let (a,b)=edit::split_line(&image.wkb,index).map_err(|_|Error::Invalid)?;
+    // Line rules are in WGS 84; a store in another CRS works on the map image, and every
+    // output vertex is an input vertex, so it returns to its stored coordinates exactly.
+    let (a,b)=if self.srid==4326{edit::split_line(&image.wkb,index).map_err(|_|Error::Invalid)?}else{
+      let (a,b)=edit::split_line(&super::to_wgs84(self.srid,&image.wkb)?,index).map_err(|_|Error::Invalid)?;
+      let back=|g:&[u8]|ovg_mobile_engine::crs::edit_to_layer_crs(g,self.srid,&[image.wkb.as_slice()]).map_err(|_|Error::Invalid);
+      (back(&a)?,back(&b)?)
+    };
     let child=Uuid::new_v4();
     self.commit_stored(Uuid::new_v4(),&[
         Edit{feature_id:id,expected_revision:expected,wkb:Some(a),attributes:image.attributes.clone()},
@@ -213,7 +226,10 @@ impl LocalStore{
     if ra!=ar||rb!=br{return Err(Error::Conflict);}
     let ia=ia.ok_or(Error::Conflict)?;let ib=ib.ok_or(Error::Conflict)?;
     if ia.attributes!=ib.attributes{return Err(Error::Conflict);}
-    let wkb=edit::merge_lines(&ia.wkb,&ib.wkb).map_err(|_|Error::Invalid)?;
+    let wkb=if self.srid==4326{edit::merge_lines(&ia.wkb,&ib.wkb).map_err(|_|Error::Invalid)?}else{
+      let m=edit::merge_lines(&super::to_wgs84(self.srid,&ia.wkb)?,&super::to_wgs84(self.srid,&ib.wkb)?).map_err(|_|Error::Invalid)?;
+      ovg_mobile_engine::crs::edit_to_layer_crs(&m,self.srid,&[ia.wkb.as_slice(),ib.wkb.as_slice()]).map_err(|_|Error::Invalid)?
+    };
     self.commit_stored(Uuid::new_v4(),&[
         Edit{feature_id:a,expected_revision:ar,wkb:Some(wkb),attributes:ia.attributes},
         Edit{feature_id:b,expected_revision:br,wkb:None,attributes:json!({})}

@@ -44,6 +44,8 @@ RTK/PPK camera positions, GCPs, joint camera optimization and products in VN-200
   epochs of acceptable quality; DJI MRK events (with antenna offset) or photo time + explicit offset.
 
 ## Success criteria (synthetic ground truth, seeded noise)
+SC-002 and SC-003 were rewritten to the implemented thresholds, and the owner approved that wording on 2026-12-07.
+The thresholds against truth are unchanged. Those against surveyed checks allow for the checks' 2 cm survey noise.
 - SC-001 Distortion/projection Jacobians match finite differences to 1e-6 relative.
 - SC-002 48-camera block (GSD 3.3 cm), 0.5 px noise, wrong initial f (+3 %) and zero distortion, 5 control GCPs
   σ 2 cm, 12 checks surveyed with 2 cm noise: check RMSE vs truth XY ≤ 3 cm and Z ≤ 3 cm, vs surveyed XY ≤ 4.5 cm

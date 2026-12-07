@@ -128,6 +128,7 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .nest("/api/v1", routes::api_v1_router())
         .fallback(routes::fallback_not_found)
+        .layer(axum_mw::from_fn(middleware::guard_handler))
         .layer(cors)
         // Same span as tower-http's DefaultMakeSpan, but the URI is redacted.
         .layer(

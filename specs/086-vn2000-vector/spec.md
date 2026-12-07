@@ -3,6 +3,7 @@
 **Status:** Active. Implementation on branch `feat/086-vn2000-vector`; verified only by focused CI until integrated tests run.
 **Parent:** ROADMAP R003 (CRS) and R005 (vector transfer). Owner priority: Vietnamese land, planning and survey users.
 **Amended 2026-12-07 by [SPEC 101](../101-desktop-reproject-layer/spec.md):** Desktop project layers may also be stored in WGS 84 UTM 48N/49N (32648/32649). FR-001 and SC-004 are unchanged for Web storage and for import.
+**Amended 2026-12-07 by owner decision:** FR-010 is narrowed. Web edits VN-2000 layers in their stored coordinates, so no datum shift (about 1 m with EPSG:6960) enters an edit; drawing on the map stays with EPSG:4326 layers on Web and with Desktop for VN-2000 layers.
 
 ## Goal
 A user who holds VN-2000 data (geographic, national TM-3, provincial TM-3 or UTM) or WGS 84 UTM 48N/49N data can import it, see it on the map, edit it, convert it and export it in any of those systems, on Web and Desktop, with the coordinate operation and its accuracy recorded.
@@ -27,7 +28,7 @@ SPEC 003 (archived) allowed the EPSG:6960 datum shift only inside rectangles tha
 - **FR-007** Export writes `.prj`/`gpkg_spatial_ref_sys` definitions for every exchange CRS and discloses the operation and its accuracy.
 - **FR-008** Map and feature reads of a VN-2000 layer use the regional evidence profile when the source is a verified fixture chain, otherwise the national profile, which checks each feature read rather than scanning the whole layer. A claimed fixture chain that fails verification (tampered data, failing independent controls) is refused with `TRANSFORMATION_UNAVAILABLE` and never falls back to the national profile.
 - **FR-009** The portable kernel in `ovg-spatial` offers the same national routes; Desktop CSV, GeoPackage import and coordinate conversion use it.
-- **FR-010** Web map editing accepts layers stored in VN-2000; sketches are converted to the layer CRS through the native VN-2000 edit path.
+- **FR-010** Web edits layers stored in VN-2000 only in the layer's own coordinates: the native-coordinate editors read and write features in the stored CRS, the user confirms the EPSG code, and no coordinate operation is applied to the edit. Web map sketch tools edit EPSG:4326 layers only; sketching on a VN-2000 layer is done on Desktop.
 - **FR-011** Import and export pickers list VN-2000 zones with their provinces.
 
 ## Acceptance criteria
