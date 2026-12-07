@@ -14,6 +14,7 @@ ALTER TABLE raster.layers ADD CONSTRAINT ck_raster_layer_payload CHECK (
         (cog IS NOT NULL AND source_upload_id IS NULL
             AND source_object_bytes IS NULL AND source_object_etag IS NULL)
         OR (cog IS NULL AND source_upload_id IS NOT NULL
+            AND source_object_bytes IS NOT NULL AND source_object_etag IS NOT NULL
             AND source_object_bytes > 0 AND length(source_object_etag) >= 1)
     );
 

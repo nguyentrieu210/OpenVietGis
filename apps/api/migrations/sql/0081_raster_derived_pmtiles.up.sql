@@ -9,7 +9,9 @@ ALTER TABLE raster.layers
 
 ALTER TABLE raster.layers ADD CONSTRAINT ck_raster_layer_derived_pmtiles CHECK (
         (derived_pmtiles_bytes IS NULL AND derived_pmtiles_etag IS NULL)
-        OR (source_upload_id IS NOT NULL AND derived_pmtiles_bytes > 0
+        OR (source_upload_id IS NOT NULL
+            AND derived_pmtiles_bytes IS NOT NULL AND derived_pmtiles_etag IS NOT NULL
+            AND derived_pmtiles_bytes > 0
             AND length(derived_pmtiles_etag) >= 1)
     );
 

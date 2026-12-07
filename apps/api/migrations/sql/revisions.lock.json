@@ -358,11 +358,11 @@
       "down_sha256": "ed5a461072cda07e974365628e029e0e163b3aaa86928059f73dd7b2e51d606b"
     },
     "0080_raster_cloud_object_source": {
-      "up_sha256": "b28e9ee87e052154430435c6979003759aa3572490d34fe35076a2d854bb9957",
+      "up_sha256": "905339755ca4c6af2beff1544cbc83fafb504051b02e25a3aa6bf86358d608d5",
       "down_sha256": "371e71d4ed0e45411a66f24361fc287809d51de6dbb96de0c6bd854eb4c4a8d9"
     },
     "0081_raster_derived_pmtiles": {
-      "up_sha256": "478eb30f52a80421193182973ec8fdd31b2b9c584b7da3d6ca6232f77addbfad",
+      "up_sha256": "6511eb788cebf3eee0b21cab0f41dc9edb4b9f3daf87fabb2cefc6f25a000270",
       "down_sha256": "d8c7d6fc652caa4ceed515d52fce024e5e5d7c54cfe6da4968440810043042e4"
     }
   }

@@ -1034,6 +1034,35 @@ async fn publication_pins_the_verified_object_once_and_stays_in_scope() {
     );
     drop(elsewhere);
 
+    // CHECK rejects incomplete pins even when the comparison would be UNKNOWN.
+    // Exercise the actual insert as the scoped runtime before a valid publication.
+    for (bytes, etag) in [
+        (None, Some("\"v-1\"")),
+        (Some(7_i64), None),
+        (None, None),
+        (Some(0), Some("\"v-1\"")),
+        (Some(7), Some("")),
+    ] {
+        let mut edit = project_read(&fixture, "ORG", "PROJECT", "ADMIN", true).await;
+        let err = sqlx::query(
+            "INSERT INTO raster.layers
+                (organization_id, project_id, id, name, metadata, cog, byte_size,
+                 source_upload_id, source_object_bytes, source_object_etag)
+             VALUES ($1, $2, $3, 'Malformed pin', '{}'::jsonb, NULL, 3, $4, $5, $6)",
+        )
+        .bind(fixture.id("ORG"))
+        .bind(fixture.id("PROJECT"))
+        .bind(Uuid::new_v4())
+        .bind(upload.id)
+        .bind(bytes)
+        .bind(etag)
+        .execute(&mut **edit.transaction())
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("ck_raster_layer_payload"), "{err}");
+        drop(edit);
+    }
+
     let mut edit = project_read(&fixture, "ORG", "PROJECT", "ADMIN", true).await;
     let object = raster::committed_cloud_object(&mut edit, upload.id)
         .await
@@ -1144,18 +1173,32 @@ async fn derived_archives_pin_once_stay_server_side_and_block_downgrade() {
     );
     edit.commit().await.unwrap();
 
-    // Both pin columns or neither (rolled back with this transaction).
-    let mut edit = project_read(&fixture, "ORG", "PROJECT", "ADMIN", true).await;
-    let half = sqlx::query("UPDATE raster.layers SET derived_pmtiles_etag = NULL WHERE id = $1")
+    // Both pin columns or neither: reject UNKNOWN in either direction.
+    for (bytes, etag) in [
+        (Some(40_i64), None),
+        (None, Some("\"d-1\"")),
+        (Some(0), Some("\"d-1\"")),
+        (Some(40), Some("")),
+    ] {
+        let mut edit = project_read(&fixture, "ORG", "PROJECT", "ADMIN", true).await;
+        let invalid = sqlx::query(
+            "UPDATE raster.layers
+             SET derived_pmtiles_bytes = $2, derived_pmtiles_etag = $3 WHERE id = $1",
+        )
         .bind(id)
+        .bind(bytes)
+        .bind(etag)
         .execute(&mut **edit.transaction())
         .await
         .unwrap_err();
-    assert!(
-        half.to_string().contains("ck_raster_layer_derived_pmtiles"),
-        "{half}"
-    );
-    drop(edit);
+        assert!(
+            invalid
+                .to_string()
+                .contains("ck_raster_layer_derived_pmtiles"),
+            "{invalid}"
+        );
+        drop(edit);
+    }
     // 0081 grants the runtime UPDATE on the pin, size and metadata columns only.
     let mut edit = project_read(&fixture, "ORG", "PROJECT", "ADMIN", true).await;
     let renamed = sqlx::query("UPDATE raster.layers SET name = 'renamed' WHERE id = $1")
