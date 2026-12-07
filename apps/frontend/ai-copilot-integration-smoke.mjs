@@ -82,7 +82,11 @@ try{
  assert.equal(sessionCalls,0);
  available=true;restricted=true;await open();await page.waitForTimeout(1800);assert.equal(metadataChecks,1);
  // A restricted project keeps the rail entry visible but disabled; the Copilot never mounts or probes MCP.
- assert.equal(await button.isDisabled(),true);assert.equal(await page.locator(".ovg-ai-dock-host").count(),0);
+ assert.equal(await button.isDisabled(),true);
+ // Keyboard users reach the reason: the entry stays focusable and described, and Enter is ignored.
+ await button.focus();assert.equal(await button.evaluate(b=>b===document.activeElement),true);
+ assert.match(await button.evaluate(b=>document.getElementById(b.getAttribute("aria-describedby")??"")?.textContent??""),/\S/);
+ await page.keyboard.press("Enter");await page.waitForTimeout(300);assert.equal(await page.locator(".ovg-ai-dock-host").count(),0);
  restricted=false;await open();await button.waitFor({timeout:25000});
  const minimizeChat=page.getByRole("button",{name:"Thu nhỏ chat",exact:true});
  if(await minimizeChat.isVisible())await minimizeChat.click();

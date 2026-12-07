@@ -67,8 +67,8 @@ try{
 
  page.on("dialog",d=>d.accept());
  await command("MODELER");
- // The Dockview group region shares the panel title but holds only its tab; the content landmark carries the heading.
- const model=page.getByRole("region",{name:"Processing Modeler",exact:true}).filter({has:page.getByRole("heading",{name:"Processing Modeler"})});
+ // The Dockview group region is named by the panel title and holds its tab; the content landmark has its own name.
+ const model=page.getByRole("region",{name:"Trình thiết kế mô hình",exact:true});
  await model.waitFor();
  await model.getByRole("button",{name:/Buffer · Vùng đệm/}).click();
  await model.getByRole("button",{name:/Dissolve · Gộp vùng/}).click();

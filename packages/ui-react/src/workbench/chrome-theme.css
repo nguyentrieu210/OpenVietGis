@@ -30,7 +30,7 @@
 .ovg-arco-theme .ovg-workbench-frame .ovg-presence-toggle{color:var(--ovg-ui-success)!important;border-color:var(--ovg-ui-line)!important}
 .ovg-arco-theme .ovg-workbench-frame .ovg-presence-toggle[aria-pressed=false]{color:var(--ovg-ui-muted)!important}
 .ovg-arco-theme .ovg-workbench-frame .ovg-adaptive-rail .ovg-rail-item{color:var(--ovg-ui-muted)}
-.ovg-arco-theme .ovg-workbench-frame .ovg-adaptive-rail .ovg-rail-item:not(:disabled):hover{background:var(--ovg-wb-hover);color:var(--ovg-ui-ink)}
+.ovg-arco-theme .ovg-workbench-frame .ovg-adaptive-rail .ovg-rail-item:not([aria-disabled=true]):hover{background:var(--ovg-wb-hover);color:var(--ovg-ui-ink)}
 .ovg-arco-theme .ovg-workbench-frame .ovg-adaptive-rail .ovg-rail-item.active{background:var(--ovg-wb-selected);color:var(--ovg-ui-primary)}
 .ovg-arco-theme .ovg-workbench-frame .core-ribbon-group>button{background:transparent!important;color:var(--ovg-ui-ink)!important}
 .ovg-arco-theme .ovg-workbench-frame .core-ribbon-group>button:is(:hover,.active,[aria-expanded=true]){background:var(--ovg-wb-selected)!important;color:var(--ovg-ui-primary)!important}

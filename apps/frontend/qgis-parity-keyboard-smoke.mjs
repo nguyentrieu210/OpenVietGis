@@ -1089,8 +1089,8 @@ try{
  console.log("PASS synthetic Chromium: incomplete whole-layer CSV blocked, server GeoJSON checksum verified");
 
  await focusCommandLine();await command.fill("MODELER");await command.press("Enter");
- // The Dockview group region shares the panel title but holds only its tab; the content landmark carries the heading.
- const modeler=page.getByRole("region",{name:"Processing Modeler"}).filter({has:page.getByRole("heading",{name:"Processing Modeler"})});await modeler.waitFor();
+ // The Dockview group region is named by the panel title and holds its tab; the content landmark has its own name.
+ const modeler=page.getByRole("region",{name:"Trình thiết kế mô hình",exact:true});await modeler.waitFor();
  await modeler.getByRole("button",{name:/Buffer · Vùng đệm/}).waitFor();
  assert.equal(await modeler.getByRole("button",{name:/Dissolve · Gộp vùng/}).count(),0);
  await modeler.getByRole("button",{name:/Buffer · Vùng đệm/}).click();
