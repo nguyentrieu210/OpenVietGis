@@ -32,6 +32,12 @@ on:
       - ".github/workflows/rauthy-migration-trial.yml"
       - "crates/ovg-storage/src/collaboration.rs"
       - "crates/ovg-storage/tests/notice_hub.rs"
+      - "crates/ovg-storage/src/transfers/cloud_uploads.rs"
+      - "crates/ovg-storage/src/raster.rs"
+      - "crates/ovg-storage/tests/cloud_upload_ledger_postgres.rs"
+      - "apps/api/migrations/sql/0078_cloud_upload*"
+      - "apps/api/migrations/sql/0079_cloud_upload*"
+      - "apps/api/migrations/sql/0080_raster_cloud*"
 
 permissions:
   contents: read
@@ -91,6 +97,10 @@ jobs:
           cargo test --locked -p openvietgis-api-rust --lib --features spec085-rebase-candidate editing::tests
           # SSE streams share one LISTEN connection per API process.
           cargo test --locked -p ovg-storage --test notice_hub -- --ignored --nocapture
+          # ADR-010 cloud upload ledger and raster publication: quota races, scope, idempotency,
+          # downgrade guards (each run in a rolled-back transaction on the migrated test database).
+          OVG085_TEST_MIGRATION_URL=postgres://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_test \
+            cargo test --locked -p ovg-storage --test cloud_upload_ledger_postgres -- --ignored
           for suite in spec085_migration_runner spec085_rls_inventory spec085_native_identity_schema; do
             docker compose -f infra/dev/compose.yaml exec -T postgres-test createdb -U openvietgis "$suite"
             docker compose -f infra/dev/compose.yaml exec -T postgres-test psql -v ON_ERROR_STOP=1 -U openvietgis -d "$suite" -c "CREATE EXTENSION postgis"
