@@ -364,6 +364,35 @@ fn model_vault_scenes_and_tilesets_share_one_human_guard() {
 }
 
 #[test]
+fn cloud_webp_routes_hide_behind_the_flag_then_refuse_machine_principals() {
+    // SPEC 103: Cloud routes are hidden while the flag is off and refuse machine principals,
+    // before any scope or bucket read. PNG tiles stay machine-allowed (MACHINE_ALLOWED).
+    let text = read("raster_policy.rs");
+    for (name, flag, human) in [
+        (
+            "raster_tilejson",
+            "!state.config.cloud_uploads_candidate",
+            "!auth.is_human()",
+        ),
+        (
+            "raster_tile",
+            "webp && !state.config.cloud_uploads_candidate",
+            "webp && !auth.is_human()",
+        ),
+    ] {
+        let body = body_of(&text, name);
+        let at = |token: &str| {
+            body.find(token)
+                .unwrap_or_else(|| panic!("{name} lacks {token}"))
+        };
+        assert!(
+            at(flag) < at(human) && at(human) < at("read_as("),
+            "{name}: flag, then actor, then scope"
+        );
+    }
+}
+
+#[test]
 fn field_package_creation_requires_a_human_operator() {
     let body = body_of(&read("field_offline.rs"), "create_package");
     assert!(body.contains("!auth.is_human()"));

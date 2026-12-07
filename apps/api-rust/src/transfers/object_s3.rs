@@ -170,6 +170,14 @@ fn integrity_failed() -> TransferError {
     )
 }
 
+/// Completed, but the provider proved neither every part checksum nor the composite SHA-256.
+fn unproven() -> TransferError {
+    TransferError::validation(
+        "UPLOAD_INTEGRITY_UNPROVEN",
+        "The storage provider did not prove the stored bytes match the declared parts.",
+    )
+}
+
 fn valid_bucket(bucket: &str) -> bool {
     (3..=63).contains(&bucket.len())
         && bucket
@@ -749,7 +757,9 @@ impl S3Client {
     /// The one externally mutating completion request for parts from `verify_parts`, sent
     /// with the declared checksums so the provider compares them with the stored parts, then
     /// a HEAD proving size, ETag and integrity: every part checksum listed, or the object's
-    /// composite SHA-256 equal to the one the plan implies. Any error leaves the outcome unknown.
+    /// composite SHA-256 equal to the one the plan implies. `UPLOAD_INTEGRITY_FAILED` or
+    /// `UPLOAD_INTEGRITY_UNPROVEN` mean no object or one not proven to hold the plan's bytes;
+    /// any other error leaves the outcome unknown.
     pub(crate) async fn complete_verified(
         &self,
         key: &TenantKey,
@@ -809,8 +819,11 @@ impl S3Client {
             .ok_or_else(provider_error)?;
         let (head, checksum) = self.head_checked(key).await?.ok_or_else(provider_error)?;
         let proven = listed || checksum.is_some_and(|value| composite_matches(&value, declared));
-        if head.size != total || head.etag.as_deref() != Some(completed_etag.as_str()) || !proven {
+        if head.size != total || head.etag.as_deref() != Some(completed_etag.as_str()) {
             return Err(integrity_failed());
+        }
+        if !proven {
+            return Err(unproven());
         }
         Ok(head)
     }
@@ -1618,7 +1631,7 @@ Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
                 assert!(matches!(
                     result.unwrap_err(),
                     TransferError::Coded {
-                        code: "UPLOAD_INTEGRITY_FAILED",
+                        code: "UPLOAD_INTEGRITY_UNPROVEN",
                         ..
                     }
                 ));

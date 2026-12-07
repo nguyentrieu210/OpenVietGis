@@ -134,7 +134,10 @@ async fn raster_tilejson(
     auth: ReadActor,
     Path((organization_id, project_id, layer_id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<Response, RasterHttpError> {
-    // Rust-only route: machine principals are not granted it.
+    // Hidden while Cloud is off (SPEC 103 SC-002); Rust-only, so machine principals are refused.
+    if !state.config.cloud_uploads_candidate {
+        return Err(RasterHttpError::NotFound("WebP tiles not available"));
+    }
     if !auth.is_human() {
         return Err(RasterHttpError::Domain(AppError::forbidden(
             "TileJSON requires human project access",
@@ -156,9 +159,7 @@ async fn raster_tilejson(
         .await
         .map_err(RasterHttpError::Domain)?;
     read.commit().await.map_err(RasterHttpError::Domain)?;
-    let (Some(_), Some((name, metadata)), true) =
-        (pin, layer, state.config.cloud_uploads_candidate)
-    else {
+    let (Some(_), Some((name, metadata))) = (pin, layer) else {
         return Err(RasterHttpError::NotFound("WebP tiles not available"));
     };
     let tiles = format!(
@@ -213,6 +214,15 @@ async fn raster_tile(
     if x < 0 || y < 0 || x >= limit || y >= limit {
         return Err(RasterHttpError::NotFound("Tile not found"));
     }
+    // WebP tiles read the Cloud bucket (SPEC 103): hidden while Cloud is off, human sessions only.
+    if webp && !state.config.cloud_uploads_candidate {
+        return Err(RasterHttpError::NotFound("Tile not found"));
+    }
+    if webp && !auth.is_human() {
+        return Err(RasterHttpError::Domain(AppError::forbidden(
+            "WebP tiles require human project access",
+        )));
+    }
 
     let mut read = read_as(
         &state,
@@ -228,7 +238,7 @@ async fn raster_tile(
             .await
             .map_err(RasterHttpError::Domain)?;
         read.commit().await.map_err(RasterHttpError::Domain)?;
-        match pin.filter(|_| state.config.cloud_uploads_candidate) {
+        match pin {
             Some(pin) => {
                 let client = crate::transfers::object_client().map_err(RasterHttpError::Storage)?;
                 let ids = (organization_id, project_id);
@@ -471,7 +481,9 @@ async fn delete_raster_layer(
     .await
     .map_err(RasterHttpError::Access)?;
     let actor_id = edit.actor_id();
-    let derived = raster::derived_pmtiles(&mut edit, layer_id)
+    // Being cloud-backed never changes, unlike the pin, which a publication still storing its
+    // archive may set concurrently: decide by the source so no archive outlives its layer.
+    let cloud = raster::cloud_source(&mut edit, layer_id)
         .await
         .map_err(RasterHttpError::Domain)?;
     let deleted = raster::delete_layer(&mut edit, actor_id, auth.display_name(), layer_id)
@@ -482,8 +494,8 @@ async fn delete_raster_layer(
         return Err(RasterHttpError::NotFound("Raster layer not found"));
     }
     edit.commit().await.map_err(RasterHttpError::Domain)?;
-    // The layer's derived archive goes with it; the cloud original is kept.
-    if derived.is_some() {
+    // The layer's derived archive goes with it (absent is fine); the cloud original is kept.
+    if cloud.is_some() {
         let removed = async {
             let key = derived_key((organization_id, project_id), layer_id)?;
             crate::transfers::object_client()?.delete_object(&key).await

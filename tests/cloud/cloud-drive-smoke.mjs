@@ -236,10 +236,13 @@ try {
     upload_in_own_scope: (await other.request.get(`${WEB}${own}/cloud-uploads/${large.id}`)).status(),
     publish_in_victim_scope: (await mutate(other.request, `${base}/raster/layers/from-cloud-upload`, body)).status(),
     publish_in_own_scope: (await mutate(other.request, `${own}/raster/layers/from-cloud-upload`, body)).status(),
+    webp_tile_in_victim_scope: (await other.request.get(`${WEB}${layerPath}/tiles/0/0/0.webp`)).status(),
+    tilejson_in_victim_scope: (await other.request.get(`${WEB}${layerPath}/tilejson`)).status(),
   };
   await other.close();
   // Repository convention: a foreign scope may answer 403 or 404; a foreign ID in one's own scope is 404.
-  assert.ok([403, 404].includes(foreign.upload_in_victim_scope) && [403, 404].includes(foreign.publish_in_victim_scope), JSON.stringify(foreign));
+  const victim = [foreign.upload_in_victim_scope, foreign.publish_in_victim_scope, foreign.webp_tile_in_victim_scope, foreign.tilejson_in_victim_scope];
+  assert.ok(victim.every((status) => [403, 404].includes(status)), JSON.stringify(foreign));
   assert.equal(foreign.upload_in_own_scope, 404);
   assert.equal(foreign.publish_in_own_scope, 404);
   evidence.outsider = foreign;
@@ -257,6 +260,22 @@ try {
     listing: await anonymous(new URL(`/${BUCKET}?list-type=2`, S3)),
   };
   assert.ok(Object.values(evidence.unsigned).every((status) => [401, 403].includes(status)), JSON.stringify(evidence.unsigned));
+
+  // Signed HEAD with the job-local keys (child environment only, output discarded): the pinned
+  // archive is stored, and deleting the layer removes it while the cloud original stays.
+  const stored = (objectKey) => {
+    try {
+      execFileSync("aws", ["--endpoint-url", S3.origin, "s3api", "head-object", "--bucket", BUCKET, "--key", objectKey], { stdio: "ignore",
+        env: { ...env, AWS_ACCESS_KEY_ID: keys.access_key_id, AWS_SECRET_ACCESS_KEY: keys.secret_access_key, AWS_DEFAULT_REGION: env.OPENVIETGIS_OBJECT_STORE_REGION ?? "us-east-1" } });
+      return true;
+    } catch { return false; }
+  };
+  assert.ok(stored(archive), "the pinned WebP archive is in the bucket");
+  const { token } = await (await editorRequest.get(`${WEB}/api/v1/auth/csrf`)).json();
+  const removed = await editorRequest.delete(`${WEB}${layerPath}`, { headers: { "x-openvietgis-csrf": token } });
+  evidence.delete = { status: removed.status(), archive_removed: !stored(archive), original_kept: stored(key) };
+  assert.ok(evidence.delete.status === 204 && evidence.delete.archive_removed && evidence.delete.original_kept, JSON.stringify(evidence.delete));
+  reach("layer delete removed its archive and kept the original");
   evidence.ok = true;
   console.log("PASS SPEC 103 Cloud Drive upload, publication and boundaries in a real browser");
 } catch (error) {

@@ -77,13 +77,15 @@ candidate SPEC 102 (#231) are unaffected.
     multipart completion (8 MiB parts, SHA-256 each). It then pins size and ETag in server-only
     columns (migration 0081), adds `webp` to the layer metadata, counts the bytes in the layer
     size and records `raster.layer.derive`.
-  - A failure leaves the layer with its PNG tiles and removes the unpinned object.
+  - A failure leaves the layer with its PNG tiles and removes the unpinned object. Storing and
+    pinning run in their own task, so a dropped request cannot stop them in between.
   - `tiles/{z}/{x}/{y}.webp` reads the header and root, then the tile, as two `If-Match`
-    ranges. `tilejson` (TileJSON 3.0, human sessions) lists them. Both answer 404 while Cloud is
-    off, and the catalog then omits `webp`. Deleting the layer deletes the archive and keeps the
-    original.
-  - Verification: GDAL decodes every WebP tile and matches it pixel for pixel to its PNG
-    (`crates/ovg-raster-worker/tests/pmtiles.rs`). CI then reads the archive with the reference
+    ranges. `tilejson` (TileJSON 3.0) lists them. Both are for human sessions only and answer
+    404 while Cloud is off, when the catalog also omits `webp`. PNG tiles keep their existing
+    actor policy. Deleting a cloud-backed layer deletes its archive (whether pinned or not) and
+    keeps the original.
+  - Verification: GDAL decodes every WebP tile and matches it to its PNG: alpha exactly, and
+    colour exactly wherever alpha is not 0 (`crates/ovg-raster-worker/tests/pmtiles.rs`). CI then reads the archive with the reference
     `pmtiles` 3.8.1 Python reader, pinned by hash, which must return those exact bytes at every
     z/x/y (`tests/pmtiles_reference.py`).
 - **FR-007** Positive and negative tests on real boundaries: PostGIS (quota races, cross-tenant,
@@ -123,7 +125,12 @@ its ListParts does not report part checksums. The adapter therefore:
 - after completion, accepts the object only when every part checksum was listed, or when its
   composite SHA-256 (HEAD with `x-amz-checksum-mode: ENABLED`) equals the composite of the plan.
 
-A provider that offers neither proof cannot commit an upload.
+The composite proof holds only because the provider rejects a part whose bytes do not match its
+signed SHA-256 at upload. `s3_qa` proves that for SeaweedFS 4.55, so any other provider (VNData,
+R2, bring-your-own) must pass `s3_qa` first. When the provider offers neither proof, or the
+object's size or ETag is wrong, the adapter removes the object. The session then returns to
+`uploading` with `UPLOAD_INTEGRITY_FAILED` or `UPLOAD_INTEGRITY_UNPROVEN`, and the user's abort
+releases its quota. Only an unknown provider answer leaves it `completing`.
 
 ## Acceptance gaps
 
@@ -134,3 +141,9 @@ A provider that offers neither proof cannot commit an upload.
   uses a job-local SeaweedFS.
 - WebP archives are not made for layers published before 0081 or for non-cloud layers.
 - The browser map requests `.webp` only for layers whose catalog entry carries `webp`.
+- Archive bytes count in the project raster quota, not the organization Cloud quota.
+- An incomplete derived upload survives only an API process crash, or a delete that failed
+  (logged). A bucket rule that aborts incomplete multipart uploads (ADR-010 operations) cleans
+  those up; none is configured by this candidate.
+- Cloud-off and machine-actor refusals are covered by a source-order test
+  (`spec085_machine_actor_inventory.rs`), not by an HTTP test with Cloud off.

@@ -1144,7 +1144,7 @@ async fn publish_cloud(
     edit.commit().await?;
 
     // No database transaction is open during provider reads or rendering.
-    let _permit = gate()?;
+    let permit = gate()?;
     let key = TenantKey::stored(ids.0, ids.1, &object.object_key).map_err(ComputeError::Storage)?;
     let client = crate::transfers::object_client().map_err(ComputeError::Storage)?;
     let scratch = Scratch::create()?;
@@ -1271,10 +1271,19 @@ async fn publish_cloud(
     .await?;
     edit.commit().await?;
     let layer = match archive {
-        Some(archive) if created => store_archive(&state, &auth, ids, layer, archive).await,
+        Some(archive) if created => {
+            let fallback = layer.clone();
+            // Its own task, holding the gate and the scratch: a dropped request cannot stop it
+            // between storing the archive and pinning (or removing) it.
+            tokio::spawn(async move {
+                let _held = (permit, scratch);
+                store_archive(&state, &auth, ids, layer, archive).await
+            })
+            .await
+            .unwrap_or(fallback)
+        }
         _ => layer,
     };
-    drop(scratch);
     let status = if created {
         StatusCode::CREATED
     } else {

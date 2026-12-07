@@ -330,12 +330,32 @@ pub(super) async fn complete_cloud_upload(
             return Err(error.into());
         }
     };
-    let Ok(head) = client
+    let head = match client
         .complete_verified(&key, provider, &uploaded, &completing.parts)
         .await
-    else {
-        // The completion request may have been applied: stay `completing`, never retry.
-        return Err(outcome_unknown().into());
+    {
+        Ok(head) => head,
+        Err(error) => {
+            // Known outcomes: no object, or one not proven to hold the declared bytes.
+            let known = matches!(
+                error,
+                TransferError::Coded {
+                    code: "UPLOAD_INTEGRITY_FAILED" | "UPLOAD_INTEGRITY_UNPROVEN",
+                    ..
+                }
+            );
+            if !known || client.delete_object(&key).await.is_err() {
+                // The completion request may have been applied: stay `completing`, never retry.
+                return Err(outcome_unknown().into());
+            }
+            // Removed: back to `uploading`, where the user's abort releases the quota.
+            let mut scope = reopen(&state, &auth, ids, true).await?;
+            scope
+                .cloud_upload_complete_rejected(completing.id, completing.revision)
+                .await?;
+            scope.commit().await?;
+            return Err(error.into());
+        }
     };
     let mut scope = reopen(&state, &auth, ids, true).await?;
     let committed = scope

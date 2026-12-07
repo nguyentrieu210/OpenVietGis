@@ -358,7 +358,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description QA-only candidate (SPEC 103 FR-006). One lossless WebP tile (XYZ scheme) of the layer's pinned PMTiles archive, read from the private bucket as two ETag-pinned ranges of at most 1 MiB (directory, then tile). Pixel for pixel the PNG tile of the same address. Private, no-store. */
+        /** @description QA-only candidate (SPEC 103 FR-006), human sessions only. One lossless WebP tile (XYZ scheme) of the layer's pinned PMTiles archive, read from the private bucket as two ETag-pinned ranges of at most 1 MiB (directory, then tile). The pixels of the PNG tile of the same address wherever it is not transparent. 404 while Cloud is off. Private, no-store. */
         get: operations["getRasterWebpTile"];
         put?: never;
         post?: never;
@@ -1628,6 +1628,7 @@ export interface operations {
                     "image/webp": string;
                 };
             };
+            403: components["responses"]["ErrorDetail"];
             404: components["responses"]["ErrorDetail"];
             409: components["responses"]["TransferError"];
             502: components["responses"]["TransferError"];
