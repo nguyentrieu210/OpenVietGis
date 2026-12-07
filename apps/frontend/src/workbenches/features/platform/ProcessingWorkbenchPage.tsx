@@ -119,6 +119,8 @@ export function ProcessingWorkbenchPanel({organizationId, projectId, algorithm: 
   const descriptor=algorithms.find(a=>a.id===algo);
   const validation=(()=>{if(!canWrite)return "Chưa xác minh quyền tạo tác vụ.";if(!descriptor)return "Thuật toán chưa được máy chủ cung cấp.";try{processingRequest(algo,input,overlay,distance,segments,groupField,outputName,"preview",options);return ""}catch(e){return e instanceof Error?e.message:"Tham số không hợp lệ."}})();
   const jobs=(jobsQuery.data?.items??[]).filter(j=>!filter||j.status===filter);
+  // Not gated on busy: a job started from this tab can be cancelled while its request waits.
+  const cancel=async(id:string)=>{setError(null);try{await cancelProcessingJob(apiClient,organizationId,projectId,id,await loadCsrfToken(apiClient));await qc.invalidateQueries({queryKey:["r008",organizationId,projectId]})}catch(e){setError(e instanceof Error?e.message:"Thao tác thất bại.")}};
   const mutate=async(fn:()=>Promise<unknown>)=>{if(inFlight.current)return;inFlight.current=true;setBusy(true);setError(null);try{await fn();await qc.invalidateQueries({queryKey:["r008",organizationId,projectId]})}catch(e){setError(e instanceof Error?e.message:"Thao tác thất bại.")}finally{inFlight.current=false;setBusy(false)}};
 
   async function runProcessing(): Promise<void> {
@@ -299,11 +301,11 @@ export function ProcessingWorkbenchPanel({organizationId, projectId, algorithm: 
                   <td>{j.feature_count ?? "—"}</td>
                   <td>{j.engine_version}<br/><small>EPSG:{j.output_crs}</small>{j.error_message&&<p role="alert">{j.error_message}</p>}</td>
                   <td>
-                    {j.status === "queued" && (
+                    {(j.status === "queued" || j.status === "running") && (
                       <button
                         type="button"
                         className="ovg-btn ovg-btn-secondary"
-                        disabled={busy||!canWrite||!!pending} onClick={()=>void mutate(async()=>cancelProcessingJob(apiClient,organizationId,projectId,j.id,await loadCsrfToken(apiClient)))}
+                        disabled={!canWrite} onClick={()=>void cancel(j.id)}
                       >
                         Hủy
                       </button>

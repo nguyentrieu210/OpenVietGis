@@ -25,6 +25,9 @@ on:
       - "crates/ovg-storage/tests/spec085_attribute_rebase.rs"
       - "crates/ovg-storage/tests/spec085_features_branches.rs"
       - "crates/ovg-storage/tests/common/**"
+      - "crates/ovg-storage/src/processing_jobs.rs"
+      - "crates/ovg-storage/tests/processing_job_claim.rs"
+      - "apps/api-rust/src/processing.rs"
       - "apps/api-rust/tests/spec085_rebase_http.rs"
       - ".github/workflows/rauthy-migration-trial.yml"
       - "crates/ovg-storage/src/collaboration.rs"
@@ -82,6 +85,8 @@ jobs:
           cargo test --locked -p ovg-storage --test spec085_attribute_rebase seeded -- --ignored --nocapture
           # Independent-features profile and data-branch review/merge, then the same profile over HTTP.
           cargo test --locked -p ovg-storage --test spec085_features_branches -- --ignored --nocapture
+          # Processing jobs: claim and publish in separate short transactions; cancel wins over a running claim.
+          cargo test --locked -p ovg-storage --test processing_job_claim -- --ignored --nocapture
           cargo test --locked -p openvietgis-api-rust --features spec085-rebase-candidate --test spec085_rebase_http -- --ignored --nocapture
           cargo test --locked -p openvietgis-api-rust --lib --features spec085-rebase-candidate editing::tests
           # SSE streams share one LISTEN connection per API process.
