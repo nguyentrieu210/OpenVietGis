@@ -102,7 +102,10 @@ try{
   if(await gis.isDisabled()){
    assert.equal(await gis.getAttribute("aria-disabled"),"true");
    await gis.locator("..").hover();
-   await page.getByText("Hoàn tất thao tác đang thực hiện trước khi chuyển phân hệ.",{exact:true}).waitFor();
+   // Hover shows the reason tooltip; the same reason is the entry's accessible description for keyboard users.
+   const lockReason="Hoàn tất thao tác đang thực hiện trước khi chuyển phân hệ.";
+   await page.getByText(lockReason,{exact:true}).filter({visible:true}).waitFor();
+   assert.equal(await gis.evaluate(b=>document.getElementById(b.getAttribute("aria-describedby")??"")?.textContent),lockReason);
   }else{
    await gis.click();
    await page.getByText("Hãy lưu hoặc hủy chỉnh sửa trước khi chuyển chế độ.").waitFor();
