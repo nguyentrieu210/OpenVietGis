@@ -126,9 +126,12 @@ try{
  await page.getByRole("heading",{name:"Kho bản vẽ CAD của dự án"}).waitFor();
  restricted=true;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
  await page.locator('[data-ovg-alternate-active]').waitFor({state:"detached"});
- await page.getByText("Tài khoản bị giới hạn phạm vi GIS hoặc chưa xác minh được quyền.",{exact:true}).waitFor();
+ const accessReason="Tài khoản bị giới hạn phạm vi GIS hoặc chưa xác minh được quyền.";
+ // The visible notice; each unavailable rail entry also carries this reason as its accessible description.
+ await page.getByText(accessReason,{exact:true}).filter({visible:true}).waitFor();
  assert.equal(await modes.getByRole("button",{name:/^CAD/}).getAttribute("aria-disabled"),"true");
- await peer.getByText("Tài khoản bị giới hạn phạm vi GIS hoặc chưa xác minh được quyền.",{exact:true}).waitFor();
+ assert.equal(await modes.getByRole("button",{name:/^CAD/}).evaluate(b=>document.getElementById(b.getAttribute("aria-describedby")??"")?.textContent),accessReason);
+ await peer.getByText(accessReason,{exact:true}).filter({visible:true}).waitFor();
  assert.equal(await workspaceModes(peer).getByRole("button",{name:/^CAD/}).getAttribute("aria-disabled"),"true");
  console.log("PASS project access revocation invalidates another open tab");
  restricted=false;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await peer.evaluate(()=>window.dispatchEvent(new Event("focus")));
