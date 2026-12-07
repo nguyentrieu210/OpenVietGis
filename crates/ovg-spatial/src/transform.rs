@@ -295,7 +295,9 @@ fn ecef_to_geodetic(x: f64, y: f64, z: f64) -> Coord2D {
     let p = x.hypot(y);
     let lon = y.atan2(x);
     let mut lat = z.atan2(p * (1.0 - WGS84_E2));
-    for _ in 0..8 {
+    // Exact for h = 0; a Helmert shift leaves |h| < 300 m, an error < 2e-7 rad that each step
+    // multiplies by about e² = 0.0067: after 4 steps under 1e-15 rad (6 nm).
+    for _ in 0..4 {
         let sin_lat = lat.sin();
         let n = WGS84_A / (1.0 - WGS84_E2 * sin_lat * sin_lat).sqrt();
         lat = (z + WGS84_E2 * n * sin_lat).atan2(p);
@@ -633,9 +635,9 @@ pub fn transform_national(source: u32, target: u32, point: Coord2D) -> Result<Co
     if source == target {
         return Ok(point);
     }
-    let route = ovg_core::crs::crs_route(source, target)
-        .ok_or_else(|| AppError::unsupported_transformation(source, target))?;
-    let area = route.profile.geographic_bounds;
+    let area = ovg_core::crs::crs_route_profile(source, target)
+        .ok_or_else(|| AppError::unsupported_transformation(source, target))?
+        .geographic_bounds;
     let inside = |c: Coord2D| {
         if area.contains(c.x, c.y, 0.0) {
             Ok(c)

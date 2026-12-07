@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {addProcessingRefs, maxProcessingFeatures, processingRequest, processingSignature, supportsGroupField, validProcessingDistance, validateProcessingRequest} from "./processing-form";
+import {addProcessingRefs, maxProcessingFeatures, processingRequest, processingSignature, reprojectLayerName, supportsGroupField, validProcessingDistance, validateProcessingRequest} from "./processing-form";
 
 const cap = (id: string) => ({id, enabled: true});
 
@@ -107,5 +107,16 @@ describe("GeoPackage analysis tools through the shared Web parameter table", () 
     expect(validateProcessingRequest(processingRequest("count_points_in_polygon", refs(1), [], "R", ""), gpkg("count_points_in_polygon"))).toContain("đối tượng B");
     expect(validateProcessingRequest(processingRequest("count_points_in_polygon", refs(1), refs(2, "pts"), "R", ""), gpkg("count_points_in_polygon"))).toBeNull();
     expect(validateProcessingRequest(processingRequest("centroids", refs(1), refs(1, "m"), "R", ""), gpkg("centroids"))).toContain("không nhận");
+  });
+});
+
+describe("SPEC 101 reproject layer name", () => {
+  it("keeps the name within 256 UTF-8 bytes, cut at a code point", () => {
+    expect(reprojectLayerName("Thửa đất", 5897)).toBe("Thửa đất (EPSG:5897)");
+    const long = reprojectLayerName("Thửa đất phường Phúc Xá ".repeat(20), 5897);
+    expect(new TextEncoder().encode(long).byteLength).toBeLessThanOrEqual(256);
+    expect(long.endsWith(" (EPSG:5897)")).toBe(true);
+    expect(reprojectLayerName("Phủ", 5897)).toBe("Phủ (EPSG:5897)");
+    expect(long.includes("�")).toBe(false);
   });
 });

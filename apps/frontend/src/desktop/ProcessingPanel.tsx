@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {desktop,unified,nativeProviders,type ProcessingRef,type ProcessingOp,type ProcessingCapability,type ProcessingRequest,type ProcessingResult} from "../platform/desktop";
-import {addProcessingRefs,maxProcessingFeatures,processingRequest,processingSignature,supportsGroupField,validateProcessingRequest} from "./processing-form";
+import {addProcessingRefs,maxProcessingFeatures,processingRequest,reprojectLayerName,processingSignature,supportsGroupField,validateProcessingRequest} from "./processing-form";
 import {analysisTool} from "../workbenches/features/platform/processing-request";
 import {EXCHANGE_CRS} from "../crs-display";
 
@@ -59,7 +59,7 @@ export default function ProcessingPanel({backend,revision,picked,onPreview,onCom
  // SPEC 101 FR-008: tools run in the CRS of the first A layer; the panel names its unit.
  const runCrs=(left[0]&&backend.layers?.info(left[0].layer)?.crs)||4326;
  const degrees=runCrs===4326||runCrs===4756;
- const reprojectName=reproject&&sourceInfo&&target?sourceInfo.name+" (EPSG:"+target+")":null;
+ const reprojectName=reproject&&sourceInfo&&target?reprojectLayerName(sourceInfo.name,target):null;
  const request=processingRequest(op,left,right,reprojectName??name,distance,groupField?field:"",values,reproject?whole??undefined:undefined);
  const signature=processingSignature(backend.key,revision,request);
  const signatureRef=useRef(signature);
@@ -74,6 +74,7 @@ export default function ProcessingPanel({backend,revision,picked,onPreview,onCom
   setCaps([]);
   setLeft([]);
   setRight([]);
+  setWhole(null);
   setPreview(null);
   void backendRef.current.registry().then(items=>{
    if(!current)return;

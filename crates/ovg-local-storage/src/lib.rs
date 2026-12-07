@@ -88,15 +88,20 @@ fn native_envelope(srid:u32,b:[f64;4])->Result<Option<[f64;4]>,Error>{
     let (cx,cy)=(|x:f64|x.clamp(ax0+MARGIN,ax1-MARGIN),|y:f64|y.clamp(ay0+MARGIN,ay1-MARGIN));
     let (x0,y0,x1,y1)=(cx(b[0]),cy(b[1]),cx(b[2]),cy(b[3]));
     let mut e=[f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY];
-    for i in 0..=16 {
-        let t=f64::from(i)/16.;let (x,y)=(x0+(x1-x0)*t,y0+(y1-y0)*t);
+    // An edge sample about every 0.25° (at most 16 segments): between samples an edge sags
+    // less than 7 m at 23.4°N (L²·tanφ/8N for L = 28 km), inside the pad below.
+    let n=((x1-x0).max(y1-y0)/0.25).ceil().clamp(1.,16.) as u32;
+    for i in 0..=n {
+        let t=f64::from(i)/f64::from(n);let (x,y)=(x0+(x1-x0)*t,y0+(y1-y0)*t);
         for (px,py) in [(x,y0),(x,y1),(x0,y),(x1,y)] {
             let p=ovg_spatial::transform_national(4326,srid,ovg_spatial::Coord2D::new(px,py)).map_err(|_|Error::Invalid)?;
             e=[e[0].min(p.x),e[1].min(p.y),e[2].max(p.x),e[3].max(p.y)];
         }
     }
-    // Covers MARGIN (~550 m or 0.005°) plus the sag of sampled edges.
-    let pad=if srid==4756 {0.01} else {1000.};
+    // Covers the sag of sampled edges (1 %) and float noise, plus MARGIN (~550 m or 0.005°)
+    // when the box was clamped to the route area.
+    let clamped=[x0,y0,x1,y1]!=b;
+    let pad=match (srid==4756,clamped) {(true,true)=>0.01,(true,false)=>1e-4,(false,true)=>1000.,(false,false)=>10.};
     let (px,py)=((e[2]-e[0])*0.01+pad,(e[3]-e[1])*0.01+pad);
     Ok(Some([e[0]-px,e[1]-py,e[2]+px,e[3]+py]))
 }
@@ -240,22 +245,23 @@ impl LocalStore {
         let geometry=match &m.wkb{Some(w)=>Some(pack(self.srid,&parse_geometry(self.srid,w)?.0)),None=>None};
         let payload=serde_json::to_vec(m).map_err(|_|Error::Invalid)?;
         let digest=Sha256::digest(&payload).to_vec();
-        let previous:Option<(Vec<u8>,u64)>=tx.query_row("SELECT payload_hash,revision FROM ovg_journal WHERE operation_id=?1",[m.operation_id.to_string()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        // Cached statements: this runs once per row of a batch of up to 4096.
+        let previous:Option<(Vec<u8>,u64)>=tx.prepare_cached("SELECT payload_hash,revision FROM ovg_journal WHERE operation_id=?1")?.query_row([m.operation_id.to_string()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         if let Some((old,revision))=previous{
             if old!=digest{return Err(Error::Reused);}
             return Ok(Receipt{revision,replayed:true});
         }
         let id=m.feature_id.to_string();
-        let prior:Option<(u64,bool)>=tx.query_row("SELECT revision,deleted FROM ovg_feature_revision WHERE stable_id=?1",[&id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        let prior:Option<(u64,bool)>=tx.prepare_cached("SELECT revision,deleted FROM ovg_feature_revision WHERE stable_id=?1")?.query_row([&id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         let current=prior.map_or(0,|x|x.0);
         if current!=m.expected_revision || (geometry.is_none() && prior.is_none_or(|x|x.1)){return Err(Error::Conflict);}
         let rev=current+1;
         if let Some(geometry)=geometry{
-            tx.execute("INSERT INTO features(stable_id,revision,geom,attributes) VALUES(?1,?2,?3,?4) ON CONFLICT(stable_id) DO UPDATE SET revision=excluded.revision,geom=excluded.geom,attributes=excluded.attributes",params![id,rev,geometry,attrs])?;
-        }else{tx.execute("DELETE FROM features WHERE stable_id=?1",[&id])?;}
-        tx.execute("INSERT INTO ovg_feature_revision(stable_id,revision,deleted) VALUES(?1,?2,?3) ON CONFLICT(stable_id) DO UPDATE SET revision=excluded.revision,deleted=excluded.deleted",params![id,rev,m.wkb.is_none()])?;
-        tx.execute("INSERT INTO ovg_journal(operation_id,stable_id,payload_hash,revision,payload) VALUES(?1,?2,?3,?4,?5)",params![m.operation_id.to_string(),id,digest,rev,payload])?;
-        tx.execute("UPDATE gpkg_contents SET last_change=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE table_name='features'",[])?;
+            tx.prepare_cached("INSERT INTO features(stable_id,revision,geom,attributes) VALUES(?1,?2,?3,?4) ON CONFLICT(stable_id) DO UPDATE SET revision=excluded.revision,geom=excluded.geom,attributes=excluded.attributes")?.execute(params![id,rev,geometry,attrs])?;
+        }else{tx.prepare_cached("DELETE FROM features WHERE stable_id=?1")?.execute([&id])?;}
+        tx.prepare_cached("INSERT INTO ovg_feature_revision(stable_id,revision,deleted) VALUES(?1,?2,?3) ON CONFLICT(stable_id) DO UPDATE SET revision=excluded.revision,deleted=excluded.deleted")?.execute(params![id,rev,m.wkb.is_none()])?;
+        tx.prepare_cached("INSERT INTO ovg_journal(operation_id,stable_id,payload_hash,revision,payload) VALUES(?1,?2,?3,?4,?5)")?.execute(params![m.operation_id.to_string(),id,digest,rev,payload])?;
+        tx.prepare_cached("UPDATE gpkg_contents SET last_change=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE table_name='features'")?.execute([])?;
         Ok(Receipt{revision:rev,replayed:false})
     }
     /// WGS 84 bbox in, WGS 84 geometries out, whatever the store CRS.
@@ -268,19 +274,35 @@ impl LocalStore {
         if !bbox.iter().all(|n|n.is_finite())||minx>maxx||miny>maxy||after_fid<0||limit==0||limit>4096{return Err(Error::Invalid);}
         let Some([nminx,nminy,nmaxx,nmaxy])=native_envelope(self.srid,bbox)? else{return Ok(Vec::new())};
         let mut stmt=db.prepare("SELECT f.fid,f.stable_id,f.revision,f.geom,f.attributes FROM rtree_features_geom r JOIN features f ON f.fid=r.id WHERE r.maxx>=?1 AND r.minx<=?2 AND r.maxy>=?3 AND r.miny<=?4 AND f.fid>?5 AND ST_MaxX(f.geom)>=?1 AND ST_MinX(f.geom)<=?2 AND ST_MaxY(f.geom)>=?3 AND ST_MinY(f.geom)<=?4 ORDER BY f.fid LIMIT ?6")?;
-        let mut rows=stmt.query(params![nminx,nmaxx,nminy,nmaxy,after_fid,limit])?;
-        let mut out=Vec::new();let mut bytes=0usize;
-        while let Some(row)=rows.next()?{
-            let blob:Vec<u8>=row.get(3)?;let attr:String=row.get(4)?;
-            if bytes+blob.len()+attr.len()>4*1024*1024 {if out.is_empty(){return Err(Error::Limit);}break;}
-            let (wkb,b)=if self.srid==4326{let wkb=unpack(4326,&blob)?.to_vec();let b=parse_geometry(4326,&wkb)?.1;(wkb,b)}
-                else{let wkb=to_wgs84(self.srid,unpack(self.srid,&blob)?)?;let b=wkb_bbox(&wkb)?;(wkb,b)};
-            // SQLite RTree outward float rounding may return false positives.
-            if b.max_x<minx||b.min_x>maxx||b.max_y<miny||b.min_y>maxy{continue;}
-            bytes+=blob.len()+attr.len();
-            out.push((row.get(0)?,Feature{feature_id:Uuid::parse_str(&row.get::<_,String>(1)?).map_err(|_|Error::Invalid)?,revision:row.get(2)?,wkb,attributes:serde_json::from_str(&attr).map_err(|_|Error::Invalid)?}));
+        let mut out=Vec::new();let mut bytes=0usize;let mut cursor=after_fid;
+        // The index box is wider than the request (RTree float rounding; the native envelope of
+        // another CRS). Read on in fid order, in SQL chunks of at least 512 rows, until `limit`
+        // rows pass the exact WGS 84 test: a one-row probe never misses a later feature, and a
+        // page is short only at the end or at the 4 MiB bound, which counts passing rows only.
+        let chunk=limit.max(512);
+        loop{
+            let mut rows=stmt.query(params![nminx,nmaxx,nminy,nmaxy,cursor,chunk])?;let mut seen=0u32;
+            while let Some(row)=rows.next()?{
+                seen+=1;cursor=row.get(0)?;
+                let blob:Vec<u8>=row.get(3)?;
+                let (wkb,b)=if self.srid==4326{let wkb=unpack(4326,&blob)?.to_vec();let b=parse_geometry(4326,&wkb)?.1;(wkb,b)}
+                    else{
+                        // One parse per row: the WGS 84 image's checks and bbox come from the same geometry.
+                        let limits=ValidationLimits::default();
+                        let native=parse_xy_wkb(unpack(self.srid,&blob)?,&limits).map_err(|_|Error::Invalid)?.geometry;
+                        let image=ovg_mobile_engine::crs::transform_geometry(&native,self.srid,4326).map_err(|_|Error::Invalid)?;
+                        let b=validate_geometry(&image,&limits).map_err(|_|Error::Invalid)?.bbox;
+                        (encode_wkb(&image,None).map_err(|_|Error::Invalid)?,b)
+                    };
+                if b.max_x<minx||b.min_x>maxx||b.max_y<miny||b.min_y>maxy{continue;}
+                let attr:String=row.get(4)?;
+                if bytes+blob.len()+attr.len()>4*1024*1024 {if out.is_empty(){return Err(Error::Limit);}return Ok(out);}
+                bytes+=blob.len()+attr.len();
+                out.push((cursor,Feature{feature_id:Uuid::parse_str(&row.get::<_,String>(1)?).map_err(|_|Error::Invalid)?,revision:row.get(2)?,wkb,attributes:serde_json::from_str(&attr).map_err(|_|Error::Invalid)?}));
+                if out.len()==limit as usize{return Ok(out);}
+            }
+            if seen<chunk{return Ok(out);}
         }
-        Ok(out)
     }
     /// Whole-layer page in fid order, geometry in the store CRS, for streaming copies
     /// such as Reproject (SPEC 101 FR-009).
