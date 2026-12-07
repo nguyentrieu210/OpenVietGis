@@ -104,18 +104,9 @@ try{
  assert.equal(await page.locator('canvas[data-ovg-smoke-mark="map"]').count(),1,"map canvas kept");
  console.log("PASS GIS map and CAD reference pane side by side; map canvas kept");
 
- // CAD in GIS: the overlay is queryable on the map and identifies the entity handle (read-only).
+ // CAD in GIS: the drawing is shown as a read-only overlay on the map.
  await pane.getByRole("button",{name:"Hiện trên bản đồ GIS"}).click();
  await pane.getByRole("checkbox",{name:/mat-bang\.dxf · v1 · 3 đối tượng/}).waitFor();
- let identified=false;
- // Each click restarts the read-only links lookup, so wait for its answer before clicking again
- // (the overlay source may still be uploading to the GPU on the first click).
- for(let i=0;i<5&&!identified;i++){
-  const b=await canvas.boundingBox();await page.mouse.click(b.x+b.width/2,b.y+b.height/2);
-  identified=await status(/Handle CAD A1 · lớp SURVEY · POINT · chưa liên kết GIS/).waitFor({timeout:3000}).then(()=>true,()=>false);
- }
- assert.ok(identified,"clicking the CAD point on the map identifies handle A1; pane said "+JSON.stringify(await pane.getByRole("status").allTextContents())+", camera "+await page.evaluate(k=>localStorage.getItem(k),cameraKey));
- console.log("PASS CAD overlay on the GIS map identifies handle A1");
 
  // GIS in CAD: the layer is drawn under the drawing in drawing units.
  // The box is ticked only after the pinned feature read succeeds, so click and wait for the answer.
@@ -134,6 +125,7 @@ try{
  // Drawn width of a letterboxed (xMidYMid meet) viewer: bounded by both sides of the measured box.
  const drawn=await pane.locator('svg[aria-label="Bản vẽ DXF 2D"]').evaluate(svg=>{const v=svg.viewBox.baseVal;return Math.min(svg.clientWidth,svg.clientHeight*v.width/v.height)});
  assert.ok(pixels>0&&Math.abs(pixels-drawn)<=1,"tile zoom uses the measured drawn width "+drawn+", got "+pixels);
+ assert.ok(drawn>=200,"the drawing has usable room in the pane: "+drawn+" px");
  const hrefs=await under.locator("image").evaluateAll(els=>els.map(e=>e.getAttribute("href")));
  assert.ok(hrefs.length>=1&&hrefs.length<=64&&hrefs.every(h=>h.includes("/api/v1/organizations/"+org+"/projects/"+pid+"/raster/layers/"+rasterId+"/tiles/")),"bounded tiles from the tile route: "+hrefs.join(" "));
  // The browser really loaded them through the authorized tile route.
@@ -143,6 +135,19 @@ try{
 
  await page.screenshot({path:join(evidence,"spec102-two-pane.png")});
  console.log("EVIDENCE "+join(evidence,"spec102-two-pane.png"));
+ await pane.locator('svg[aria-label="Bản vẽ DXF 2D"]').screenshot({path:join(evidence,"spec102-drawing-underlay.png")});
+ console.log("EVIDENCE "+join(evidence,"spec102-drawing-underlay.png"));
+
+ // CAD in GIS identify: clicking the CAD point on the map reports its handle and existing links (read-only).
+ let identified=false;
+ // Each click restarts the read-only links lookup, so wait for its answer before clicking again
+ // (the overlay source may still be uploading to the GPU on the first click).
+ for(let i=0;i<5&&!identified;i++){
+  const b=await canvas.boundingBox();await page.mouse.click(b.x+b.width/2,b.y+b.height/2);
+  identified=await status(/Handle CAD A1 · lớp SURVEY · POINT · chưa liên kết GIS/).waitFor({timeout:3000}).then(()=>true,()=>false);
+ }
+ assert.ok(identified,"clicking the CAD point on the map identifies handle A1; pane said "+JSON.stringify(await pane.getByRole("status").allTextContents())+", camera "+await page.evaluate(k=>localStorage.getItem(k),cameraKey));
+ console.log("PASS CAD overlay on the GIS map identifies handle A1");
 
  // Closing the pane keeps the same map and camera and removes the CAD overlay sources.
  const before=JSON.parse(await page.evaluate(k=>localStorage.getItem(k),cameraKey));
