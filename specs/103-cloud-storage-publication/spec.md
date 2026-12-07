@@ -56,8 +56,11 @@ candidate SPEC 102 (#231) are unaffected.
   pinned ranges and hashed (SHA-256) before rendering.
 - **FR-004** Larger objects are published without a whole copy: the worker opens the object through
   a range broker served by the API (requirement 5–6) and renders the finest internal overview level
-  whose size is within the existing 20,000,000-pixel worker limit. A GeoTIFF without such a level is
-  refused with a typed error. The layer records the published level and the source size.
+  whose Float32 grid keeps the existing 64 MiB COG limit even when incompressible (≤ 12,582,912
+  pixels for a band, ≤ 4,194,304 for RGB; never above the existing 20,000,000-pixel limit). A
+  GeoTIFF without such a level is refused with a typed error. The layer records the published level
+  and the source size (`source_raster`); its SHA-256 is not computed because the object is not read
+  whole, so the pin is the size and ETag verified at completion.
 - **FR-005** Cloud-backed layers answer whole-file reads with `RASTER_SOURCE_RANGE_ONLY` (409) and
   serve only single pinned ranges of at most 1 MiB.
 - **FR-006** WebP XYZ tiles with TileJSON, packaged as PMTiles v3 in the private bucket and delivered
@@ -74,7 +77,7 @@ candidate SPEC 102 (#231) are unaffected.
 | Small publication (FR-003) | object ≤ 64 MiB; provider reads share 120 s; worker store limits below |
 | Large publication (FR-004) | logical object ≤ 64 GiB; ≤ 256 MiB read in ≤ 4096 brokered ranges; 240 s wall time for reads and rendering |
 | Worker | 1 GiB address space, 55 s CPU (store), 256 MiB output files, one GDAL thread, 32 MiB block cache, no network |
-| Selected level | ≤ 20,000,000 pixels, 1–16 bands (existing limit, not raised) |
+| Selected level (FR-004) | ≤ 12,582,912 pixels (band) or 4,194,304 (RGB), 1–16 bands; the existing 20,000,000-pixel limit is not raised |
 | Tile pyramid | ≤ 1024 tiles, ≤ 128 MiB with the COG |
 | Concurrency | one publication rendering at a time per API process |
 

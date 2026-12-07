@@ -98,8 +98,9 @@ export function sessionLabel(upload: CloudUpload, nowMs: number): string {
   }
 }
 
-/** Server publication limit for this candidate: a committed GeoTIFF of at most 64 MiB. */
-export const CLOUD_PUBLISH_MAX_BYTES = 64 * 1024 * 1024;
+/** Server publication limit for this candidate (SPEC 103): a committed GeoTIFF of at most 64 GiB.
+ * Above 64 MiB the server renders its finest internal overview within the pixel budget. */
+export const CLOUD_PUBLISH_MAX_BYTES = 64 * 1024 * 1024 * 1024;
 
 /** A committed GeoTIFF the server can render as a project raster layer. */
 export function publishable(upload: CloudUpload): boolean {
@@ -119,9 +120,10 @@ export function publishFailure(failed: unknown): string {
     case 403: return "Bạn chưa có quyền chỉnh sửa raster của dự án này.";
     case 404: return "Chưa bật đăng lớp từ Cloud, hoặc không tìm thấy tệp đã lưu của bạn.";
     case 409: return "Tệp trên Cloud đã thay đổi hoặc không còn đúng phiên bản đã lưu; không đăng.";
-    case 413: return "Chỉ đăng được GeoTIFF tối đa 64 MiB, hoặc dự án đã hết hạn mức raster.";
+    case 413: return "Tệp vượt giới hạn đăng (GeoTIFF tối đa 64 GiB; tệp lớn cần overview nội bộ dạng COG), hoặc dự án đã hết hạn mức raster.";
     case 422: return "Tệp không phải GeoTIFF hợp lệ có hệ tọa độ EPSG, hoặc không có đủ băng cho cách hiển thị đã chọn.";
     case 429: return "Bộ xử lý raster đang bận; thử lại sau ít phút.";
+    case 504: return "Cloud hoặc bộ xử lý raster quá thời gian cho phép; thử lại sau. Tệp chỉ được đăng một lần.";
     default: return "Chưa xác nhận được kết quả đăng. Thử lại an toàn: tệp chỉ được đăng một lần.";
   }
 }
@@ -206,7 +208,7 @@ function ServerSessions({client, org, pid, canAct, busy, refresh, onResume, onAb
   const now = Date.now();
   return <section aria-label="Phiên tải lên của bạn">
     <h4>Phiên tải lên của bạn trong dự án</h4>
-    <p><small>Từ sổ ghi của máy chủ, chỉ phiên do bạn tạo. Tệp đã lưu chỉ thành lớp bản đồ khi bạn đăng nó (GeoTIFF tối đa 64 MiB); tệp gốc vẫn giữ nguyên. Chưa hỗ trợ tải xuống hay xóa.</small></p>
+    <p><small>Từ sổ ghi của máy chủ, chỉ phiên do bạn tạo. Tệp đã lưu chỉ thành lớp bản đồ khi bạn đăng nó (GeoTIFF tối đa 64 GiB; trên 64 MiB thì hiển thị từ overview nội bộ trong giới hạn điểm ảnh); tệp gốc vẫn giữ nguyên. Chưa hỗ trợ tải xuống hay xóa.</small></p>
     <Space wrap>
       <Button loading={loading} onClick={() => void load([])}>{items ? "Làm mới" : "Tải danh sách"}</Button>
       {cursors.length > 0 && <Button disabled={loading} onClick={() => void load([])}>Trang đầu</Button>}

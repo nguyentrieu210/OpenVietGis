@@ -20,7 +20,7 @@ use std::ffi::OsStr;
 use std::path::{Path as FsPath, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Semaphore, SemaphorePermit};
 use uuid::Uuid;
 
@@ -42,6 +42,13 @@ const MAX_PARAMS: usize = 12 * MIB;
 static GATE: Semaphore = Semaphore::const_new(1);
 /// Provider reads for one publication (at most 64 MiB, about 0.5 MiB/s minimum).
 const STAGE_SECONDS: u64 = 120;
+/// Budget of one brokered publication of a larger cloud GeoTIFF (SPEC 103 FR-004): bytes and
+/// ranges read for the worker, and the wall time of reads and rendering together.
+const BROKER_BYTES: u64 = 256 * MIB as u64;
+const BROKER_REQUESTS: u32 = 4096;
+const BROKER_SECONDS: u64 = 240;
+/// Largest logical object the broker opens (BigTIFF); reads stay within the budget above.
+const MAX_BROKERED_OBJECT: u64 = 64 << 30;
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
@@ -173,6 +180,16 @@ async fn native_worker_with_timeout(
     seconds: u64,
     output_limit: usize,
 ) -> Result<Value> {
+    run_worker(
+        worker_command(scratch, args)?,
+        scratch,
+        seconds,
+        output_limit,
+    )
+    .await
+}
+
+fn worker_command(scratch: &Scratch, args: &[&OsStr]) -> Result<tokio::process::Command> {
     let worker = std::env::current_exe()
         .map_err(|_| invalid("Raster worker unavailable"))?
         .with_file_name(format!("ovg-raster-worker{}", std::env::consts::EXE_SUFFIX));
@@ -196,7 +213,99 @@ async fn native_worker_with_timeout(
             cmd.env(key, value);
         }
     }
-    run_worker(cmd, scratch, seconds, output_limit).await
+    Ok(cmd)
+}
+
+fn worker_lost() -> ComputeError {
+    invalid("Raster worker unavailable or resource limit exceeded")
+}
+
+/// Run `--store-brokered`. The worker has no network or credentials: it asks for ranges of
+/// the pinned object on stdout, and each is read with `If-Match` and answered on its stdin.
+async fn brokered_worker(
+    scratch: &Scratch,
+    reader: &CommittedObjectReader,
+    args: &[&OsStr],
+    output_limit: usize,
+) -> Result<Value> {
+    let mut cmd = worker_command(scratch, args)?;
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn().map_err(|_| worker_lost())?;
+    let (Some(mut input), Some(mut output)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err(worker_lost());
+    };
+    let work = async {
+        serve_ranges(&mut output, &mut input, reader).await?;
+        let mut bytes = Vec::new();
+        (&mut output)
+            .take(output_limit as u64 + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|_| worker_lost())?;
+        if bytes.len() > output_limit {
+            return Err(worker_lost());
+        }
+        let status = child.wait().await.map_err(|_| worker_lost())?;
+        worker_output(status, &bytes, scratch)
+    };
+    // Dropping the future on timeout drops the child, which kills it.
+    tokio::time::timeout(Duration::from_secs(BROKER_SECONDS), work)
+        .await
+        .map_err(|_| {
+            detail(
+                StatusCode::GATEWAY_TIMEOUT,
+                "Publishing this GeoTIFF exceeded its time budget; retry later",
+            )
+        })?
+}
+
+/// Answer the worker's `R` frames (u64 LE offset, u32 LE length) until its final `J` frame,
+/// within the byte and request budget. The reader bounds each range to 1 MiB of the object.
+async fn serve_ranges<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    worker: &mut R,
+    input: &mut W,
+    reader: &CommittedObjectReader,
+) -> Result<()> {
+    let (mut fetched, mut requests) = (0u64, 0u32);
+    loop {
+        let mut tag = [0u8; 1];
+        worker
+            .read_exact(&mut tag)
+            .await
+            .map_err(|_| worker_lost())?;
+        match tag[0] {
+            b'J' => return Ok(()),
+            b'R' => {}
+            _ => return Err(invalid("Invalid raster worker request")),
+        }
+        let mut frame = [0u8; 12];
+        worker
+            .read_exact(&mut frame)
+            .await
+            .map_err(|_| worker_lost())?;
+        let offset = u64::from_le_bytes(frame[..8].try_into().expect("eight bytes"));
+        let length = u32::from_le_bytes(frame[8..].try_into().expect("four bytes"));
+        requests += 1;
+        fetched += u64::from(length);
+        if requests > BROKER_REQUESTS || fetched > BROKER_BYTES {
+            return Err(too_large(
+                "Publishing this GeoTIFF would read more than its budget; use a COG with internal overviews",
+            ));
+        }
+        let chunk = reader
+            .read(offset, length)
+            .await
+            .map_err(ComputeError::Storage)?;
+        input
+            .write_all(&length.to_le_bytes())
+            .await
+            .map_err(|_| worker_lost())?;
+        input.write_all(&chunk).await.map_err(|_| worker_lost())?;
+        input.flush().await.map_err(|_| worker_lost())?;
+    }
 }
 
 async fn run_worker(
@@ -231,8 +340,16 @@ async fn run_worker(
     .await
     .map_err(|_| invalid("Raster worker unavailable or resource limit exceeded"))?
     .map_err(|_| invalid("Raster worker unavailable or resource limit exceeded"))?;
+    worker_output(status, &bytes, scratch)
+}
+
+fn worker_output(
+    status: std::process::ExitStatus,
+    bytes: &[u8],
+    scratch: &Scratch,
+) -> Result<Value> {
     let value: Value =
-        serde_json::from_slice(&bytes).map_err(|_| invalid("Unable to process this GeoTIFF"))?;
+        serde_json::from_slice(bytes).map_err(|_| invalid("Unable to process this GeoTIFF"))?;
     if !status.success() || value.get("error").is_some() {
         let message = value
             .get("error")
@@ -950,7 +1067,6 @@ async fn stage_cloud_object(
     reader: &CommittedObjectReader,
 ) -> Result<(PathBuf, String)> {
     use sha2::{Digest, Sha256};
-    use tokio::io::AsyncWriteExt;
     let path = scratch.path("source.tif");
     let unavailable = |_| invalid("Raster workspace unavailable");
     let mut file = tokio::fs::OpenOptions::new()
@@ -1019,9 +1135,9 @@ async fn publish_cloud(
     }
     let bytes = u64::try_from(object.bytes)
         .map_err(|_| ComputeError::Domain(AppError::internal("invalid cloud object size")))?;
-    if bytes > MAX_INPUT as u64 {
+    if bytes > MAX_BROKERED_OBJECT {
         return Err(too_large(
-            "Cloud objects up to 64 MiB can be published as raster layers",
+            "Cloud GeoTIFFs up to 64 GiB can be published as raster layers",
         ));
     }
     check_quota(&mut edit, 0).await?;
@@ -1032,20 +1148,12 @@ async fn publish_cloud(
     let key = TenantKey::stored(ids.0, ids.1, &object.object_key).map_err(ComputeError::Storage)?;
     let client = crate::transfers::object_client().map_err(ComputeError::Storage)?;
     let scratch = Scratch::create()?;
-    // One overall limit, so a slow provider cannot hold the single raster gate for long.
-    let (source, sha256) = tokio::time::timeout(Duration::from_secs(STAGE_SECONDS), async {
-        let reader = CommittedObjectReader::open(client, key, bytes, &object.etag)
-            .await
-            .map_err(ComputeError::Storage)?;
-        stage_cloud_object(&scratch, &reader).await
-    })
-    .await
-    .map_err(|_| {
+    let stalled = |_| {
         detail(
             StatusCode::GATEWAY_TIMEOUT,
             "Cloud storage did not return the object in time; retry later",
         )
-    })??;
+    };
     let config = scratch.path("config.json");
     tokio::fs::write(
         &config,
@@ -1057,22 +1165,58 @@ async fn publish_cloud(
     )
     .await
     .map_err(|_| invalid("Raster workspace unavailable"))?;
-    let mut metadata = native_worker_with_timeout(
-        &scratch,
-        &[
+    let (a, b) = (a.to_string(), b.to_string());
+    let (mut metadata, sha256) = if bytes <= MAX_INPUT as u64 {
+        // One overall limit, so a slow provider cannot hold the single raster gate for long.
+        let (source, sha256) = tokio::time::timeout(Duration::from_secs(STAGE_SECONDS), async {
+            let reader = CommittedObjectReader::open(client, key, bytes, &object.etag)
+                .await
+                .map_err(ComputeError::Storage)?;
+            stage_cloud_object(&scratch, &reader).await
+        })
+        .await
+        .map_err(stalled)??;
+        let args = [
             OsStr::new("--store"),
             source.as_os_str(),
             OsStr::new("-"),
             OsStr::new(method),
-            OsStr::new(&a.to_string()),
-            OsStr::new(&b.to_string()),
+            OsStr::new(&a),
+            OsStr::new(&b),
             scratch.0.as_os_str(),
             config.as_os_str(),
-        ],
-        65,
-        4 * MIB,
-    )
-    .await?;
+        ];
+        let metadata = native_worker_with_timeout(&scratch, &args, 65, 4 * MIB).await?;
+        (metadata, Some(sha256))
+    } else {
+        // Larger objects are never copied: the worker reads its finest overview level within
+        // the pixel limit through bounded, pinned ranges (SPEC 103 FR-004).
+        let reader = tokio::time::timeout(
+            Duration::from_secs(STAGE_SECONDS),
+            CommittedObjectReader::open(client, key, bytes, &object.etag),
+        )
+        .await
+        .map_err(stalled)?
+        .map_err(ComputeError::Storage)?;
+        let magic = reader.read(0, 4).await.map_err(ComputeError::Storage)?;
+        let magic = magic.get(..4).and_then(|v| v.try_into().ok());
+        if !magic.is_some_and(valid_geotiff_magic) {
+            return Err(invalid("Only GeoTIFF objects can be published as rasters"));
+        }
+        let size = bytes.to_string();
+        let args = [
+            OsStr::new("--store-brokered"),
+            OsStr::new(&size),
+            OsStr::new("-"),
+            OsStr::new(method),
+            OsStr::new(&a),
+            OsStr::new(&b),
+            scratch.0.as_os_str(),
+            config.as_os_str(),
+        ];
+        let metadata = brokered_worker(&scratch, &reader, &args, 4 * MIB).await?;
+        (metadata, None)
+    };
     let manifest = metadata
         .as_object_mut()
         .and_then(|m| m.remove("tiles"))
@@ -1391,6 +1535,85 @@ mod tests {
         };
         let scratch = Scratch::create().ok().unwrap();
         assert!(stage_cloud_object(&scratch, &reader).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn brokered_worker_ranges_are_pinned_exact_and_budgeted() {
+        use crate::transfers::object_s3::tests::{fixture, key, Scripted};
+        let object = "II*\u{0}0123456789";
+        let size = object.len();
+        let pinned = |extra: (&'static str, String)| vec![("etag", "\"v1\"".to_owned()), extra];
+        let head = || -> Scripted {
+            Some((
+                200,
+                pinned(("content-length", size.to_string())),
+                String::new(),
+            ))
+        };
+        let range = |start: usize, end: usize| -> Scripted {
+            let answer = format!("bytes {start}-{end}/{size}");
+            Some((
+                206,
+                pinned(("content-range", answer)),
+                object[start..=end].to_owned(),
+            ))
+        };
+        let frame = |offset: u64, length: u32| {
+            let mut frame = vec![b'R'];
+            frame.extend(offset.to_le_bytes());
+            frame.extend(length.to_le_bytes());
+            frame
+        };
+        // The worker's frames go in one end of a pipe; the API answers on the other.
+        async fn serve(
+            reader: &CommittedObjectReader,
+            frames: Vec<u8>,
+        ) -> (Result<()>, tokio::io::DuplexStream) {
+            let (mut worker, api) = tokio::io::duplex(1 << 16);
+            worker.write_all(&frames).await.unwrap();
+            let (mut from_worker, mut to_worker) = tokio::io::split(api);
+            let served = serve_ranges(&mut from_worker, &mut to_worker, reader).await;
+            (served, worker)
+        }
+        let open = |client| CommittedObjectReader::open(client, key(), size as u64, "\"v1\"");
+
+        let (client, seen) = fixture(vec![head(), range(0, 3), range(10, 13)]).await;
+        let Ok(reader) = open(client).await else {
+            panic!("the verified version opens");
+        };
+        let frames = [frame(0, 4), frame(10, 4), b"J{}".to_vec()].concat();
+        let (served, mut worker) = serve(&reader, frames).await;
+        assert!(served.is_ok());
+        let mut answers = [0u8; 16];
+        worker.read_exact(&mut answers).await.unwrap();
+        let four = 4u32.to_le_bytes();
+        assert_eq!(
+            answers.as_slice(),
+            [&four[..], b"II*\0", &four, b"6789"].concat()
+        );
+        {
+            let seen = seen.lock().unwrap();
+            let ranges: Vec<_> = seen[1..].iter().map(|s| s.header("range")).collect();
+            assert_eq!(ranges, [Some("bytes=0-3"), Some("bytes=10-13")]);
+            assert!(seen[1..]
+                .iter()
+                .all(|s| s.header("if-match") == Some("\"v1\"")));
+        }
+
+        // Over the byte budget, past the object or not a frame: refused before any read.
+        for frames in [
+            frame(0, (BROKER_BYTES + 1) as u32),
+            frame(size as u64 - 2, 4),
+            b"X".to_vec(),
+        ] {
+            let (client, seen) = fixture(vec![head()]).await;
+            let Ok(reader) = open(client).await else {
+                panic!("the verified version opens");
+            };
+            let (served, _) = serve(&reader, frames).await;
+            assert!(served.is_err());
+            assert_eq!(seen.lock().unwrap().len(), 1, "only the version check");
+        }
     }
 
     #[test]

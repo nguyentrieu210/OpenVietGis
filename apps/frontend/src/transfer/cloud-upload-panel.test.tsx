@@ -49,7 +49,8 @@ describe("Cloud Drive publication to a map layer", () => {
   it("explains refusals and treats an unknown result as safe to retry", () => {
     const failed = (status: number) => new TransferApiError(status, new Response(null, {status}), "X", "x");
     expect(publishFailure(failed(409))).toMatch(/thay đổi/);
-    expect(publishFailure(failed(413))).toMatch(/64 MiB/);
+    expect(publishFailure(failed(413))).toMatch(/64 GiB/);
+    expect(publishFailure(failed(504))).toMatch(/một lần/);
     expect(publishFailure(new TypeError("offline"))).toMatch(/Thử lại an toàn/);
   });
 });

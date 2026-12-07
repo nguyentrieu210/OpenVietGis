@@ -326,7 +326,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description QA-only candidate (ADR-010), off unless both cloud candidate flags are on. A project editor publishes their own committed GeoTIFF upload (at most 64 MiB) as a project raster layer. The server checks the stored object still has the size and ETag verified at completion, reads it in bounded ETag-pinned ranges, renders the existing raster tile pyramid with the native worker and stores a reference pinned to that version; the original object stays unchanged in cloud storage and no copy is kept. Idempotent per upload: a repeat returns the existing layer with 200. */
+        /** @description QA-only candidate (ADR-010), off unless both cloud candidate flags are on. A project editor publishes their own committed GeoTIFF upload (at most 64 GiB) as a project raster layer. The server checks the stored object still has the size and ETag verified at completion, reads it in bounded ETag-pinned ranges, renders the existing raster tile pyramid with the native worker and stores a reference pinned to that version; the original object stays unchanged in cloud storage and no copy is kept. Objects up to 64 MiB are rendered at full resolution. Larger objects are rendered from their finest internal overview within the worker pixel budget (SPEC 103: at most 256 MiB read in 4096 ranges and 240 s); without such an overview the request is refused with 422, and one that would read more than that budget with 413. Idempotent per upload: a repeat returns the existing layer with 200. */
         post: operations["publishCloudUploadRaster"];
         delete?: never;
         options?: never;
