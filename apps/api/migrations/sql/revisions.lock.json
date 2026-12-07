@@ -362,8 +362,8 @@
       "down_sha256": "371e71d4ed0e45411a66f24361fc287809d51de6dbb96de0c6bd854eb4c4a8d9"
     },
     "0081_raster_derived_pmtiles": {
-      "up_sha256": "dade619651f1bd214a6a886b1d49b5a40d9290ecacc483431785c75be84c615c",
-      "down_sha256": "2ffc99c87a679746aa11dc0305f226bbc8d5af38919508e7a8abd770414f72e6"
+      "up_sha256": "478eb30f52a80421193182973ec8fdd31b2b9c584b7da3d6ca6232f77addbfad",
+      "down_sha256": "d8c7d6fc652caa4ceed515d52fce024e5e5d7c54cfe6da4968440810043042e4"
     }
   }
 }

@@ -12,6 +12,9 @@ BEGIN
 END
 $$;
 
+REVOKE UPDATE (derived_pmtiles_bytes, derived_pmtiles_etag, byte_size, metadata)
+    ON raster.layers FROM openvietgis_runtime;
+
 ALTER TABLE raster.layers
         DROP CONSTRAINT ck_raster_layer_derived_pmtiles,
         DROP COLUMN derived_pmtiles_bytes,

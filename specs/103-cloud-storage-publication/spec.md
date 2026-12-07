@@ -76,7 +76,8 @@ candidate SPEC 102 (#231) are unaffected.
     `orgs/{org}/projects/{project}/artifacts/{layer}/v1/tiles.pmtiles` with the verified
     multipart completion (8 MiB parts, SHA-256 each). It then pins size and ETag in server-only
     columns (migration 0081), adds `webp` to the layer metadata, counts the bytes in the layer
-    size and records `raster.layer.derive`.
+    size and records `raster.layer.derive`. 0081 grants the runtime `UPDATE` on exactly those
+    four columns, within the existing row policy; every other column stays insert-only.
   - A failure leaves the layer with its PNG tiles and removes the unpinned object. Storing and
     pinning run in their own task, so a dropped request cannot stop them in between.
   - `tiles/{z}/{x}/{y}.webp` reads the header and root, then the tile, as two `If-Match`

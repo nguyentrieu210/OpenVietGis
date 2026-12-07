@@ -145,10 +145,12 @@ jobs:
           printf '{"identities":[{"name":"ovg_qa","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","List","Tagging","Write"]}]}' \
             "$access" "$secret" > "$qa/s3.json"
           chmod 0644 "$qa/s3.json"
+          # tmpfs holds only written bytes. 32 slots of 1 GiB leave room for the S3 QA objects, the
+          # smoke's COG above 64 MiB and its derived archive (8 x 64 MiB ran out of writable volumes).
           docker run --detach --name ovg-s3-qa --network host --tmpfs /data \
             -v "$qa/s3.json:/etc/ovg-s3/s3.json:ro" --entrypoint weed chrislusf/seaweedfs:4.55 \
             server -ip=127.0.0.1 -ip.bind=127.0.0.1 -dir=/data \
-            -master.port=19333 -master.volumeSizeLimitMB=64 -volume.port=18081 -volume.max=8 \
+            -master.port=19333 -master.volumeSizeLimitMB=1024 -volume.port=18081 -volume.max=32 \
             -filer -filer.port=18889 -s3 -s3.port=18333 -s3.config=/etc/ovg-s3/s3.json
           # Ready once the master can assign a file id on a registered volume server.
           for _ in $(seq 60); do

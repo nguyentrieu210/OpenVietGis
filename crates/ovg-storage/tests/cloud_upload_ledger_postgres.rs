@@ -1156,6 +1156,18 @@ async fn derived_archives_pin_once_stay_server_side_and_block_downgrade() {
         "{half}"
     );
     drop(edit);
+    // 0081 grants the runtime UPDATE on the pin, size and metadata columns only.
+    let mut edit = project_read(&fixture, "ORG", "PROJECT", "ADMIN", true).await;
+    let renamed = sqlx::query("UPDATE raster.layers SET name = 'renamed' WHERE id = $1")
+        .bind(id)
+        .execute(&mut **edit.transaction())
+        .await
+        .unwrap_err();
+    assert!(
+        renamed.to_string().contains("permission denied"),
+        "{renamed}"
+    );
+    drop(edit);
 
     // Another tenant can neither read nor set it.
     let mut other = project_read(&fixture, "OTHER_ORG", "OTHER_PROJECT", "OTHER_ADMIN", true).await;

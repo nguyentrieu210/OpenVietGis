@@ -12,3 +12,8 @@ ALTER TABLE raster.layers ADD CONSTRAINT ck_raster_layer_derived_pmtiles CHECK (
         OR (source_upload_id IS NOT NULL AND derived_pmtiles_bytes > 0
             AND length(derived_pmtiles_etag) >= 1)
     );
+
+-- The runtime had no UPDATE on raster.layers (0024). Pinning needs exactly these columns, still
+-- within the scoped_raster row policy; every other column stays insert-only.
+GRANT UPDATE (derived_pmtiles_bytes, derived_pmtiles_etag, byte_size, metadata)
+    ON raster.layers TO openvietgis_runtime;
