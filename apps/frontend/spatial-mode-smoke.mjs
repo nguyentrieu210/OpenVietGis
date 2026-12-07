@@ -34,7 +34,7 @@ try{
   return route.fulfill({json:body});
  });
  await page.goto(process.env.OVG_TEST_URL||"http://127.0.0.1:4187/rewrite/?live=1",{waitUntil:"domcontentloaded"});
- const workspaceModes=tab=>tab.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(tab.getByRole("group",{name:"Không gian làm việc"}));
+ const workspaceModes=tab=>tab.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(tab.getByRole("group",{name:"Không gian làm việc"})).first();
  const modes=workspaceModes(page);
  await modes.waitFor({timeout:30000});
  await page.locator("#ovg-3d-height option").filter({hasText:"Buildings · height_m"}).waitFor({state:"attached",timeout:20000}).catch(async e=>{console.error("PAGE:",(await page.locator("body").innerText()).slice(0,3000),"ERRORS:",errors);throw e});

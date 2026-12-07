@@ -38,7 +38,7 @@ try{
   return route.fulfill({json:body});
  });
  await page.goto(process.env.OVG_TEST_URL||"http://127.0.0.1:4187/rewrite/?live=1",{waitUntil:"domcontentloaded"});
- const workspaceModes=tab=>tab.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(tab.getByRole("group",{name:"Không gian làm việc"}));
+ const workspaceModes=tab=>tab.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(tab.getByRole("group",{name:"Không gian làm việc"})).first();
  const modes=workspaceModes(page);
  await modes.waitFor({timeout:30000});
  // Waves 8–12: the real Web workspace follows the surface contracts (packages/ui-react workbench/surfaces.ts).

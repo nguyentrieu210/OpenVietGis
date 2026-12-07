@@ -674,8 +674,11 @@ try{
   const compactHeader=page.locator('.ovg-project-header[data-header-layout="compact"]');
   await expect(compactHeader).toBeVisible();
   const headerSearch=compactHeader.getByRole("button",{name:"Tìm công cụ",exact:true});
-  const headerActions=["Kết nối phần mềm","Công việc","Nhắc việc","Chat","AI Copilot","Chợ ứng dụng"];
+  const headerActions=["Kết nối phần mềm","Công việc","Nhắc việc","Chat","Chợ ứng dụng"];
   for(const name of headerActions)await expect(compactHeader.getByRole("button",{name,exact:true})).toBeVisible();
+  // Wave 20: AI Copilot is a rail system utility, never a second header entry.
+  await expect(compactHeader.getByRole("button",{name:/^AI( Copilot)?$/})).toHaveCount(0);
+  await expect(page.getByRole("group",{name:"Tiện ích toàn hệ thống"}).getByRole("button",{name:"AI",exact:true})).toBeVisible();
   // Wave 20: no dock toggles in the global header; they are registered toolbar commands, view chrome is one menu.
   for(const name of ["Trình duyệt / Lớp","Bảng","Hộp công cụ","Tập trung bản đồ"])await expect(compactHeader.getByRole("button",{name,exact:true})).toHaveCount(0);
   for(const name of ["Lớp & dữ liệu","Bảng thuộc tính (F6)"])await expect(page.getByRole("button",{name,exact:true})).toBeVisible();
@@ -1086,7 +1089,8 @@ try{
  console.log("PASS synthetic Chromium: incomplete whole-layer CSV blocked, server GeoJSON checksum verified");
 
  await focusCommandLine();await command.fill("MODELER");await command.press("Enter");
- const modeler=page.getByRole("region",{name:"Processing Modeler"});await modeler.waitFor();
+ // The Dockview group region shares the panel title but holds only its tab; the content landmark carries the heading.
+ const modeler=page.getByRole("region",{name:"Processing Modeler"}).filter({has:page.getByRole("heading",{name:"Processing Modeler"})});await modeler.waitFor();
  await modeler.getByRole("button",{name:/Buffer · Vùng đệm/}).waitFor();
  assert.equal(await modeler.getByRole("button",{name:/Dissolve · Gộp vùng/}).count(),0);
  await modeler.getByRole("button",{name:/Buffer · Vùng đệm/}).click();

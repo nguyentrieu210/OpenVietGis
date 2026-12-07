@@ -31,7 +31,7 @@ try{
   return route.fulfill({json:body});
  });
  await page.goto(process.env.OVG_TEST_URL||"http://127.0.0.1:4187/rewrite/?live=1",{waitUntil:"domcontentloaded"});
- const work=page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(page.getByRole("group",{name:"Không gian làm việc"})),modes=page.getByRole("group",{name:"Chế độ bản đồ"});
+ const work=page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(page.getByRole("group",{name:"Không gian làm việc"})).first(),modes=page.getByRole("group",{name:"Chế độ bản đồ"});
  await work.waitFor();await modes.waitFor();
  assert.equal(await work.getByRole("button",{name:/^(GIS|CAD)$/}).count(),2);
  assert.equal(await page.locator(".qgis-map-region .ovg-map-mode").count(),1);
