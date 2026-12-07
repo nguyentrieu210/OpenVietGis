@@ -73,6 +73,99 @@ fn watch<T>(h: &Host, handle: Uuid, cancel: &AtomicBool, f: impl FnOnce() -> T) 
     })
 }
 
+/// Written next to an export so the shared Cloud Drive panel can prove that a selected file
+/// is this verified product before uploading it. It is an integrity check for the user's own
+/// handoff, not an authorization: the server still checks rights and its own checksums.
+const CLOUD_RECEIPT: &str = "openvietgis-cloud-receipt.json";
+const MIB: u64 = 1 << 20;
+
+/// Same multipart sizing as `cloudPartSize` in `packages/client-sdk/src/cloud-upload.ts`
+/// (shared test vectors keep them equal): 16 MiB parts, grown in whole MiB only past
+/// 10,000 parts, `None` above 64 MiB parts or for an empty file.
+fn cloud_part_bytes(total: u64) -> Option<u64> {
+    if total == 0 {
+        return None;
+    }
+    let size = (16 * MIB).max(total.div_ceil(10_000).div_ceil(MIB) * MIB);
+    (size <= 64 * MIB).then_some(size)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct CloudPart {
+    number: u32,
+    size: u64,
+    checksum_sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct CloudReceiptItem {
+    file: String,
+    kind: String,
+    bytes: u64,
+    sha256: String,
+    part_bytes: u64,
+    parts: Vec<CloudPart>,
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() {
+                ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+/// Whole-file SHA-256 (hex) and per-part SHA-256 (base64) in one pass with a 1 MiB buffer.
+fn hash_parts(path: &Path, part_bytes: u64) -> Result<(u64, String, Vec<CloudPart>), &'static str> {
+    use std::io::Read;
+    let mut file = File::open(path).map_err(|_| "STORAGE_UNAVAILABLE")?;
+    let mut buf = vec![0u8; MIB as usize];
+    let (mut whole, mut part) = (Sha256::new(), Sha256::new());
+    let (mut total, mut filled) = (0u64, 0u64);
+    let mut parts = Vec::new();
+    fn finish(part: &mut Sha256, filled: u64, parts: &mut Vec<CloudPart>) {
+        parts.push(CloudPart {
+            number: u32::try_from(parts.len() + 1).unwrap_or(u32::MAX),
+            size: filled,
+            checksum_sha256: base64(&part.finalize_reset()),
+        });
+    }
+    loop {
+        let want = buf
+            .len()
+            .min(usize::try_from(part_bytes - filled).unwrap_or(usize::MAX));
+        let n = file
+            .read(&mut buf[..want])
+            .map_err(|_| "STORAGE_UNAVAILABLE")?;
+        if n == 0 {
+            break;
+        }
+        whole.update(&buf[..n]);
+        part.update(&buf[..n]);
+        total += n as u64;
+        filled += n as u64;
+        if filled == part_bytes {
+            finish(&mut part, filled, &mut parts);
+            filled = 0;
+        }
+    }
+    if filled > 0 {
+        finish(&mut part, filled, &mut parts);
+    }
+    Ok((total, format!("{:x}", whole.finalize()), parts))
+}
+
 fn sha256(path: &Path) -> Result<(u64, String), &'static str> {
     let mut h = Sha256::new();
     let n = std::io::copy(
@@ -194,14 +287,15 @@ fn export_parent(project: &Path, picked: &Path) -> Result<PathBuf, &'static str>
 }
 
 /// Copy every file of a run into `to`. Each listed product must be present
-/// and its copy must match the recorded size and SHA-256.
+/// and its copy must match the recorded size and SHA-256. Returns the cloud upload plan of
+/// each verified copy that fits the multipart limits, from the same read.
 fn copy_run(
     root: &Path,
     run: &ProductRun,
     to: &Path,
     stopped: impl Fn() -> bool,
     progress: impl Fn(u64, u64),
-) -> Result<(), &'static str> {
+) -> Result<Vec<CloudReceiptItem>, &'static str> {
     let files = fs::read_dir(root)
         .map_err(|_| "STORAGE_UNAVAILABLE")?
         .take(65)
@@ -212,6 +306,7 @@ fn copy_run(
     }
     progress(0, files.len() as u64);
     let mut listed = 0;
+    let mut receipt = Vec::new();
     for (i, e) in files.iter().enumerate() {
         if stopped() {
             return Err("CANCELLED");
@@ -231,9 +326,23 @@ fn copy_run(
             .iter()
             .find(|p| e.file_name().to_str() == Some(p.file.as_str()))
         {
-            let (bytes, sha) = sha256(&copy)?;
+            let part_bytes = cloud_part_bytes(p.bytes);
+            let (bytes, sha, parts) = match part_bytes {
+                Some(size) => hash_parts(&copy, size)?,
+                None => sha256(&copy).map(|(bytes, sha)| (bytes, sha, Vec::new()))?,
+            };
             if bytes != p.bytes || sha != p.sha256 {
                 return Err("INVALID_PHOTO_RECEIPT");
+            }
+            if let Some(part_bytes) = part_bytes {
+                receipt.push(CloudReceiptItem {
+                    file: p.file.clone(),
+                    kind: p.kind.clone(),
+                    bytes,
+                    sha256: sha,
+                    part_bytes,
+                    parts,
+                });
             }
             listed += 1;
         }
@@ -242,7 +351,18 @@ fn copy_run(
     if listed != run.manifest.products.len() {
         return Err("INVALID_PHOTO_RECEIPT");
     }
-    Ok(())
+    Ok(receipt)
+}
+
+/// The export's cloud receipt: only products whose copy was just verified.
+fn cloud_receipt(run: &ProductRun, items: Vec<CloudReceiptItem>) -> serde_json::Value {
+    serde_json::json!({
+        "format": "openvietgis.cloud-upload-receipt",
+        "version": 1,
+        "run_id": run.job_id,
+        "epsg": run.manifest.epsg,
+        "items": items,
+    })
 }
 
 /// New layer filled from a GeoJSON file. On failure the closed, empty layer
@@ -547,7 +667,7 @@ pub async fn desktop_photo_export_run(
             .prefix(".photo-export-")
             .tempdir_in(&parent)
             .map_err(|_| "STORAGE_UNAVAILABLE")?;
-        copy_run(
+        let items = copy_run(
             &root,
             &run,
             stage.path(),
@@ -557,6 +677,14 @@ pub async fn desktop_photo_export_run(
                 job.completed.store(n, Ordering::Release);
             },
         )?;
+        // A run file with the receipt's name would be overwritten; refuse instead.
+        let receipt = stage.path().join(CLOUD_RECEIPT);
+        if receipt.exists() {
+            return Err("INVALID_PHOTO_ROOT");
+        }
+        let body = serde_json::to_vec_pretty(&cloud_receipt(&run, items))
+            .map_err(|_| "STORAGE_UNAVAILABLE")?;
+        fs::write(&receipt, body).map_err(|_| "STORAGE_UNAVAILABLE")?;
         if dest.exists() {
             return Err("INVALID_EXPORT");
         }
@@ -756,7 +884,30 @@ mod tests {
             copy_run(&root, run, &to, || false, |_, _| {})
         };
         let mut run = sample(Uuid::nil(), vec![dsm.clone()]);
-        assert_eq!(copy(&run), Ok(()));
+        // Only the verified product gets a cloud plan; the unlisted .prj does not.
+        let items = copy(&run).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            (
+                items[0].file.as_str(),
+                items[0].kind.as_str(),
+                items[0].bytes,
+                items[0].part_bytes
+            ),
+            ("DSM.tif", "dsm", 3, 16 * MIB)
+        );
+        assert_eq!(items[0].sha256, dsm.sha256);
+        assert_eq!(
+            items[0].parts,
+            [CloudPart {
+                number: 1,
+                size: 3,
+                checksum_sha256: base64(&Sha256::digest(b"dsm"))
+            }]
+        );
+        let receipt = cloud_receipt(&run, items);
+        assert_eq!(receipt["format"], "openvietgis.cloud-upload-receipt");
+        assert_eq!(receipt["items"][0]["parts"][0]["number"], 1);
         assert_eq!(fs::read(to.join("Contours.prj")).unwrap(), b"wkt");
         // Same size, different bytes.
         fs::write(root.join("DSM.tif"), b"dsM").unwrap();
@@ -769,6 +920,51 @@ mod tests {
         assert_eq!(copy(&run), Err("INVALID_PHOTO_RECEIPT"));
         let stopped = copy_run(&root, &sample(Uuid::nil(), vec![]), &to, || true, |_, _| {});
         assert_eq!(stopped, Err("CANCELLED"));
+    }
+
+    #[test]
+    fn cloud_part_sizing_matches_the_browser_helper_vectors() {
+        // Same vectors as packages/client-sdk/tests/cloud-upload-helper.test.ts.
+        assert_eq!(cloud_part_bytes(1), Some(16 * MIB));
+        assert_eq!(cloud_part_bytes(10_000 * 16 * MIB), Some(16 * MIB));
+        assert_eq!(cloud_part_bytes(10_000 * 16 * MIB + 1), Some(17 * MIB));
+        assert_eq!(cloud_part_bytes(10_000 * 64 * MIB), Some(64 * MIB));
+        assert_eq!(cloud_part_bytes(10_000 * 64 * MIB + 1), None);
+        assert_eq!(cloud_part_bytes(0), None);
+    }
+
+    #[test]
+    fn base64_and_part_hashes_follow_the_standard_vectors() {
+        for (input, encoded) in [
+            (&b""[..], ""),
+            (&b"f"[..], "Zg=="),
+            (&b"fo"[..], "Zm8="),
+            (&b"foo"[..], "Zm9v"),
+            (&b"foobar"[..], "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64(input), encoded);
+        }
+        assert_eq!(
+            base64(&Sha256::digest(b"abc")),
+            "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f");
+        fs::write(&path, b"0123456789").unwrap();
+        let (bytes, sha, parts) = hash_parts(&path, 4).unwrap();
+        assert_eq!((bytes, sha), super::sha256(&path).unwrap());
+        let expect = |n, data: &[u8]| CloudPart {
+            number: n,
+            size: data.len() as u64,
+            checksum_sha256: base64(&Sha256::digest(data)),
+        };
+        assert_eq!(
+            parts,
+            [expect(1, b"0123"), expect(2, b"4567"), expect(3, b"89")]
+        );
+        // An exact multiple of the part size has no empty trailing part.
+        fs::write(&path, b"01234567").unwrap();
+        assert_eq!(hash_parts(&path, 4).unwrap().2.len(), 2);
     }
 
     #[test]
