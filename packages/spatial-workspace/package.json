@@ -6,6 +6,7 @@
   "exports": {
     "./coordinator": "./src/coordinator.ts",
     "./cad-editor": "./src/cad-editor.ts",
+    "./spatial-reference": "./src/spatial-reference.ts",
     "./session": "./src/session.ts",
     "./ModeSwitch": "./src/ModeSwitch.tsx",
     "./footprint3d": "./src/footprint3d.ts",

@@ -1208,6 +1208,55 @@ pub async fn load_georef_draft_context(
     })
 }
 
+pub struct CadReferenceContext {
+    pub storage_key: String,
+    pub sha256: String,
+    /// Summary of the newest succeeded import of exactly these bytes that carries a reviewed
+    /// placement; `None` when this version was never georeferenced.
+    pub reviewed_summary: Option<Value>,
+}
+
+/// SPEC 102: a stored DXF version for a read-only reference. Never writes.
+pub async fn load_cad_reference_context(
+    scope: &mut EditScope<'_>,
+    document_id: Uuid,
+    version: i32,
+) -> Result<CadReferenceContext, EditError> {
+    let row = sqlx::query(
+        "SELECT v.format, v.storage_key, v.sha256,
+                (SELECT c.entity_summary FROM cad.conversions c
+                  WHERE c.organization_id = v.organization_id AND c.project_id = v.project_id
+                    AND c.direction = 'import' AND c.status = 'succeeded' AND c.sha256 = v.sha256
+                    AND c.entity_summary->'placement' IS NOT NULL
+                    AND c.entity_summary->>'cad_document_id' = v.document_id::text
+                    AND c.entity_summary->>'cad_document_version' = v.version::text
+                  ORDER BY c.created_at DESC LIMIT 1) AS reviewed_summary
+         FROM cad.document_versions v
+         WHERE v.organization_id = $1 AND v.project_id = $2
+           AND v.document_id = $3 AND v.version = $4",
+    )
+    .bind(scope.organization_id())
+    .bind(scope.project_id())
+    .bind(document_id)
+    .bind(version)
+    .fetch_optional(&mut **scope.tx_mut())
+    .await
+    .map_err(edit_cad_db_err)?
+    .ok_or_else(|| EditError::detail(404, "CAD version not found"))?;
+    let format: String = row.try_get("format").map_err(edit_cad_db_err)?;
+    if format != "dxf" {
+        return Err(EditError::detail(
+            422,
+            "CAD reference supports stored 2D DXF only; the original is unchanged",
+        ));
+    }
+    Ok(CadReferenceContext {
+        storage_key: row.try_get("storage_key").map_err(edit_cad_db_err)?,
+        sha256: row.try_get("sha256").map_err(edit_cad_db_err)?,
+        reviewed_summary: row.try_get("reviewed_summary").map_err(edit_cad_db_err)?,
+    })
+}
+
 pub struct NativeImportContext {
     pub entity_summary: Value,
     pub source_id: Uuid,

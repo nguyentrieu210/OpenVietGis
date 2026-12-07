@@ -65,6 +65,7 @@ enum Request {
     InspectPlacedCad(crate::cad_import::PlacedInspect),
     ExportPlacedCad(crate::cad_import::draft::Draft),
     PreviewNativeCad(crate::cad_import::delta::Preview),
+    ReferenceCad(crate::cad_import::reference::Reference),
 }
 fn read_cad_input(dir: &Path, name: &str) -> Result<Vec<u8>, WorkerError> {
     let file = File::open(dir.join(name))?;
@@ -105,6 +106,12 @@ fn execute(dir: &Path) -> Result<(), WorkerError> {
             writer.flush()?;
         }
         Request::InspectPlacedCad(request) => {
+            let result = request.run(&read_cad_input(dir, "upload")?)?;
+            let mut writer = BufWriter::new(File::create(output)?);
+            serde_json::to_writer(&mut writer, &result)?;
+            writer.flush()?;
+        }
+        Request::ReferenceCad(request) => {
             let result = request.run(&read_cad_input(dir, "upload")?)?;
             let mut writer = BufWriter::new(File::create(output)?);
             serde_json::to_writer(&mut writer, &result)?;

@@ -177,6 +177,7 @@ fn valid_layout(value: &Value) -> bool {
         ("ai", "AI Copilot"),
         ("scene", "Các lớp 3D"),
         ("overview", "Tổng quan không gian"),
+        ("cad", "Tham chiếu CAD ↔ GIS"),
     ];
     if !panels.contains_key("map") || panels.len() > allowed.len() {
         return false;

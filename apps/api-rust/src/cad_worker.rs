@@ -35,6 +35,20 @@ pub(crate) async fn run_parse_dxf(payload: &[u8], mut req: Value) -> Result<Valu
     Ok(result)
 }
 
+/// SPEC 102: read-only placed CAD reference (no writes, no conversion record).
+pub(crate) async fn run_cad_reference(payload: &[u8], mut req: Value) -> Result<Value, EditError> {
+    req["action"] = Value::String("reference_cad".into());
+    let result = run_report(payload, req)
+        .await
+        .map_err(native_worker_error)?;
+    if result["ok"] != true || result["crs_code"] != 3857 || !result["features"].is_array() {
+        return Err(EditError::Internal(
+            "Invalid native CAD reference report".into(),
+        ));
+    }
+    Ok(result)
+}
+
 pub(crate) async fn run_export_georef_draft(
     original: &[u8],
     mut req: Value,

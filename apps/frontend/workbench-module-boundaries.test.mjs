@@ -15,4 +15,7 @@ test("optional drawing editors and survey terrain stay out of the eager workspac
     assert.equal(workspace.includes('from "' + entry + '"'), false, entry + " loaded with the workspace");
     assert.ok(workspace.includes('import("' + entry + '")'), entry + " missing lazy entry");
   }
+  const live = read("./src/LiveApp.tsx");
+  assert.equal(live.includes('from "./cad/CadReferencePane"'), false, "CAD reference pane loaded with the map");
+  assert.ok(live.includes('import("./cad/CadReferencePane")'), "CAD reference pane missing lazy entry");
 });

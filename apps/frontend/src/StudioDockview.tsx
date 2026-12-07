@@ -12,7 +12,7 @@ import type {StudioDockContribution} from "./studio-contract";
 import "@openvietgis/ui-react/workbench/styles/studio-dockview.css";
 import type {MapArea} from "./adaptive-workbench";
 import {projectMapPanels} from "@openvietgis/ui-react/workbench/project-panels";
-type PanelId="map"|"layers"|"inspector"|"attributes"|"comparison"|"comparison2"|"comparison3"|"temporal"|"processing"|"modeler"|"ai"|"scene"|"overview";
+type PanelId="map"|"cad"|"layers"|"inspector"|"attributes"|"comparison"|"comparison2"|"comparison3"|"temporal"|"processing"|"modeler"|"ai"|"scene"|"overview";
 type Api=Parameters<NonNullable<ComponentProps<typeof Workbench>["onReady"]>>[0];
 type PanelProps=Parameters<PanelSpec["render"]>[0];
 type Slots=Record<Exclude<PanelId,'overview'>,ReactNode>;
@@ -29,6 +29,8 @@ const corePanels:PanelSpec[]=[
  {id:"modeler",title:"Processing Modeler",render:Slot,placement:"below",initialHeight:460},
  {id:"ai",title:"AI Copilot",render:Slot,placement:"right",initialWidth:440},
  {id:"scene",title:"Các lớp 3D",render:Slot,placement:"right",initialWidth:300},
+ // SPEC 102: read-only CAD reference beside the map; its own SVG camera, never the relay editor.
+ {id:"cad",title:"Tham chiếu CAD ↔ GIS",render:Slot,placement:"right",initialWidth:520},
  {id:"overview",title:"Tổng quan không gian",render:Slot,placement:"right",initialWidth:280,readOnlyPopout:true}
 ];
 export function studioDockPanels(contribution?:Contribution){
