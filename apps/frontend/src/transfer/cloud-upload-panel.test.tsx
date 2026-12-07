@@ -1,7 +1,10 @@
 import {renderToString} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
 import {ApiClient, TransferApiError} from "@openvietgis/client-sdk";
-import {CloudUploadPanel, cancellable, cloudGate, formatBytes, phaseOf, receiptItemFor, resumable, sessionLabel} from "./CloudUploadPanel";
+import {
+  CLOUD_PUBLISH_MAX_BYTES, CloudUploadPanel, cancellable, cloudGate, formatBytes, layerName, phaseOf, publishFailure,
+  publishable, receiptItemFor, resumable, sessionLabel,
+} from "./CloudUploadPanel";
 import {TransferTool} from "./TransferTool";
 
 const quota = {enabled: true, uploads_enabled: true, limit_bytes: 100, reserved_bytes: 0, committed_bytes: 0, available_bytes: 100};
@@ -21,6 +24,33 @@ describe("Cloud Drive candidate gate", () => {
     expect(cloudGate({quota: {...quota, enabled: false, uploads_enabled: false}}).kind).toBe("no-quota");
     expect(cloudGate({quota: {...quota, uploads_enabled: false}}).kind).toBe("read-only");
     expect(cloudGate({quota}).kind).toBe("ready");
+  });
+});
+
+describe("Cloud Drive publication to a map layer", () => {
+  const committed = {...session, state: "committed" as const, filename: "Orthomosaic.tif"};
+
+  it("offers publication only for committed GeoTIFFs within the server limit", () => {
+    expect(publishable(committed)).toBe(true);
+    expect(publishable({...committed, filename: "DSM.TIFF"})).toBe(true);
+    expect(publishable({...committed, total_bytes: CLOUD_PUBLISH_MAX_BYTES + 1})).toBe(false);
+    expect(publishable({...committed, filename: "DenseCloud.las"})).toBe(false);
+    for (const state of ["pending", "uploading", "completing", "aborting", "released"] as const) {
+      expect(publishable({...committed, state})).toBe(false);
+    }
+  });
+
+  it("names the layer after the stored file", () => {
+    expect(layerName("Orthomosaic.tif")).toBe("Orthomosaic");
+    expect(layerName(".tif")).toBe(".tif");
+    expect(layerName("x".repeat(200) + ".tif")).toHaveLength(160);
+  });
+
+  it("explains refusals and treats an unknown result as safe to retry", () => {
+    const failed = (status: number) => new TransferApiError(status, new Response(null, {status}), "X", "x");
+    expect(publishFailure(failed(409))).toMatch(/thay đổi/);
+    expect(publishFailure(failed(413))).toMatch(/64 MiB/);
+    expect(publishFailure(new TypeError("offline"))).toMatch(/Thử lại an toàn/);
   });
 });
 

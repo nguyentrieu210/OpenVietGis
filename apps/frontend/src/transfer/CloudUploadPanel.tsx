@@ -2,7 +2,7 @@ import {useCallback, useEffect, useRef, useState} from "react";
 import {Alert, Button, Checkbox, Popconfirm, Progress, Space, Table} from "@openvietgis/ui-react/arco";
 import {
   abortCloudUpload, cloudPartSize, completeAndRecheck, getCloudStorageQuota, getCloudUpload, listCloudUploads,
-  loadCsrfToken, matchesReceipt, parseCloudUploadReceipt, planCloudUpload, startCloudUpload, uploadCloudParts,
+  loadCsrfToken, matchesReceipt, parseCloudUploadReceipt, planCloudUpload, publishCloudUploadRaster, startCloudUpload, uploadCloudParts,
   verifyCloudUploadResume, CloudUploadError, CLOUD_RECEIPT_MAX_BYTES, TransferApiError, type ApiClient,
   type CloudStorageQuota, type CloudUpload, type CloudUploadPlanPart, type CloudUploadReceipt,
   type CloudUploadReceiptItem,
@@ -98,6 +98,34 @@ export function sessionLabel(upload: CloudUpload, nowMs: number): string {
   }
 }
 
+/** Server publication limit for this candidate: a committed GeoTIFF of at most 64 MiB. */
+export const CLOUD_PUBLISH_MAX_BYTES = 64 * 1024 * 1024;
+
+/** A committed GeoTIFF the server can render as a project raster layer. */
+export function publishable(upload: CloudUpload): boolean {
+  return upload.state === "committed" && /\.tiff?$/i.test(upload.filename)
+    && upload.total_bytes <= CLOUD_PUBLISH_MAX_BYTES;
+}
+
+/** Layer name from the stored file name, without its extension, at most 160 characters. */
+export function layerName(filename: string): string {
+  return (filename.replace(/\.tiff?$/i, "").trim() || filename).slice(0, 160);
+}
+
+/** Why a publication did not finish. Publishing is idempotent, so an unknown result can be retried. */
+export function publishFailure(failed: unknown): string {
+  const status = failed instanceof TransferApiError ? failed.status : 0;
+  switch (status) {
+    case 403: return "Bạn chưa có quyền chỉnh sửa raster của dự án này.";
+    case 404: return "Chưa bật đăng lớp từ Cloud, hoặc không tìm thấy tệp đã lưu của bạn.";
+    case 409: return "Tệp trên Cloud đã thay đổi hoặc không còn đúng phiên bản đã lưu; không đăng.";
+    case 413: return "Chỉ đăng được GeoTIFF tối đa 64 MiB, hoặc dự án đã hết hạn mức raster.";
+    case 422: return "Tệp không phải GeoTIFF hợp lệ có hệ tọa độ EPSG, hoặc không có đủ băng cho cách hiển thị đã chọn.";
+    case 429: return "Bộ xử lý raster đang bận; thử lại sau ít phút.";
+    default: return "Chưa xác nhận được kết quả đăng. Thử lại an toàn: tệp chỉ được đăng một lần.";
+  }
+}
+
 const when = new Intl.DateTimeFormat("vi-VN", {dateStyle: "short", timeStyle: "short"});
 const PAGE = 20;
 
@@ -142,6 +170,29 @@ function ServerSessions({client, org, pid, canAct, busy, refresh, onResume, onAb
 
   useEffect(() => { void load([]); }, [load, refresh]);
 
+  const [publishing, setPublishing] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+  // Explicit, per-row consent; the map's raster catalog reloads on the same host afterwards.
+  const publish = async (upload: CloudUpload, render: "rgb" | "band") => {
+    if (!canAct || busy || publishing !== null || !publishable(upload)) return;
+    setPublishing(upload.id);
+    setError("");
+    setNotice("");
+    try {
+      await loadCsrfToken(client);
+      const {layer, created} = await publishCloudUploadRaster(client, org, pid, {
+        upload_id: upload.id, name: layerName(upload.filename), render,
+      });
+      if (!live.current) return;
+      setNotice(created ? `Đã đăng lớp raster «${layer.name}» lên bản đồ dự án.` : `Lớp «${layer.name}» đã có trên bản đồ dự án.`);
+      window.dispatchEvent(new CustomEvent("ovg:raster-layers-changed"));
+    } catch (failed) {
+      if (live.current) setError(publishFailure(failed));
+    } finally {
+      if (live.current) setPublishing(null);
+    }
+  };
+
   const abortListed = async (upload: CloudUpload) => {
     if (!canAct || busy || !cancellable(upload)) return;
     try {
@@ -155,13 +206,14 @@ function ServerSessions({client, org, pid, canAct, busy, refresh, onResume, onAb
   const now = Date.now();
   return <section aria-label="Phiên tải lên của bạn">
     <h4>Phiên tải lên của bạn trong dự án</h4>
-    <p><small>Từ sổ ghi của máy chủ, chỉ phiên do bạn tạo. Tệp đã lưu chưa phải lớp bản đồ; chưa hỗ trợ tải xuống, xóa hay công bố.</small></p>
+    <p><small>Từ sổ ghi của máy chủ, chỉ phiên do bạn tạo. Tệp đã lưu chỉ thành lớp bản đồ khi bạn đăng nó (GeoTIFF tối đa 64 MiB); tệp gốc vẫn giữ nguyên. Chưa hỗ trợ tải xuống hay xóa.</small></p>
     <Space wrap>
       <Button loading={loading} onClick={() => void load([])}>{items ? "Làm mới" : "Tải danh sách"}</Button>
       {cursors.length > 0 && <Button disabled={loading} onClick={() => void load([])}>Trang đầu</Button>}
       {next && <Button disabled={loading} onClick={() => void load([...cursors, next])}>Trang sau</Button>}
     </Space>
     {error && <Alert type="warning" content={error}/>}
+    {notice && <Alert type="success" content={notice}/>}
     {items && <Table rowKey="id" pagination={false} data={items} noDataElement={<p>Chưa có phiên nào.</p>} columns={[
       {title: "Tệp", dataIndex: "filename"},
       {title: "Dung lượng", dataIndex: "total_bytes", render: (_: unknown, item: CloudUpload) => formatBytes(item.total_bytes)},
@@ -172,6 +224,12 @@ function ServerSessions({client, org, pid, canAct, busy, refresh, onResume, onAb
           {resumable(item, now) && <Button size="small" disabled={busy || loading} onClick={() => onResume(item)}>Tiếp tục với tệp gốc</Button>}
           {cancellable(item) && <Popconfirm title="Hủy phiên này? Hạn mức chỉ được trả lại khi máy chủ xác nhận dọn dẹp." onOk={() => void abortListed(item)}>
             <Button size="small" status="danger" disabled={busy || loading}>Hủy phiên</Button>
+          </Popconfirm>}
+          {publishable(item) && <Popconfirm title="Đăng ảnh màu (băng 1–3) thành lớp raster của dự án? Máy chủ đọc lại đúng phiên bản đã lưu; tệp gốc giữ nguyên." onOk={() => void publish(item, "rgb")}>
+            <Button size="small" loading={publishing === item.id} disabled={busy || loading || publishing !== null}>Đăng ảnh màu</Button>
+          </Popconfirm>}
+          {publishable(item) && <Popconfirm title="Đăng băng 1 (DSM/DTM) thành lớp raster của dự án? Máy chủ đọc lại đúng phiên bản đã lưu; tệp gốc giữ nguyên." onOk={() => void publish(item, "band")}>
+            <Button size="small" disabled={busy || loading || publishing !== null}>Đăng mô hình độ cao</Button>
           </Popconfirm>}
         </Space> : null},
     ]}/>}
