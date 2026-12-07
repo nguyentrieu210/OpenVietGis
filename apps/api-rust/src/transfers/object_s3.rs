@@ -937,6 +937,47 @@ impl S3Client {
 /// Largest single range read; well inside the response cap.
 pub(crate) const MAX_RANGE_BYTES: u32 = 1024 * 1024;
 
+/// A committed cloud object opened only when the provider still holds exactly the version
+/// recorded at completion (same size and ETag). Every read is a bounded, ETag-pinned range.
+pub(crate) struct CommittedObjectReader {
+    client: S3Client,
+    key: TenantKey,
+    head: ObjectHead,
+}
+
+impl CommittedObjectReader {
+    pub(crate) async fn open(
+        client: S3Client,
+        key: TenantKey,
+        bytes: u64,
+        etag: &str,
+    ) -> Result<Self, TransferError> {
+        let head = client.head(&key).await?.ok_or_else(|| {
+            TransferError::conflict(
+                "CLOUD_OBJECT_MISSING",
+                "The stored object is no longer available.",
+            )
+        })?;
+        if head.size != bytes || head.etag.as_deref() != Some(etag) {
+            return Err(TransferError::conflict(
+                "CLOUD_OBJECT_CHANGED",
+                "The stored object no longer matches its verified version.",
+            ));
+        }
+        Ok(Self { client, key, head })
+    }
+
+    pub(crate) fn size(&self) -> u64 {
+        self.head.size
+    }
+
+    pub(crate) async fn read(&self, offset: u64, length: u32) -> Result<Vec<u8>, TransferError> {
+        self.client
+            .read_range(&self.key, &self.head, offset, length)
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1624,6 +1665,61 @@ Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
         };
         assert!(client.read_range(&key(), &unverified, 0, 1).await.is_err());
         assert_eq!(seen.lock().unwrap().len(), requests);
+    }
+
+    #[tokio::test]
+    async fn committed_objects_open_only_at_their_verified_version() {
+        let head = |size: &str, etag: &str| {
+            Some((
+                200,
+                vec![
+                    ("content-length", size.to_owned()),
+                    ("etag", etag.to_owned()),
+                ],
+                String::new(),
+            ))
+        };
+        let code = |error: TransferError| match error {
+            TransferError::Coded { code, .. } => code,
+            other => panic!("{other:?}"),
+        };
+        // Same size and ETag: opened, and reads are pinned to that version.
+        let (client, seen) = fixture(vec![
+            head("10", "\"v1\""),
+            Some((
+                206,
+                vec![
+                    ("etag", "\"v1\"".to_owned()),
+                    ("content-range", "bytes 0-3/10".to_owned()),
+                ],
+                "0123".into(),
+            )),
+        ])
+        .await;
+        let reader = CommittedObjectReader::open(client, key(), 10, "\"v1\"")
+            .await
+            .unwrap();
+        assert_eq!(reader.size(), 10);
+        assert_eq!(reader.read(0, 4).await.unwrap(), b"0123");
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen[0].method, "HEAD");
+            assert_eq!(seen[1].header("if-match"), Some("\"v1\""));
+        }
+        // Another size, another ETag or a missing object never opens.
+        for (answer, expected) in [
+            (head("11", "\"v1\""), "CLOUD_OBJECT_CHANGED"),
+            (head("10", "\"v2\""), "CLOUD_OBJECT_CHANGED"),
+            (Some((404, vec![], String::new())), "CLOUD_OBJECT_MISSING"),
+        ] {
+            let (client, seen) = fixture(vec![answer]).await;
+            let error = CommittedObjectReader::open(client, key(), 10, "\"v1\"")
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(code(error), expected);
+            assert_eq!(seen.lock().unwrap().len(), 1);
+        }
     }
 
     #[tokio::test]

@@ -12,6 +12,7 @@ use axum::{Json, Router};
 use ovg_core::AppError;
 use ovg_storage::catalog::ProjectReadPolicy;
 use ovg_storage::raster;
+use ovg_storage::transfers::TransferError;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -183,6 +184,21 @@ async fn raster_file(
             .map_err(|_| RasterHttpError::Domain(AppError::internal("invalid raster filename")))?,
     );
 
+    if let Some(source) = raster::cloud_source(&mut read, layer_id)
+        .await
+        .map_err(RasterHttpError::Domain)?
+    {
+        read.commit().await.map_err(RasterHttpError::Domain)?;
+        return cloud_range(
+            organization_id,
+            project_id,
+            source,
+            headers.get(header::RANGE),
+            response_headers,
+        )
+        .await;
+    }
+
     if let Some(range) = headers.get(header::RANGE) {
         let range = range
             .to_str()
@@ -232,6 +248,62 @@ async fn raster_file(
     Ok(response)
 }
 
+/// The first `max` bytes of a satisfiable range: a COG reader asks for headers and tiles,
+/// and a shorter `206` with its exact `Content-Range` stays within one bounded read.
+fn capped_range((start, end): (i64, i64), max: i64) -> (i64, i64) {
+    (start, end.min(start + max - 1))
+}
+
+/// A cloud-backed layer (ADR-010) is read only in bounded ranges of its pinned version;
+/// the whole object is never streamed or loaded.
+async fn cloud_range(
+    organization_id: Uuid,
+    project_id: Uuid,
+    (object_key, bytes, etag): (String, i64, String),
+    range: Option<&HeaderValue>,
+    mut response_headers: HeaderMap,
+) -> Result<Response, RasterHttpError> {
+    use crate::transfers::object_s3::{CommittedObjectReader, TenantKey, MAX_RANGE_BYTES};
+    let Some((start, end)) = range
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| parse_raster_byte_range(value, bytes))
+        .map(|range| capped_range(range, i64::from(MAX_RANGE_BYTES)))
+    else {
+        return Err(RasterHttpError::RangeNotSatisfiable(
+            Some(bytes),
+            response_headers,
+        ));
+    };
+    let read = async {
+        let key = TenantKey::stored(organization_id, project_id, &object_key)?;
+        let reader = CommittedObjectReader::open(
+            crate::transfers::object_client()?,
+            key,
+            u64::try_from(bytes).map_err(|_| TransferError::internal("invalid object size"))?,
+            &etag,
+        )
+        .await?;
+        reader
+            .read(
+                u64::try_from(start).map_err(|_| TransferError::internal("invalid range"))?,
+                u32::try_from(end - start + 1)
+                    .map_err(|_| TransferError::internal("invalid range"))?,
+            )
+            .await
+    };
+    let data = read.await.map_err(RasterHttpError::Storage)?;
+    response_headers.insert(
+        header::CONTENT_RANGE,
+        HeaderValue::from_str(&format!("bytes {start}-{end}/{bytes}"))
+            .map_err(|_| RasterHttpError::Domain(AppError::internal("invalid content range")))?,
+    );
+    response_headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/tiff"));
+    let mut response = Response::new(Body::from(data));
+    *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+    *response.headers_mut() = response_headers;
+    Ok(response)
+}
+
 async fn delete_raster_layer(
     State(state): State<AppState>,
     auth: ReadActor,
@@ -265,6 +337,7 @@ enum RasterHttpError {
     Domain(AppError),
     NotFound(&'static str),
     RangeNotSatisfiable(Option<i64>, HeaderMap),
+    Storage(TransferError),
 }
 
 impl IntoResponse for RasterHttpError {
@@ -287,6 +360,7 @@ impl IntoResponse for RasterHttpError {
                 *response.headers_mut() = headers;
                 response
             }
+            Self::Storage(error) => crate::transfers::transfer_error_response(error),
             Self::Domain(AppError::Internal { internal_detail }) => {
                 tracing::error!(detail = %internal_detail, "raster request failed");
                 (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error").into_response()
@@ -479,6 +553,28 @@ pub fn valid_geotiff_magic(magic: [u8; 4]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_ranges_are_capped_to_one_bounded_read() {
+        let mib = 1024 * 1024;
+        let size = 10 * mib;
+        let capped = |header: &str| {
+            parse_raster_byte_range(header, size).map(|range| capped_range(range, mib))
+        };
+        assert_eq!(capped("bytes=0-1023"), Some((0, 1023)));
+        // An open or oversized range answers its first MiB with an exact Content-Range.
+        assert_eq!(capped("bytes=0-"), Some((0, mib - 1)));
+        assert_eq!(capped("bytes=100-"), Some((100, 100 + mib - 1)));
+        assert_eq!(capped("bytes=-16384"), Some((size - 16384, size - 1)));
+        assert_eq!(
+            capped(&format!("bytes={}-", size - 10)),
+            Some((size - 10, size - 1))
+        );
+        // Unsatisfiable or multi-range requests are refused (416), never a whole object.
+        assert_eq!(capped(&format!("bytes={size}-")), None);
+        assert_eq!(capped("bytes=0-1,4-5"), None);
+        assert_eq!(capped("items=0-1"), None);
+    }
 
     fn base(method: RasterMethod) -> StoreIntent<'static> {
         StoreIntent {

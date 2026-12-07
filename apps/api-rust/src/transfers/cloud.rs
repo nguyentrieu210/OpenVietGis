@@ -59,6 +59,17 @@ fn client() -> Result<S3Client, TransferError> {
     S3Client::new(target()?)
 }
 
+/// Publishing a committed object to a map layer belongs to the same QA-only candidate:
+/// both cloud flags must be on (they are off by default).
+pub(crate) fn publication_enabled(config: &crate::config::AppConfig) -> bool {
+    config.cloud_uploads_candidate && config.cloud_uploads_write_candidate
+}
+
+/// The configured provider client, for version-pinned reads by the raster owner.
+pub(crate) fn object_client() -> Result<S3Client, TransferError> {
+    client()
+}
+
 fn outcome_unknown() -> TransferError {
     TransferError::coded(
         502,

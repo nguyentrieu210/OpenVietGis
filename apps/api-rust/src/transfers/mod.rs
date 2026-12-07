@@ -13,6 +13,8 @@ pub(crate) mod object_s3;
 pub(crate) mod shapefile;
 pub(crate) mod store;
 
+pub(crate) use cloud::{object_client, publication_enabled};
+
 use std::collections::HashMap;
 
 use axum::body::{Body, Bytes};
@@ -317,6 +319,11 @@ impl From<ovg_core::AppError> for Fail {
     fn from(error: ovg_core::AppError) -> Self {
         Self(error.into())
     }
+}
+
+/// The transfers error envelope, for other owners that read committed cloud objects.
+pub(crate) fn transfer_error_response(error: TransferError) -> Response {
+    Fail(error).into_response()
 }
 
 impl IntoResponse for Fail {

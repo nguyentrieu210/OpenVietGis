@@ -10,7 +10,8 @@ use axum::{Json, Router};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ovg_core::AppError;
 use ovg_storage::catalog::{ProjectRead, ProjectReadPolicy};
-use ovg_storage::raster::{self, NewRaster, RasterTile};
+use ovg_storage::raster::{self, NewCloudRaster, NewRaster, RasterTile};
+use ovg_storage::transfers::TransferError;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::borrow::Cow;
@@ -25,6 +26,7 @@ use uuid::Uuid;
 
 use crate::catalog::{csrf_as, read_as, CatalogError, ReadActor};
 use crate::raster_policy::{valid_geotiff_magic, validate_store_intent, RasterMethod, StoreIntent};
+use crate::transfers::object_s3::{CommittedObjectReader, TenantKey, MAX_RANGE_BYTES};
 use crate::transfers::store::multipart_parts;
 use crate::AppState;
 
@@ -44,6 +46,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route(&format!("{BASE}/analyze"), post(analyze))
         .route(&format!("{BASE}/georeference"), post(georeference))
         .route(&format!("{BASE}/layers"), post(store))
+        .route(
+            &format!("{BASE}/layers/from-cloud-upload"),
+            post(publish_cloud),
+        )
         .route(&format!("{BASE}/reports"), post(report))
         .route(
             &format!("{BASE}/layers/{{layer_id}}/terrain-preview"),
@@ -56,6 +62,8 @@ enum ComputeError {
     Domain(AppError),
     Detail(StatusCode, String),
     InvalidRequest,
+    /// Cloud object storage (ADR-010), rendered with the transfers `{code, message}` envelope.
+    Storage(TransferError),
 }
 
 impl From<CatalogError> for ComputeError {
@@ -79,6 +87,7 @@ impl IntoResponse for ComputeError {
                 (status, Json(json!({"detail": detail}))).into_response()
             }
             Self::InvalidRequest => CatalogError::InvalidRequest.into_response(),
+            Self::Storage(error) => crate::transfers::transfer_error_response(error),
         }
     }
 }
@@ -589,9 +598,15 @@ async fn georeference(
 }
 
 async fn existing(read: &mut ProjectRead<'_>, id: Uuid, missing: &str) -> Result<Vec<u8>> {
-    let length = raster::file_size(read, id)
-        .await?
-        .ok_or_else(|| detail(StatusCode::NOT_FOUND, missing))?;
+    let Some(length) = raster::file_size(read, id).await? else {
+        if raster::cloud_source(read, id).await?.is_some() {
+            return Err(detail(
+                StatusCode::CONFLICT,
+                "Cloud-backed rasters cannot be used as analysis input yet",
+            ));
+        }
+        return Err(detail(StatusCode::NOT_FOUND, missing));
+    };
     if length > MAX_INPUT as i64 {
         return Err(too_large("Input raster exceeds 64 MiB"));
     }
@@ -895,6 +910,201 @@ async fn store(
     Ok((StatusCode::CREATED, Json(value)))
 }
 
+/// ADR-010 publication: a committed cloud upload becomes a project raster layer.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PublishCloud {
+    upload_id: Uuid,
+    name: String,
+    /// `rgb`: bands 1-3 as colour (orthophoto); `band`: one band with a ramp (DSM/DTM).
+    render: String,
+    #[serde(default)]
+    band: Option<u8>,
+}
+
+/// Worker method and bands (a, b, c) for the existing `--store` renderer.
+fn publish_plan(input: &PublishCloud) -> Result<(&'static str, u8, u8, u8)> {
+    let name = input.name.trim();
+    if name.is_empty() || name.chars().count() > 160 {
+        return Err(invalid("Raster name is required"));
+    }
+    match (input.render.as_str(), input.band) {
+        ("rgb", None) => Ok(("rgb", 1, 2, 3)),
+        ("band", band) => {
+            let band = band.unwrap_or(1);
+            if !(1..=16).contains(&band) {
+                return Err(invalid("Band index outside raster"));
+            }
+            Ok(("band", band, 2, 3))
+        }
+        _ => Err(invalid("Render must be rgb (without band) or band")),
+    }
+}
+
+/// Copy the pinned object into the worker scratch with bounded, ETag-pinned range reads
+/// (one MiB in memory at a time) and hash exactly the bytes the worker will render.
+async fn stage_cloud_object(
+    scratch: &Scratch,
+    reader: &CommittedObjectReader,
+) -> Result<(PathBuf, String)> {
+    use sha2::{Digest, Sha256};
+    use tokio::io::AsyncWriteExt;
+    let path = scratch.path("source.tif");
+    let unavailable = |_| invalid("Raster workspace unavailable");
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .await
+        .map_err(unavailable)?;
+    let mut hasher = Sha256::new();
+    let mut offset = 0;
+    while offset < reader.size() {
+        let length = (reader.size() - offset).min(u64::from(MAX_RANGE_BYTES));
+        let chunk = reader
+            .read(offset, length as u32)
+            .await
+            .map_err(ComputeError::Storage)?;
+        if offset == 0 {
+            let magic = chunk.get(..4).and_then(|v| v.try_into().ok());
+            if !magic.is_some_and(valid_geotiff_magic) {
+                return Err(invalid("Only GeoTIFF objects can be published as rasters"));
+            }
+        }
+        hasher.update(&chunk);
+        file.write_all(&chunk).await.map_err(unavailable)?;
+        offset += length;
+    }
+    file.flush().await.map_err(unavailable)?;
+    Ok((path, hex::encode(hasher.finalize())))
+}
+
+/// Idempotent per upload: the second request returns the existing layer (200). Only the
+/// caller's own committed upload in this project can be published, by a project editor.
+/// The original object stays in cloud storage; the layer keeps its pyramid and a reference
+/// pinned to the verified size and ETag, never a copy of the object.
+async fn publish_cloud(
+    State(state): State<AppState>,
+    auth: ReadActor,
+    Path(ids): Path<(Uuid, Uuid)>,
+    req: Request,
+) -> Result<(StatusCode, Json<Value>)> {
+    if !crate::transfers::publication_enabled(&state.config) {
+        return Err(detail(StatusCode::NOT_FOUND, "Not Found"));
+    }
+    csrf_as(&state, &auth, req.headers())?;
+    let (_, data) = body(req, 16 * 1024).await?;
+    let input: PublishCloud =
+        serde_json::from_slice(&data).map_err(|_| ComputeError::InvalidRequest)?;
+    let (method, a, b, c) = publish_plan(&input)?;
+    let name = input.name.trim().to_owned();
+
+    let mut edit = authorize(&state, &auth, ids, true).await?;
+    if let Some(layer) = raster::cloud_layer_for_upload(&mut edit, input.upload_id).await? {
+        edit.commit().await?;
+        return Ok((StatusCode::OK, Json(layer)));
+    }
+    let object = raster::committed_cloud_object(&mut edit, input.upload_id)
+        .await?
+        .ok_or_else(|| detail(StatusCode::NOT_FOUND, "Committed cloud upload not found"))?;
+    let bytes = u64::try_from(object.bytes)
+        .map_err(|_| ComputeError::Domain(AppError::internal("invalid cloud object size")))?;
+    if bytes > MAX_INPUT as u64 {
+        return Err(too_large(
+            "Cloud objects up to 64 MiB can be published as raster layers",
+        ));
+    }
+    check_quota(&mut edit, 0).await?;
+    edit.commit().await?;
+
+    // No database transaction is open during provider reads or rendering.
+    let _permit = gate()?;
+    let key = TenantKey::stored(ids.0, ids.1, &object.object_key).map_err(ComputeError::Storage)?;
+    let client = crate::transfers::object_client().map_err(ComputeError::Storage)?;
+    let reader = CommittedObjectReader::open(client, key, bytes, &object.etag)
+        .await
+        .map_err(ComputeError::Storage)?;
+    let scratch = Scratch::create()?;
+    let (source, sha256) = stage_cloud_object(&scratch, &reader).await?;
+    let config = scratch.path("config.json");
+    tokio::fs::write(
+        &config,
+        json!({
+            "formula": null, "clip": null, "third": "-", "band_c": c, "factor": null,
+            "resampling": null, "sentinel_baseline": null, "params": null,
+        })
+        .to_string(),
+    )
+    .await
+    .map_err(|_| invalid("Raster workspace unavailable"))?;
+    let mut metadata = native_worker_with_timeout(
+        &scratch,
+        &[
+            OsStr::new("--store"),
+            source.as_os_str(),
+            OsStr::new("-"),
+            OsStr::new(method),
+            OsStr::new(&a.to_string()),
+            OsStr::new(&b.to_string()),
+            scratch.0.as_os_str(),
+            config.as_os_str(),
+        ],
+        65,
+        4 * MIB,
+    )
+    .await?;
+    let manifest = metadata
+        .as_object_mut()
+        .and_then(|m| m.remove("tiles"))
+        .ok_or_else(|| invalid("Invalid raster tile manifest"))?;
+    // Only the pyramid is kept; the worker's re-encoded copy is discarded with the scratch.
+    let tiles = read_tiles(&scratch, manifest, 0).await?;
+    drop(scratch);
+    let size = tiles.iter().map(|t| t.png.len()).sum::<usize>();
+    metadata["tile_count"] = json!(tiles.len());
+    metadata["source"] = json!({
+        "kind": "cloud_object",
+        "upload_id": object.upload_id,
+        "filename": object.filename,
+        "bytes": object.bytes,
+        "sha256": sha256,
+    });
+
+    let mut edit = authorize(&state, &auth, ids, true).await?;
+    // Still this actor's committed upload at the same verified version.
+    if raster::committed_cloud_object(&mut edit, object.upload_id)
+        .await?
+        .as_ref()
+        != Some(&object)
+    {
+        return Err(detail(
+            StatusCode::CONFLICT,
+            "The cloud upload changed during publication",
+        ));
+    }
+    check_quota(&mut edit, size).await?;
+    let actor_id = edit.actor_id();
+    let (layer, created) = raster::insert_cloud_layer(
+        &mut edit,
+        NewCloudRaster {
+            name,
+            metadata,
+            tiles,
+            object,
+            actor_id,
+            actor_display: auth.display_name().to_owned(),
+        },
+    )
+    .await?;
+    edit.commit().await?;
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(layer)))
+}
+
 async fn report(
     State(state): State<AppState>,
     auth: ReadActor,
@@ -1091,6 +1301,42 @@ async fn terrain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn publish(body: &str) -> std::result::Result<PublishCloud, serde_json::Error> {
+        serde_json::from_str(body)
+    }
+
+    #[test]
+    fn cloud_publication_requests_are_strict() {
+        let id = "\"upload_id\":\"6f1c2e8a-0000-4000-8000-000000000001\"";
+        let plan = |body: String| publish_plan(&publish(&body).unwrap()).ok();
+        assert_eq!(
+            plan(format!(r#"{{{id},"name":"Ortho","render":"rgb"}}"#)),
+            Some(("rgb", 1, 2, 3))
+        );
+        assert_eq!(
+            plan(format!(r#"{{{id},"name":"DSM","render":"band"}}"#)),
+            Some(("band", 1, 2, 3))
+        );
+        assert_eq!(
+            plan(format!(r#"{{{id},"name":"DSM","render":"band","band":4}}"#)),
+            Some(("band", 4, 2, 3))
+        );
+        for refused in [
+            format!(r#"{{{id},"name":"  ","render":"rgb"}}"#),
+            format!(r#"{{{id},"name":"{}","render":"rgb"}}"#, "x".repeat(161)),
+            format!(r#"{{{id},"name":"O","render":"rgb","band":1}}"#),
+            format!(r#"{{{id},"name":"O","render":"band","band":0}}"#),
+            format!(r#"{{{id},"name":"O","render":"band","band":17}}"#),
+            format!(r#"{{{id},"name":"O","render":"ndvi"}}"#),
+        ] {
+            assert_eq!(plan(refused.clone()), None, "{refused}");
+        }
+        // No client-chosen keys, URLs or paths are accepted.
+        assert!(publish(&format!(r#"{{{id},"name":"O","render":"rgb","key":"x"}}"#)).is_err());
+        assert!(publish(r#"{"name":"O","render":"rgb"}"#).is_err());
+        assert!(publish(r#"{"upload_id":"not-a-uuid","name":"O","render":"rgb"}"#).is_err());
+    }
 
     #[test]
     fn sentinel_profile_is_bounded() {
