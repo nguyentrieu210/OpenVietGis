@@ -175,7 +175,7 @@ function ServerSessions({client, org, pid, canAct, busy, refresh, onResume, onAb
   // Explicit, per-row consent; the map's raster catalog reloads on the same host afterwards.
   const publish = async (upload: CloudUpload, render: "rgb" | "band") => {
     if (!canAct || busy || publishing !== null || !publishable(upload)) return;
-    setPublishing(upload.id);
+    setPublishing(`${upload.id}/${render}`);
     setError("");
     setNotice("");
     try {
@@ -226,10 +226,10 @@ function ServerSessions({client, org, pid, canAct, busy, refresh, onResume, onAb
             <Button size="small" status="danger" disabled={busy || loading}>Hủy phiên</Button>
           </Popconfirm>}
           {publishable(item) && <Popconfirm title="Đăng ảnh màu (băng 1–3) thành lớp raster của dự án? Máy chủ đọc lại đúng phiên bản đã lưu; tệp gốc giữ nguyên." onOk={() => void publish(item, "rgb")}>
-            <Button size="small" loading={publishing === item.id} disabled={busy || loading || publishing !== null}>Đăng ảnh màu</Button>
+            <Button size="small" loading={publishing === `${item.id}/rgb`} disabled={busy || loading || publishing !== null}>Đăng ảnh màu</Button>
           </Popconfirm>}
           {publishable(item) && <Popconfirm title="Đăng băng 1 (DSM/DTM) thành lớp raster của dự án? Máy chủ đọc lại đúng phiên bản đã lưu; tệp gốc giữ nguyên." onOk={() => void publish(item, "band")}>
-            <Button size="small" disabled={busy || loading || publishing !== null}>Đăng mô hình độ cao</Button>
+            <Button size="small" loading={publishing === `${item.id}/band`} disabled={busy || loading || publishing !== null}>Đăng mô hình độ cao</Button>
           </Popconfirm>}
         </Space> : null},
     ]}/>}
