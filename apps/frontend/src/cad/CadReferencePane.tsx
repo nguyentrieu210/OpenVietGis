@@ -1,11 +1,11 @@
 // SPEC 102: read-only CAD ↔ GIS references beside the map in the one Studio Workbench.
 // CAD in GIS: server-decoded DXF (handles kept) drawn on the map. GIS and raster in CAD:
 // drawn under the same-origin viewer through the server's reviewed placement. Nothing is written back.
-import {useEffect,useRef,useState,type RefObject} from "react";
+import {useEffect,useLayoutEffect,useRef,useState,type RefObject} from "react";
 import type * as ml from "maplibre-gl";
 import {ApiError,loadCsrfToken,readSpatialFeatures,type ApiClient,type SpatialLayer} from "@openvietgis/client-sdk";
 import type {ProjectScope} from "@openvietgis/spatial-workspace/session";
-import {gisLayerReference,rasterReference,type ReferenceRejection,type SpatialReference} from "@openvietgis/spatial-workspace/spatial-reference";
+import {gisLayerReference,rasterReference,type CadPlacement,type ReferenceRejection,type SpatialReference} from "@openvietgis/spatial-workspace/spatial-reference";
 import {NativeDxfPanel} from "../NativeDxfPanel";
 import type {DxfView} from "./native-dxf";
 import type {CadFileVersion} from "./CadEditorPanel";
@@ -20,10 +20,21 @@ type Frame={doc:CadFileVersion;layer:CadReferenceLayer};
 type MapRef=Frame&{visible:boolean};
 type GisRef={ref:SpatialReference;frame:string;shapes:SvgShape[]};
 const MAX_PAGES=50;
-// shortcut: tile zoom assumes a ~1024 px wide pane, upgrade by measuring the SVG if tiles look blurry.
-const PANE_PIXELS=1024;
 const RASTER_TEXT={outside:"Ảnh nền nằm ngoài vùng đang xem.",limit:"Vùng xem cần quá nhiều ô ảnh; hãy phóng to.",unsupported:"Ảnh nền không dùng được với bản vẽ này."};
 const lossText=(l:CadReferenceLayer)=>l.loss.partial||l.loss.unsupported||l.loss.dropped?"Đã hiện "+l.featureCount+" đối tượng; bỏ qua "+(l.loss.unsupported+l.loss.dropped)+" đối tượng không hỗ trợ (chỉ đọc).":"Đã hiện "+l.featureCount+" đối tượng CAD (chỉ đọc).";
+
+/** Raster tiles under the drawing, planned for the viewer's measured size. A refusal is reported, never drawn as a guess. */
+function RasterTiles({client,scope,raster,placement,view,onStatus}:{client:ApiClient;scope:ProjectScope;raster:StoredRaster|undefined;placement:CadPlacement;view:DxfView;onStatus:(text:string)=>void}){
+ const g=useRef<SVGGElement>(null),[box,setBox]=useState<readonly [number,number]|null>(null);
+ useLayoutEffect(()=>{const svg=g.current?.ownerSVGElement;if(!svg)return;const measure=()=>setBox([svg.clientWidth,svg.clientHeight]);measure();const o=new ResizeObserver(measure);o.observe(svg);return()=>o.disconnect()},[]);
+ // The viewer letterboxes the drawing (xMidYMid meet), so the drawn width is bounded by both sides.
+ const px=box&&view.h>0?Math.min(box[0],box[1]*view.w/view.h):0,ref=raster?rasterReference(scope,raster,{read:true}):null;
+ const plan=raster&&ref?.ok&&px>0?planRasterUnderlay(placement,view,{reference:ref.reference,bounds:raster.bounds,maxzoom:raster.maxzoom},{pixelWidth:px}):null;
+ const status=ref&&!ref.ok?referenceMessage(ref.reason):plan&&!plan.ok?RASTER_TEXT[plan.reason]:"";
+ useEffect(()=>{onStatus(status)},[status]);
+ useEffect(()=>()=>onStatus(""),[]);
+ return <g ref={g} data-ovg-raster-pixels={Math.round(px)}>{raster&&plan?.ok&&plan.tiles.map(t=><image key={t.z+"/"+t.x+"/"+t.y} href={client.url(rasterTilePath(scope.organizationId,scope.projectId,raster.id,t))} x={0} y={0} width={t.size} height={t.size} preserveAspectRatio="none" transform={t.transform} opacity={0.85}/>)}</g>;
+}
 
 export function CadReferencePane({client,scope,map,ready,layers,rasters,expire}:{client:ApiClient;scope:ProjectScope;map:RefObject<ml.Map|null>;ready:boolean;layers:readonly SpatialLayer[];rasters:readonly StoredRaster[];expire:()=>void}){
  const base="/organizations/"+encodeURIComponent(scope.organizationId)+"/projects/"+encodeURIComponent(scope.projectId)+"/cad";
@@ -31,7 +42,7 @@ export function CadReferencePane({client,scope,map,ready,layers,rasters,expire}:
  const [frame,setFrame]=useState<Frame|null>(null),[onMap,setOnMap]=useState<MapRef[]>([]),[gis,setGis]=useState<Record<string,GisRef>>({}),[rasterId,setRasterId]=useState("");
  const [message,setMessage]=useState(""),[busy,setBusy]=useState(false),[rasterNote,setRasterNote]=useState("");
  // Bumped only when the project scope changes; late results from the old scope are dropped.
- const epoch=useRef(0),frameKey=useRef(""),rasterIssue=useRef("");
+ const epoch=useRef(0),frameKey=useRef("");
  frameKey.current=frame?.layer.reference.key??"";
  const doc=versions.find(v=>v.version===ver)??null;
  const fail=(e:unknown)=>{if(e instanceof ApiError){if(e.status===401){expire();return}void e.readPayload().then(p=>setMessage(referenceMessage(rejectionFromStatus(e.status,p.code))))}else if(!(e instanceof DOMException&&e.name==="AbortError"))setMessage(e instanceof Error?e.message:"Không thể mở tham chiếu.")};
@@ -70,8 +81,6 @@ export function CadReferencePane({client,scope,map,ready,layers,rasters,expire}:
  // Lost access or a new source revision stops drawing that layer until the user refreshes it.
  useEffect(()=>{const lost=Object.entries(gis).flatMap(([id,g])=>{const s=gisReferenceState(g.ref,layers.find(l=>l.id===id),scope);return s.ok?[]:[[id,s.reason] as const]});if(!lost.length)return;
   setGis(old=>{const next={...old};for(const [id] of lost)delete next[id];return next});reject(lost[0]![1])},[layers,gis]);
- // shortcut: the underlay reports raster refusals through a ref read after the pane renders; a zoom-only re-render of the viewer updates it on the next pane render.
- useEffect(()=>{if(rasterIssue.current!==rasterNote)setRasterNote(rasterIssue.current)});
  const loadGis=async(l:SpatialLayer)=>{
   const f=frame;if(!f?.layer.reference.placement)return;const r=gisLayerReference(scope,l);if(!r.ok){reject(r.reason);return}
   const e=epoch.current,key=f.layer.reference.key,placement=f.layer.reference.placement;setBusy(true);setMessage("");
@@ -88,11 +97,8 @@ export function CadReferencePane({client,scope,map,ready,layers,rasters,expire}:
  };
  const raster=rasters.find(r=>r.id===rasterId);
  const underlay=(view:DxfView)=>{
-  const placement=frame?.layer.reference.placement;rasterIssue.current="";if(!placement)return null;
-  const r=raster,ref=r?rasterReference(scope,r,{read:true}):null,plan=r&&ref?.ok?planRasterUnderlay(placement,view,{reference:ref.reference,bounds:r.bounds,maxzoom:r.maxzoom},{pixelWidth:PANE_PIXELS}):null;
-  if(ref&&!ref.ok)rasterIssue.current=referenceMessage(ref.reason);else if(plan&&!plan.ok)rasterIssue.current=RASTER_TEXT[plan.reason];
-  const tiles=r&&plan?.ok?plan.tiles:[];
-  return <>{r&&tiles.map(t=><image key={t.z+"/"+t.x+"/"+t.y} href={client.url(rasterTilePath(scope.organizationId,scope.projectId,r.id,t))} x={0} y={0} width={t.size} height={t.size} preserveAspectRatio="none" transform={t.transform} opacity={0.85}/>)}
+  const placement=frame?.layer.reference.placement;if(!placement)return null;
+  return <><RasterTiles client={client} scope={scope} raster={raster} placement={placement} view={view} onStatus={setRasterNote}/>
    <g fill="none" stroke="#7bd88f" strokeWidth={Math.max(view.w,view.h)/500}>{Object.entries(gis).filter(([,g])=>g.frame===frameKey.current).flatMap(([id,g])=>g.shapes.map(s=>s.kind==="point"?<circle key={id+s.id} cx={s.x} cy={s.y} r={Math.max(view.w,view.h)/180} fill="#7bd88f"/>:<path key={id+s.id} d={s.d}/>))}</g></>;
  };
  return <section className="ovg-cad-reference" aria-label="Tham chiếu CAD và GIS" aria-busy={busy}>

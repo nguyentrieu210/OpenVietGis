@@ -1,6 +1,7 @@
 //! SPEC 102 SC-003: the read-only CAD reference route over the real HTTP router and PostGIS.
 //! Checks that run before the bounded worker: CSRF, Read access for an invited editor,
-//! tenant/project scope, DWG refusal, client-supplied placement refusal, the missing-placement
+//! tenant/project scope (another organization included), service credentials and GIS-scoped
+//! accounts refused, DWG refusal, client-supplied placement refusal, the missing-placement
 //! code, no storage key in any reply, and no conversion written. The worker itself is covered
 //! by spec102_cad_reference_cli.rs. Disposable database only.
 
@@ -10,7 +11,9 @@ mod common;
 use axum::body::Body;
 use http::{Request, StatusCode};
 use openvietgis_api_rust::{build_router, AppConfig, AppState};
+use ovg_storage::tenancy::{GrantInput, TenantTx};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -41,12 +44,29 @@ impl Http {
         if csrf {
             request = request.header("x-openvietgis-csrf", &self.csrf[who]);
         }
-        let response = self
-            .app
-            .clone()
-            .oneshot(request.body(Body::from(body)).unwrap())
-            .await
+        self.reply(request.body(Body::from(body)).unwrap()).await
+    }
+
+    /// A service principal: bearer only, no browser cookie and no CSRF.
+    async fn bearer(
+        &self,
+        token: &str,
+        method: &str,
+        uri: &str,
+        body: Vec<u8>,
+    ) -> (StatusCode, Value) {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body))
             .unwrap();
+        self.reply(request).await
+    }
+
+    async fn reply(&self, request: Request<Body>) -> (StatusCode, Value) {
+        let response = self.app.clone().oneshot(request).await.unwrap();
         let status = response.status();
         let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
             .await
@@ -195,6 +215,101 @@ async fn reference_route_is_read_only_scoped_and_fails_closed() {
     let dwg = http.upload("site.dwg", &dwg).await;
     let (status, _) = http.reference(0, true, &base, &dwg, json!({})).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Another organization: neither side can reach the document across the tenant boundary.
+    let tag = Uuid::new_v4().simple().to_string()[..12].to_owned();
+    let mut tx = TenantTx::begin(&s.pool, s.b.0, s.b.1, "SPEC102 B")
+        .await
+        .unwrap();
+    let (foreign, _) = tx
+        .create_organization("SPEC102 foreign", &format!("f102-{tag}"))
+        .await
+        .unwrap();
+    let foreign_project = tx
+        .create_project(foreign.id, None, "Foreign", &format!("foreign-{tag}"))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let foreign_base = format!(
+        "/api/v1/organizations/{}/projects/{}",
+        foreign.id, foreign_project.id
+    );
+    for who in 0..2 {
+        let (status, _) = http
+            .reference(who, true, &foreign_base, &dxf, json!({}))
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "cross-tenant as user {who}");
+    }
+
+    // A service credential that can read the project is still refused decoded CAD.
+    let mut tx = TenantTx::begin(&s.pool, s.a.0, s.a.1, "SPEC102 A")
+        .await
+        .unwrap();
+    let principal = tx
+        .create_principal(s.org, "spec102-reader", None)
+        .await
+        .unwrap();
+    let principal_id: Uuid = principal["id"].as_str().unwrap().parse().unwrap();
+    tx.create_grant(
+        s.org,
+        GrantInput {
+            subject_kind: "service_principal",
+            subject_id: principal_id,
+            scope_kind: "project",
+            workspace_id: None,
+            project_id: Some(s.project),
+            role: "viewer",
+        },
+    )
+    .await
+    .unwrap();
+    let credential = tx
+        .issue_credential(
+            s.org,
+            principal_id,
+            "spec102",
+            Some(BTreeSet::from(["project.read".to_owned()])),
+            None,
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let secret = credential["secret"].as_str().unwrap().to_owned();
+    let (status, layers) = http
+        .bearer(&secret, "GET", &format!("{base}/layers"), Vec::new())
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the credential itself is valid: {layers}"
+    );
+    let layer_id = layers["items"][0]["id"].as_str().unwrap().to_owned();
+    let uri = format!(
+        "{base}/cad/documents/{}/versions/{}/reference",
+        dxf["id"].as_str().unwrap(),
+        dxf["version"]
+    );
+    let (status, body) = http.bearer(&secret, "POST", &uri, b"{}".to_vec()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // A GIS-scoped account cannot get a file-level reference: entities cannot be redacted.
+    let (status, rule) = http
+        .send(
+            0,
+            true,
+            "POST",
+            &format!("{base}/access/rules"),
+            "application/json",
+            json!({"user_id": s.b.0, "layer_id": layer_id, "actions": ["read"]})
+                .to_string()
+                .into_bytes(),
+        )
+        .await;
+    assert!(status.is_success(), "{status} {rule}");
+    let (status, body) = http.reference(1, true, &base, &dxf, json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, _) = http.reference(0, true, &base, &dxf, json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "the owner is not scoped");
 
     // No reference call created a conversion record.
     let (status, conversions) = http
