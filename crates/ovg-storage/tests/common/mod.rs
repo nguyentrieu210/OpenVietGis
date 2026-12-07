@@ -17,6 +17,8 @@ pub struct Seeded {
     pub org: Uuid,
     pub project: Uuid,
     pub source: Uuid,
+    /// The layer over `source`.
+    pub layer: Uuid,
     /// (user, browser session) of the owner and of the invited editor.
     pub a: (Uuid, Uuid),
     pub b: (Uuid, Uuid),
@@ -120,6 +122,7 @@ pub async fn seed() -> Seeded {
         .unwrap();
     read.commit().await.unwrap();
     let source: Uuid = created["source_id"].as_str().unwrap().parse().unwrap();
+    let layer: Uuid = created["layer_id"].as_str().unwrap().parse().unwrap();
 
     // Matched in place so the borrowed pool is released before it moves into the result.
     match EditScope::begin(
@@ -161,6 +164,7 @@ pub async fn seed() -> Seeded {
         org: org.id,
         project: project.id,
         source,
+        layer,
         a: (actor_a, session_a),
         b: (actor_b, session_b),
         tokens: [token_a, token_b],
