@@ -5,6 +5,7 @@ mod geometry;
 mod native_draft;
 mod placement;
 mod records;
+pub(crate) mod reference;
 use crate::connectors::transfer_worker::WorkerError;
 use crate::transfers::codec::{py_float, Geom};
 use ovg_storage::spatial_pins::{schema_revision_digest, FieldSpec};

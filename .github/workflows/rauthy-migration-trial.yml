@@ -88,6 +88,8 @@ jobs:
           # Processing jobs: claim and publish in separate short transactions; cancel wins over a running claim.
           cargo test --locked -p ovg-storage --test processing_job_claim -- --ignored --nocapture
           cargo test --locked -p openvietgis-api-rust --features spec085-rebase-candidate --test spec085_rebase_http -- --ignored --nocapture
+          # SPEC 102 read-only CAD reference route: CSRF, Read, scope, DWG, no writes.
+          cargo test --locked -p openvietgis-api-rust --test spec102_cad_reference_http -- --ignored --nocapture
           cargo test --locked -p openvietgis-api-rust --lib --features spec085-rebase-candidate editing::tests
           # SSE streams share one LISTEN connection per API process.
           cargo test --locked -p ovg-storage --test notice_hub -- --ignored --nocapture

@@ -13,7 +13,7 @@ import type {StudioDockContribution} from "./studio-contract";
 import "@openvietgis/ui-react/workbench/styles/studio-dockview.css";
 import type {MapArea} from "./adaptive-workbench";
 import {projectMapPanels,projectPanel,areaPanels,areaWorkspace,AREA_LAYOUTS} from "@openvietgis/ui-react/workbench/project-panels";
-type PanelId="map"|"layers"|"inspector"|"tools"|"attributes"|"comparison"|"comparison2"|"comparison3"|"temporal"|"processing"|"modeler"|"ai"|"scene"|"overview";
+type PanelId="map"|"cad"|"layers"|"inspector"|"tools"|"attributes"|"comparison"|"comparison2"|"comparison3"|"temporal"|"processing"|"modeler"|"ai"|"scene"|"overview";
 type Api=Parameters<NonNullable<ComponentProps<typeof Workbench>["onReady"]>>[0];
 type PanelProps=Parameters<PanelSpec["render"]>[0];
 type Slots=Record<Exclude<PanelId,'overview'>,ReactNode>;
@@ -32,6 +32,8 @@ const corePanels:PanelSpec[]=[
  projectPanel("modeler",Slot),
  projectPanel("ai",Slot),
  projectPanel("scene",Slot),
+ // SPEC 102: read-only CAD reference uses the canonical project panel registry.
+ projectPanel("cad",Slot,{title:"Tham chiếu CAD ↔ GIS",initialWidth:520}),
  projectPanel("overview",Slot)
 ];
 export function studioDockPanels(contribution?:Contribution){
