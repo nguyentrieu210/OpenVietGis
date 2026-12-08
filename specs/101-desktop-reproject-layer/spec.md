@@ -1,6 +1,6 @@
 # SPEC 101 — Desktop Reproject Layer (QGIS parity)
 
-**Status:** Accepted by the owner 2026-12-07 (spec, ADR-016, SC-008 budgets). Implemented in `#224` (branch `feat/101-desktop-reproject-layer`, CI evidence at `c0c6cd6e`) and `#229` (review fixes, SC-008 performance). SC-008 met at `2d4e024d` (run 47715688119, Windows runner): 200 000 parcels reprojected in 17.9 s, +7 MiB, viewport tiles 1.36x the WGS 84 layer, a cancel leaves no layer.
+**Status:** Accepted by the owner 2026-12-07 (spec, ADR-016, SC-008 budgets). Implemented in `#224` (branch `feat/101-desktop-reproject-layer`, CI evidence at `c0c6cd6e`) and `#229` (review fixes, SC-008 performance). SC-008 met at the final code SHA `93af4091` (run 47787686919, Windows runner): 200 000 parcels reprojected in 20.9 s, +7 MiB, viewport tiles 1.16x the WGS 84 layer, a cancel leaves no layer.
 **Parent:** ROADMAP R008 (Processing & Jobs) and R003 (CRS), Group A (SPEC 086 + 089 + 095). Owner exception to the 2026-12-06 scope lock, approved 2026-12-07 for this item only.
 **Depends on:** SPEC 086 (national VN-2000 routes), SPEC 088 (Desktop GIS projects), SPEC 089/095 (shared registry, 31 tools), `#216` (Desktop local 30/31).
 **Architecture:** [ADR-016 — Per-layer storage CRS in Desktop projects](../../docs/adr/ADR-016-desktop-layer-crs.md) (Accepted 2026-12-07).
