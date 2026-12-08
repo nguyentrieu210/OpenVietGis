@@ -4,7 +4,7 @@
  * editing do not see them. Never touches sources or layers outside the prefix.
  */
 import type {FeatureCollection} from "geojson";
-import type {CircleLayerSpecification,GeoJSONSource,LineLayerSpecification,Map as MLMap} from "maplibre-gl";
+import type {CircleLayerSpecification,GeoJSONSource,LineLayerSpecification,Map as MLMap} from "../map-surface";
 import type {CadReferenceProps} from "./cad-reference.ts";
 
 export const CAD_REFERENCE_PREFIX="ovg-cad-ref:";

@@ -2,7 +2,7 @@
 // CAD in GIS: server-decoded DXF (handles kept) drawn on the map. GIS and raster in CAD:
 // drawn under the same-origin viewer through the server's reviewed placement. Nothing is written back.
 import {useEffect,useLayoutEffect,useRef,useState,type RefObject} from "react";
-import type * as ml from "maplibre-gl";
+import type * as ml from "../map-surface";
 import {ApiError,loadCsrfToken,readSpatialFeatures,type ApiClient,type SpatialLayer} from "@openvietgis/client-sdk";
 import type {ProjectScope} from "@openvietgis/spatial-workspace/session";
 import {gisLayerReference,rasterReference,type CadPlacement,type ReferenceRejection,type SpatialReference} from "@openvietgis/spatial-workspace/spatial-reference";
@@ -65,7 +65,7 @@ export function CadReferencePane({client,scope,map,ready,layers,rasters,expire}:
   catch(x){if(e===epoch.current){drop(d);fail(x)}}finally{if(e===epoch.current)setBusy(false)}
  };
  useEffect(()=>{const m=map.current;if(!ready||!m)return;const items=onMap.map(r=>({key:r.layer.reference.key,collection:r.layer.collection,visible:r.visible}));
-  // MapLibre refuses sources while the style is still loading; retry once it settles.
+  // The renderer refuses sources while the style is still loading; retry once it settles.
   const sync=()=>{try{syncCadReferenceLayers(m,items)}catch{m.once("idle",sync)}};sync();m.on("style.load",sync);
   return()=>{m.off("style.load",sync);m.off("idle",sync)}},[ready,onMap]);
  // Identify reuses the existing CAD↔feature link lookup (cad_bridge links route); links are only read.
