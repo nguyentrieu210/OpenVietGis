@@ -24,7 +24,8 @@ release approval before production use.
   `RUST_RUNTIME_DATABASE_URL`, `MIGRATION_DATABASE_URL`, `SESSION_SECRET`,
   `CSRF_SECRET`, `BOOTSTRAP_SECRET`, `PUBLIC_HTTPS_ORIGIN`,
   `OIDC_PROVIDERS_JSON`. Optional: `POSTGRES_USER`, `POSTGRES_DB`,
-  `HTTP_PORT`. The runtime URL is a SQLx `postgresql://` URI to the restricted
+  `HTTP_PORT`, `OVG_RUST_FEATURES` (build candidates; see the comment in
+  `docker-compose.prod.yml`). The runtime URL is a SQLx `postgresql://` URI to the restricted
   role at host `postgres`; the migration URL is the owner URI for the same
   database. Use correctly URL-encoded passwords and no query overrides.
   The only application service is the Rust API (SPEC 085); the FastAPI stack
