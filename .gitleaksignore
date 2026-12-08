@@ -47,3 +47,16 @@ ad7f4799b12713ce7c3479f097c670882640f35d:apps/api-rust/src/middleware.rs:generic
 ad7f4799b12713ce7c3479f097c670882640f35d:apps/api-rust/src/middleware.rs:generic-api-key:108
 ad7f4799b12713ce7c3479f097c670882640f35d:apps/api-rust/src/middleware.rs:generic-api-key:109
 ad7f4799b12713ce7c3479f097c670882640f35d:apps/api-rust/src/middleware.rs:generic-api-key:111
+
+# Exact historical false positives from CI run 47852877629, independently
+# checked in the original blobs. UUID test input, synthetic R015 drill,
+# scanner test vectors, documentation prose, and public Ed25519 fixture keys.
+# No rule, path, credential, or future commit is exempted.
+8007ec509c5f164f1d8896ab227e06c14166f93f:crates/ovg-storage/src/editing/domain.rs:generic-api-key:784
+5246b1231fd87dcd2f92579e9b5f2d8eae4bac6c:tools/ovg-ops/src/r015_drill.rs:generic-api-key:295
+2e50c8dcc6bd776ff8175cbbe232bc8564c1e142:tools/ovg-ops/tests/cli.rs:generic-api-key:225
+2e50c8dcc6bd776ff8175cbbe232bc8564c1e142:tools/ovg-ops/tests/cli.rs:generic-api-key:241
+2e50c8dcc6bd776ff8175cbbe232bc8564c1e142:tools/ovg-ops/src/secrets.rs:generic-api-key:518
+8f5cae68d8fdea234668ed22dba5b677d60473b9:specs/074-cross-platform-native-desktop/evidence/w2-universal-r3.md:generic-api-key:169
+f3e562e3dc284e54c90a5cecc70b148c0033b196:packages/flutter-plugin-sdk/test/fixtures/release-v2.json:generic-api-key:80
+f3e562e3dc284e54c90a5cecc70b148c0033b196:packages/flutter-plugin-sdk/test/fixtures/release-v2.json:generic-api-key:86
