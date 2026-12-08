@@ -13,8 +13,10 @@ x-app-environment: &app-environment
   OPENVIETGIS_INVITATION_WEB_PATH: /app
 
 # `full` keeps the house-numbering routes whose schema the migrate job applies.
-# OVG_RUST_FEATURES is empty unless an operator opts into a candidate listed in Dockerfile.api-rust
-# (e.g. desktop-auth-candidate,mobile-auth-candidate; their offline signing keys are passed to `api` below).
+# OVG_RUST_FEATURES is empty unless an operator opts into a candidate listed in Dockerfile.api-rust.
+# With desktop-auth-candidate,mobile-auth-candidate this fixture serves Desktop/Mobile sign-in and online
+# reads only: offline leases, the Desktop managed store and native edits stay refused, because their keys,
+# allowlists and switches are not passed to `api`. Review those paths before adding them.
 x-api-build: &api-build
   context: ../..
   dockerfile: infra/rust-platform/Dockerfile.api-rust
@@ -74,11 +76,6 @@ services:
       OPENVIETGIS_DATABASE_URL: ${RUST_RUNTIME_DATABASE_URL:?set RUST_RUNTIME_DATABASE_URL}
       OPENVIETGIS_DB_MAX_CONNECTIONS: "8"
       OVG_CORS_ORIGINS: ${PUBLIC_HTTPS_ORIGIN:?set PUBLIC_HTTPS_ORIGIN}
-      # Offline leases of the Desktop/Mobile auth candidates; empty keeps them refused.
-      OVG_DESKTOP_OFFLINE_SIGNING_KEY_HEX: ${OVG_DESKTOP_OFFLINE_SIGNING_KEY_HEX:-}
-      OVG_DESKTOP_OFFLINE_KEY_ID: ${OVG_DESKTOP_OFFLINE_KEY_ID:-}
-      OVG_MOBILE_OFFLINE_SIGNING_KEY_HEX: ${OVG_MOBILE_OFFLINE_SIGNING_KEY_HEX:-}
-      OVG_MOBILE_OFFLINE_KEY_ID: ${OVG_MOBILE_OFFLINE_KEY_ID:-}
     volumes:
       - artifacts:/var/lib/openvietgis/artifacts
     healthcheck:
