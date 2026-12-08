@@ -19,3 +19,11 @@ test("optional drawing editors and survey terrain stay out of the eager workspac
   assert.equal(live.includes('from "./cad/CadReferencePane"'), false, "CAD reference pane loaded with the map");
   assert.ok(live.includes('import("./cad/CadReferencePane")'), "CAD reference pane missing lazy entry");
 });
+
+test("CAD reference consumers use only the canonical renderer compatibility boundary", () => {
+  for (const path of ["./src/cad/CadReferencePane.tsx", "./src/cad/cad-reference-overlay.ts"]) {
+    const content = read(path);
+    assert.doesNotMatch(content, /(?:from\s*|import\s*(?:\(\s*)?)["']maplibre-gl(?:\/[^"']*)?["']/);
+    assert.ok(content.includes('from "../map-surface"'), path + " must use the shared surface");
+  }
+});
