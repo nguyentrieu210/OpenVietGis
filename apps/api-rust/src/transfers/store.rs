@@ -25,7 +25,7 @@ fn io(error: std::io::Error) -> TransferError {
 }
 
 /// `^[a-z0-9][a-z0-9/_.-]{0,199}$` without `..` segments.
-fn valid_key(key: &str) -> bool {
+pub(super) fn valid_key(key: &str) -> bool {
     let bytes = key.as_bytes();
     !bytes.is_empty()
         && bytes.len() <= 200

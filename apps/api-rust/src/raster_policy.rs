@@ -12,6 +12,7 @@ use axum::{Json, Router};
 use ovg_core::AppError;
 use ovg_storage::catalog::ProjectReadPolicy;
 use ovg_storage::raster;
+use ovg_storage::transfers::TransferError;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -31,6 +32,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route(
             &format!("{BASE}/layers/{{layer_id}}/tiles/{{z}}/{{x}}/{{tile}}"),
             get(raster_tile),
+        )
+        .route(
+            &format!("{BASE}/layers/{{layer_id}}/tilejson"),
+            get(raster_tilejson),
         )
         .route(
             &format!("{BASE}/layers/{{layer_id}}/file"),
@@ -53,11 +58,120 @@ async fn list_raster_layers(
         ProjectReadPolicy::Unrestricted,
     )
     .await?;
-    let result = raster::list_layers(&mut read)
+    let mut result = raster::list_layers(&mut read)
         .await
         .map_err(CatalogError::Application)?;
     read.commit().await.map_err(CatalogError::Application)?;
+    // WebP tiles are read from Cloud storage: with Cloud off, clients keep the PNG tiles.
+    if !state.config.cloud_uploads_candidate {
+        for item in result["items"].as_array_mut().into_iter().flatten() {
+            if let Some(item) = item.as_object_mut() {
+                item.remove("webp");
+            }
+        }
+    }
     Ok(Json(result))
+}
+
+/// The one derived WebP archive of a cloud-backed layer (SPEC 103 FR-006).
+pub(crate) const DERIVED_PMTILES: &str = "tiles.pmtiles";
+
+/// `orgs/{org}/projects/{project}/artifacts/{layer}/v1/tiles.pmtiles`: derived from the layer,
+/// so the database keeps only the pin (size, ETag).
+pub(crate) fn derived_key(
+    (organization_id, project_id): (Uuid, Uuid),
+    layer_id: Uuid,
+) -> Result<crate::transfers::object_s3::TenantKey, TransferError> {
+    crate::transfers::object_s3::TenantKey::new(
+        organization_id,
+        project_id,
+        layer_id,
+        1,
+        DERIVED_PMTILES,
+    )
+}
+
+/// One WebP tile of the layer's pinned archive: the header and root directory, then the tile,
+/// each a single `If-Match` range of the verified version. `None` when the tile is not there.
+// shortcut: two provider reads per tile; cache the root per (layer, ETag) if latency matters.
+async fn webp_tile(
+    client: &crate::transfers::object_s3::S3Client,
+    ids: (Uuid, Uuid),
+    layer_id: Uuid,
+    (bytes, etag): (i64, String),
+    (z, x, y): (i32, i32, i32),
+) -> Result<Option<Vec<u8>>, TransferError> {
+    use crate::transfers::object_s3::{ObjectHead, MAX_RANGE_BYTES};
+    let corrupt = || TransferError::internal("derived PMTiles archive is invalid");
+    let key = derived_key(ids, layer_id)?;
+    let object = ObjectHead {
+        size: u64::try_from(bytes).map_err(|_| corrupt())?,
+        etag: Some(etag),
+    };
+    let first = object.size.min(ovg_pmtiles::ROOT_LIMIT as u64) as u32;
+    let first = client.read_range(&key, &object, 0, first).await?;
+    let header = ovg_pmtiles::Header::decode(&first, object.size).map_err(|_| corrupt())?;
+    let (offset, len) = (header.root.0 as usize, header.root.1 as usize);
+    let entries =
+        ovg_pmtiles::decode_directory(&first[offset..offset + len]).map_err(|_| corrupt())?;
+    let id = ovg_pmtiles::tile_id(z as u8, x as u32, y as u32).map_err(|_| corrupt())?;
+    let Some(entry) = ovg_pmtiles::find(&entries, id) else {
+        return Ok(None);
+    };
+    let length = u32::try_from(entry.len)
+        .ok()
+        .filter(|length| *length <= MAX_RANGE_BYTES && entry.offset + entry.len <= header.tiles.1)
+        .ok_or_else(corrupt)?;
+    let tile = client
+        .read_range(&key, &object, header.tiles.0 + entry.offset, length)
+        .await?;
+    Ok(Some(tile))
+}
+
+/// TileJSON 3.0 for the layer's WebP tiles, only while its archive is pinned and Cloud is on.
+async fn raster_tilejson(
+    State(state): State<AppState>,
+    auth: ReadActor,
+    Path((organization_id, project_id, layer_id)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Response, RasterHttpError> {
+    // Hidden while Cloud is off (SPEC 103 SC-002); Rust-only, so machine principals are refused.
+    if !state.config.cloud_uploads_candidate {
+        return Err(RasterHttpError::NotFound("WebP tiles not available"));
+    }
+    if !auth.is_human() {
+        return Err(RasterHttpError::Domain(AppError::forbidden(
+            "TileJSON requires human project access",
+        )));
+    }
+    let mut read = read_as(
+        &state,
+        &auth,
+        organization_id,
+        project_id,
+        ProjectReadPolicy::Unrestricted,
+    )
+    .await
+    .map_err(RasterHttpError::Access)?;
+    let pin = raster::derived_pmtiles(&mut read, layer_id)
+        .await
+        .map_err(RasterHttpError::Domain)?;
+    let layer = raster::metadata(&mut read, layer_id)
+        .await
+        .map_err(RasterHttpError::Domain)?;
+    read.commit().await.map_err(RasterHttpError::Domain)?;
+    let (Some(_), Some((name, metadata))) = (pin, layer) else {
+        return Err(RasterHttpError::NotFound("WebP tiles not available"));
+    };
+    let tiles = format!(
+        "{}/api/v1/organizations/{organization_id}/projects/{project_id}/raster/layers/{layer_id}/tiles/{{z}}/{{x}}/{{y}}.webp",
+        state.config.api_public_base_url.trim_end_matches('/')
+    );
+    let tilejson = serde_json::json!({
+        "tilejson": "3.0.0", "name": name, "scheme": "xyz", "format": "webp",
+        "tiles": [tiles], "minzoom": metadata["webp"]["minzoom"],
+        "maxzoom": metadata["webp"]["maxzoom"], "bounds": metadata["bounds"],
+    });
+    Ok((no_cache_headers(), Json(tilejson)).into_response())
 }
 
 fn no_cache_headers() -> HeaderMap {
@@ -85,16 +199,29 @@ async fn raster_tile(
         String,
     )>,
 ) -> Result<Response, RasterHttpError> {
-    let y = tile
-        .strip_suffix(".png")
-        .and_then(|value| value.parse::<i32>().ok())
-        .ok_or(RasterHttpError::NotFound("Tile not found"))?;
+    let (y, webp) = match tile.rsplit_once('.') {
+        Some((y, "png")) => (y, false),
+        Some((y, "webp")) => (y, true),
+        _ => return Err(RasterHttpError::NotFound("Tile not found")),
+    };
+    let y = y
+        .parse::<i32>()
+        .map_err(|_| RasterHttpError::NotFound("Tile not found"))?;
     if !(0..=20).contains(&z) {
         return Err(RasterHttpError::NotFound("Tile not found"));
     }
     let limit = 1_i32 << z;
     if x < 0 || y < 0 || x >= limit || y >= limit {
         return Err(RasterHttpError::NotFound("Tile not found"));
+    }
+    // WebP tiles read the Cloud bucket (SPEC 103): hidden while Cloud is off, human sessions only.
+    if webp && !state.config.cloud_uploads_candidate {
+        return Err(RasterHttpError::NotFound("Tile not found"));
+    }
+    if webp && !auth.is_human() {
+        return Err(RasterHttpError::Domain(AppError::forbidden(
+            "WebP tiles require human project access",
+        )));
     }
 
     let mut read = read_as(
@@ -106,18 +233,37 @@ async fn raster_tile(
     )
     .await
     .map_err(RasterHttpError::Access)?;
-    let png = raster::tile(&mut read, layer_id, z, x, y)
-        .await
-        .map_err(RasterHttpError::Domain)?;
-    read.commit().await.map_err(RasterHttpError::Domain)?;
-    let Some(png) = png else {
+    let image = if webp {
+        let pin = raster::derived_pmtiles(&mut read, layer_id)
+            .await
+            .map_err(RasterHttpError::Domain)?;
+        read.commit().await.map_err(RasterHttpError::Domain)?;
+        match pin {
+            Some(pin) => {
+                let client = crate::transfers::object_client().map_err(RasterHttpError::Storage)?;
+                let ids = (organization_id, project_id);
+                webp_tile(&client, ids, layer_id, pin, (z, x, y))
+                    .await
+                    .map_err(RasterHttpError::Storage)?
+            }
+            None => None,
+        }
+    } else {
+        let png = raster::tile(&mut read, layer_id, z, x, y)
+            .await
+            .map_err(RasterHttpError::Domain)?;
+        read.commit().await.map_err(RasterHttpError::Domain)?;
+        png
+    };
+    let Some(image) = image else {
         return Err(RasterHttpError::NotFound("Tile not found"));
     };
 
-    let mut response = Response::new(Body::from(png));
+    let mut response = Response::new(Body::from(image));
+    let kind = if webp { "image/webp" } else { "image/png" };
     response
         .headers_mut()
-        .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
     for (name, value) in no_cache_headers() {
         if let Some(name) = name {
             response.headers_mut().insert(name, value);
@@ -183,6 +329,25 @@ async fn raster_file(
             .map_err(|_| RasterHttpError::Domain(AppError::internal("invalid raster filename")))?,
     );
 
+    if let Some(source) = raster::cloud_source(&mut read, layer_id)
+        .await
+        .map_err(RasterHttpError::Domain)?
+    {
+        read.commit().await.map_err(RasterHttpError::Domain)?;
+        // Switching Cloud off stops provider reads; the stored tiles keep rendering.
+        if !state.config.cloud_uploads_candidate {
+            return Err(RasterHttpError::NotFound("Raster file not available"));
+        }
+        return cloud_range(
+            organization_id,
+            project_id,
+            source,
+            headers.get(header::RANGE),
+            response_headers,
+        )
+        .await;
+    }
+
     if let Some(range) = headers.get(header::RANGE) {
         let range = range
             .to_str()
@@ -232,6 +397,73 @@ async fn raster_file(
     Ok(response)
 }
 
+/// The first `max` bytes of a satisfiable range: a COG reader asks for headers and tiles,
+/// and a shorter `206` with its exact `Content-Range` stays within one bounded read.
+fn capped_range((start, end): (i64, i64), max: i64) -> (i64, i64) {
+    (start, end.min(start + max - 1))
+}
+
+/// A whole-file read of a cloud-backed layer is not a capability (SPEC 103 FR-005).
+pub(crate) fn range_only() -> AppError {
+    AppError::conflict(
+        "RASTER_SOURCE_RANGE_ONLY",
+        "This raster is stored in Cloud and is read only in byte ranges; whole-file download is not supported.",
+    )
+}
+
+/// A cloud-backed layer (ADR-010) is read only in bounded ranges of its pinned version;
+/// the whole object is never streamed or loaded.
+async fn cloud_range(
+    organization_id: Uuid,
+    project_id: Uuid,
+    (object_key, bytes, etag): (String, i64, String),
+    range: Option<&HeaderValue>,
+    mut response_headers: HeaderMap,
+) -> Result<Response, RasterHttpError> {
+    use crate::transfers::object_s3::{CommittedObjectReader, TenantKey, MAX_RANGE_BYTES};
+    if range.is_none() {
+        return Err(RasterHttpError::Domain(range_only()));
+    }
+    let Some((start, end)) = range
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| parse_raster_byte_range(value, bytes))
+        .map(|range| capped_range(range, i64::from(MAX_RANGE_BYTES)))
+    else {
+        return Err(RasterHttpError::RangeNotSatisfiable(
+            Some(bytes),
+            response_headers,
+        ));
+    };
+    let read = async {
+        let key = TenantKey::stored(organization_id, project_id, &object_key)?;
+        let reader = CommittedObjectReader::open(
+            crate::transfers::object_client()?,
+            key,
+            u64::try_from(bytes).map_err(|_| TransferError::internal("invalid object size"))?,
+            &etag,
+        )
+        .await?;
+        reader
+            .read(
+                u64::try_from(start).map_err(|_| TransferError::internal("invalid range"))?,
+                u32::try_from(end - start + 1)
+                    .map_err(|_| TransferError::internal("invalid range"))?,
+            )
+            .await
+    };
+    let data = read.await.map_err(RasterHttpError::Storage)?;
+    response_headers.insert(
+        header::CONTENT_RANGE,
+        HeaderValue::from_str(&format!("bytes {start}-{end}/{bytes}"))
+            .map_err(|_| RasterHttpError::Domain(AppError::internal("invalid content range")))?,
+    );
+    response_headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/tiff"));
+    let mut response = Response::new(Body::from(data));
+    *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+    *response.headers_mut() = response_headers;
+    Ok(response)
+}
+
 async fn delete_raster_layer(
     State(state): State<AppState>,
     auth: ReadActor,
@@ -249,6 +481,11 @@ async fn delete_raster_layer(
     .await
     .map_err(RasterHttpError::Access)?;
     let actor_id = edit.actor_id();
+    // Being cloud-backed never changes, unlike the pin, which a publication still storing its
+    // archive may set concurrently: decide by the source so no archive outlives its layer.
+    let cloud = raster::cloud_source(&mut edit, layer_id)
+        .await
+        .map_err(RasterHttpError::Domain)?;
     let deleted = raster::delete_layer(&mut edit, actor_id, auth.display_name(), layer_id)
         .await
         .map_err(RasterHttpError::Domain)?;
@@ -257,6 +494,16 @@ async fn delete_raster_layer(
         return Err(RasterHttpError::NotFound("Raster layer not found"));
     }
     edit.commit().await.map_err(RasterHttpError::Domain)?;
+    // The layer's derived archive goes with it (absent is fine); the cloud original is kept.
+    if cloud.is_some() {
+        let removed = async {
+            let key = derived_key((organization_id, project_id), layer_id)?;
+            crate::transfers::object_client()?.delete_object(&key).await
+        };
+        if removed.await.is_err() {
+            tracing::warn!(layer = %layer_id, "derived WebP archive of a deleted layer was not removed");
+        }
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -265,6 +512,7 @@ enum RasterHttpError {
     Domain(AppError),
     NotFound(&'static str),
     RangeNotSatisfiable(Option<i64>, HeaderMap),
+    Storage(TransferError),
 }
 
 impl IntoResponse for RasterHttpError {
@@ -287,6 +535,7 @@ impl IntoResponse for RasterHttpError {
                 *response.headers_mut() = headers;
                 response
             }
+            Self::Storage(error) => crate::transfers::transfer_error_response(error),
             Self::Domain(AppError::Internal { internal_detail }) => {
                 tracing::error!(detail = %internal_detail, "raster request failed");
                 (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error").into_response()
@@ -480,6 +729,39 @@ pub fn valid_geotiff_magic(magic: [u8; 4]) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn cloud_ranges_are_capped_to_one_bounded_read() {
+        let mib = 1024 * 1024;
+        let size = 10 * mib;
+        let capped = |header: &str| {
+            parse_raster_byte_range(header, size).map(|range| capped_range(range, mib))
+        };
+        assert_eq!(capped("bytes=0-1023"), Some((0, 1023)));
+        // An open or oversized range answers its first MiB with an exact Content-Range.
+        assert_eq!(capped("bytes=0-"), Some((0, mib - 1)));
+        assert_eq!(capped("bytes=100-"), Some((100, 100 + mib - 1)));
+        assert_eq!(capped("bytes=-16384"), Some((size - 16384, size - 1)));
+        assert_eq!(
+            capped(&format!("bytes={}-", size - 10)),
+            Some((size - 10, size - 1))
+        );
+        // Unsatisfiable or multi-range requests are refused (416), never a whole object.
+        assert_eq!(capped(&format!("bytes={size}-")), None);
+        assert_eq!(capped("bytes=0-1,4-5"), None);
+        assert_eq!(capped("items=0-1"), None);
+    }
+
+    #[tokio::test]
+    async fn whole_cloud_file_reads_are_a_typed_refusal() {
+        let pinned = ("unused".to_owned(), 10, "\"v1\"".to_owned());
+        let refused = cloud_range(Uuid::nil(), Uuid::nil(), pinned, None, HeaderMap::new()).await;
+        let Err(RasterHttpError::Domain(error)) = refused else {
+            panic!("a whole-file read of a cloud-backed raster must be refused before any provider read");
+        };
+        assert_eq!(error.status_code(), 409);
+        assert_eq!(error.code(), "RASTER_SOURCE_RANGE_ONLY");
+    }
+
     fn base(method: RasterMethod) -> StoreIntent<'static> {
         StoreIntent {
             method,
@@ -593,5 +875,89 @@ mod tests {
         assert!(valid_geotiff_magic(*b"II+\0"));
         assert!(valid_geotiff_magic(*b"MM\0+"));
         assert!(!valid_geotiff_magic(*b"PK\x03\x04"));
+    }
+
+    /// SPEC 103 FR-006: a WebP tile is two `If-Match` ranges of the pinned archive (header and
+    /// root, then exactly the tile); absent tiles are `None`, a damaged archive is refused.
+    #[tokio::test]
+    async fn webp_tiles_are_pinned_ranges_of_the_derived_archive() {
+        use crate::transfers::object_s3::tests::fixture_bytes;
+        let set = ovg_pmtiles::Tileset {
+            tile_type: ovg_pmtiles::WEBP,
+            min_zoom: 0,
+            max_zoom: 1,
+            bounds: [105.0, 20.0, 106.0, 21.0],
+            metadata: r#"{"attribution":"OpenVietGIS"}"#,
+        };
+        let tile = |z, x, y| ovg_pmtiles::tile_id(z, x, y).unwrap();
+        let archive = ovg_pmtiles::write(
+            &set,
+            vec![
+                (tile(0, 0, 0), b"RIFF-zero".to_vec()),
+                (tile(1, 1, 0), b"RIFF-one".to_vec()),
+            ],
+        )
+        .unwrap();
+        let size = archive.len();
+        let header = ovg_pmtiles::Header::decode(&archive, size as u64).unwrap();
+        let at = archive.windows(8).position(|w| w == b"RIFF-one").unwrap();
+        assert_eq!(header.tiles.0 as usize + 9, at);
+        let etag = "\"d-1\"".to_owned();
+        let range = |start: usize, end: usize| {
+            Some((
+                206,
+                vec![
+                    ("etag", etag.clone()),
+                    ("content-range", format!("bytes {start}-{}/{size}", end - 1)),
+                ],
+                archive[start..end].to_vec(),
+            ))
+        };
+        let ids = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let layer = Uuid::from_u128(3);
+        let pin = (size as i64, etag.clone());
+
+        let (client, seen) = fixture_bytes(vec![range(0, size), range(at, at + 8)]).await;
+        let found = webp_tile(&client, ids, layer, pin.clone(), (1, 1, 0))
+            .await
+            .unwrap();
+        assert_eq!(found.as_deref(), Some(&b"RIFF-one"[..]));
+        let seen = seen.lock().unwrap().clone();
+        let key = derived_key(ids, layer).unwrap();
+        assert!(seen[0].target.ends_with(key.as_str()));
+        assert_eq!(
+            seen[0].header("range"),
+            Some(format!("bytes=0-{}", size - 1).as_str())
+        );
+        assert_eq!(
+            seen[1].header("range"),
+            Some(format!("bytes={at}-{}", at + 7).as_str())
+        );
+        assert!(seen
+            .iter()
+            .all(|s| s.header("if-match") == Some(etag.as_str())));
+
+        // A tile the archive does not hold reads only the directory.
+        let (client, seen) = fixture_bytes(vec![range(0, size)]).await;
+        let missing = webp_tile(&client, ids, layer, pin.clone(), (1, 0, 1))
+            .await
+            .unwrap();
+        assert_eq!((missing, seen.lock().unwrap().len()), (None, 1));
+
+        // A damaged directory is refused, never served.
+        let mut damaged = archive.clone();
+        damaged[header.root.0 as usize + 12] ^= 0xff;
+        let answer = Some((
+            206,
+            vec![
+                ("etag", etag.clone()),
+                ("content-range", format!("bytes 0-{}/{size}", size - 1)),
+            ],
+            damaged,
+        ));
+        let (client, _) = fixture_bytes(vec![answer]).await;
+        assert!(webp_tile(&client, ids, layer, pin, (0, 0, 0))
+            .await
+            .is_err());
     }
 }

@@ -21,7 +21,8 @@ export const modelId=(m:LocalModel)=>m.saved?.id??"draft";
 export const sceneModels=(o:SceneOptions)=>[...o.models.filter(m=>!o.model||modelId(m)!==modelId(o.model)),...(o.model?[o.model]:[])];
 export const matchesReference=(o:SceneOptions,v:ModelRecord)=>v.profile.dem_id===(o.demId||null)&&(!o.demId||(v.profile.vertical_reference===o.reference&&v.profile.reference_label===o.label.trim()));
 export function checkModels(o:SceneOptions){const models=sceneModels(o);checkSceneBudget(models.map(m=>m.mesh));if(o.models.some(m=>m.saved&&(!o.model||modelId(m)!==modelId(o.model))&&!matchesReference(o,m.saved)))throw Error("Các mô hình trong cảnh phải cùng DEM và mốc cao độ đã lưu.");return models}
-export const eligibleDem=(r:StoredRaster)=>r.method==="band"&&(r.output_bands??1)===1;
+// Cloud-backed layers (ADR-010) are not terrain inputs yet: the server refuses them for analysis.
+export const eligibleDem=(r:StoredRaster)=>r.method==="band"&&(r.output_bands??1)===1&&r.source?.kind!=="cloud_object";
 export function geometryPoints(geometry:Geometry|null):[number,number][]{
  if(!geometry||geometry.type==="GeometryCollection")return [];
  const out:[number,number][]=[];

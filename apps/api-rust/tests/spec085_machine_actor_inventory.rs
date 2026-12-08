@@ -152,6 +152,41 @@ const HUMAN_GUARDED: &[(&str, &str, &str)] = &[
         "retry_pinned_transfer_job",
         "human_only(&auth)?",
     ),
+    // Rust-only ADR-010 Cloud Drive candidate: browser sessions only
+    (
+        "transfers/mod.rs",
+        "list_cloud_uploads",
+        "human_only(&auth)?",
+    ),
+    ("transfers/mod.rs", "get_cloud_quota", "human_only(&auth)?"),
+    ("transfers/mod.rs", "get_cloud_upload", "human_only(&auth)?"),
+    (
+        "transfers/cloud.rs",
+        "start_cloud_upload",
+        "human_only(&auth)?",
+    ),
+    (
+        "transfers/cloud.rs",
+        "verify_cloud_resume",
+        "human_only(&auth)?",
+    ),
+    (
+        "transfers/cloud.rs",
+        "presign_cloud_part",
+        "human_only(&auth)?",
+    ),
+    (
+        "transfers/cloud.rs",
+        "complete_cloud_upload",
+        "human_only(&auth)?",
+    ),
+    (
+        "transfers/cloud.rs",
+        "abort_cloud_upload",
+        "human_only(&auth)?",
+    ),
+    ("raster_compute.rs", "publish_cloud", "!auth.is_human()"),
+    ("raster_policy.rs", "raster_tilejson", "!auth.is_human()"),
 ];
 
 /// Handlers that authenticate a bearer and then reach a permission check no resource role can
@@ -230,6 +265,7 @@ fn read_actor_handlers(text: &str) -> Vec<String> {
     for (index, line) in lines.iter().enumerate() {
         let trimmed = line.trim_start();
         let trimmed = trimmed.strip_prefix("pub(crate) ").unwrap_or(trimmed);
+        let trimmed = trimmed.strip_prefix("pub(super) ").unwrap_or(trimmed);
         let trimmed = trimmed.strip_prefix("pub ").unwrap_or(trimmed);
         let trimmed = trimmed.strip_prefix("async ").unwrap_or(trimmed);
         let Some(rest) = trimmed.strip_prefix("fn ") else {
@@ -324,6 +360,35 @@ fn model_vault_scenes_and_tilesets_share_one_human_guard() {
                 "{guarded_file}:{name} checks the actor before the scope"
             );
         }
+    }
+}
+
+#[test]
+fn cloud_webp_routes_hide_behind_the_flag_then_refuse_machine_principals() {
+    // SPEC 103: Cloud routes are hidden while the flag is off and refuse machine principals,
+    // before any scope or bucket read. PNG tiles stay machine-allowed (MACHINE_ALLOWED).
+    let text = read("raster_policy.rs");
+    for (name, flag, human) in [
+        (
+            "raster_tilejson",
+            "!state.config.cloud_uploads_candidate",
+            "!auth.is_human()",
+        ),
+        (
+            "raster_tile",
+            "webp && !state.config.cloud_uploads_candidate",
+            "webp && !auth.is_human()",
+        ),
+    ] {
+        let body = body_of(&text, name);
+        let at = |token: &str| {
+            body.find(token)
+                .unwrap_or_else(|| panic!("{name} lacks {token}"))
+        };
+        assert!(
+            at(flag) < at(human) && at(human) < at("read_as("),
+            "{name}: flag, then actor, then scope"
+        );
     }
 }
 

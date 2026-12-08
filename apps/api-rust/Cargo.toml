@@ -53,6 +53,7 @@ ovg-formats.workspace = true
 ovg-module-house-numbering = { workspace = true, optional = true }
 ovg-module-sdk.workspace = true
 ovg-native-accelerator-candidates = { path = "../../crates/ovg-native-providers/advanced", optional = true, features = ["mlt-candidate"] }
+ovg-pmtiles.workspace = true
 ovg-processing.workspace = true
 ovg-spatial.workspace = true
 ovg-storage.workspace = true

@@ -5,11 +5,17 @@
 //! GeoPackage and Shapefile data are inspected in resource-limited child processes.
 //! The API owns authorization, selection, CRS policy, revision pins and publication.
 
+mod cloud;
 pub(crate) mod codec;
 pub(crate) mod geopackage;
 pub(crate) mod inspection_file;
+pub(crate) mod object_s3;
+#[cfg(test)]
+mod s3_qa;
 pub(crate) mod shapefile;
 pub(crate) mod store;
+
+pub(crate) use cloud::{object_client, publication_enabled};
 
 use std::collections::HashMap;
 
@@ -162,6 +168,146 @@ pub(crate) fn router() -> Router<AppState> {
             &format!("{P}/artifacts/{{artifact_id}}/download"),
             get(download_derived_artifact),
         )
+        .route(&format!("{P}/cloud-storage/quota"), get(get_cloud_quota))
+        .route(
+            &format!("{P}/cloud-uploads"),
+            get(list_cloud_uploads).post(cloud::start_cloud_upload),
+        )
+        .route(
+            &format!("{P}/cloud-uploads/{{upload_id}}/resume"),
+            post(cloud::verify_cloud_resume),
+        )
+        .route(
+            &format!("{P}/cloud-uploads/{{upload_id}}"),
+            get(get_cloud_upload),
+        )
+        .route(
+            &format!("{P}/cloud-uploads/{{upload_id}}/parts/{{part_number}}/presign"),
+            post(cloud::presign_cloud_part),
+        )
+        .route(
+            &format!("{P}/cloud-uploads/{{upload_id}}/complete"),
+            post(cloud::complete_cloud_upload),
+        )
+        .route(
+            &format!("{P}/cloud-uploads/{{upload_id}}/abort"),
+            post(cloud::abort_cloud_upload),
+        )
+}
+
+// ----- ADR-010 cloud upload candidate (read-only; off unless explicitly enabled) -----
+
+/// The candidate routes answer 404 unless `OPENVIETGIS_CLOUD_UPLOADS_CANDIDATE=1`.
+fn cloud_candidate(config: &crate::config::AppConfig) -> Result<(), Fail> {
+    if config.cloud_uploads_candidate || config.cloud_uploads_write_candidate {
+        Ok(())
+    } else {
+        Err(TransferError::detail(404, "Not Found").into())
+    }
+}
+
+/// Organization byte quota; storage internals (bucket, keys, provider IDs) are never shown.
+/// `enabled` means a quota is provisioned; `uploads_enabled` additionally requires the write
+/// candidate and a configured store, so a client never offers an upload the server refuses.
+fn cloud_quota_wire(quota: Option<(i64, i64, i64)>, writable: bool) -> Value {
+    match quota {
+        None => json!({
+            "enabled": false, "uploads_enabled": false, "limit_bytes": null, "reserved_bytes": 0,
+            "committed_bytes": 0, "available_bytes": 0
+        }),
+        Some((limit, reserved, committed)) => json!({
+            "enabled": true,
+            "uploads_enabled": writable,
+            "limit_bytes": limit,
+            "reserved_bytes": reserved,
+            "committed_bytes": committed,
+            "available_bytes": limit.saturating_sub(reserved).saturating_sub(committed).max(0),
+        }),
+    }
+}
+
+fn cloud_upload_wire(upload: &ovg_storage::transfers::cloud_uploads::CloudUpload) -> Value {
+    cloud_summary_wire(&upload.into())
+}
+
+/// One session as clients see it: no object key, provider ID, ETag or part checksums.
+fn cloud_summary_wire(upload: &ovg_storage::transfers::cloud_uploads::CloudUploadSummary) -> Value {
+    json!({
+        "id": upload.id,
+        "filename": upload.filename,
+        "state": upload.state.as_str(),
+        "revision": upload.revision,
+        "total_bytes": upload.total_bytes,
+        "part_count": upload.part_count,
+        // A provider create or completion was sent and its result is not recorded yet.
+        "provider_outcome_unknown": upload.provider_outcome_unknown(),
+        "expires_at": ovg_storage::transfers::iso(upload.expires_at),
+        "created_at": ovg_storage::transfers::iso(upload.created_at),
+    })
+}
+
+/// The caller's own sessions in this project, newest first. Read candidate only: works
+/// without a quota row so stored or stuck sessions stay visible when uploads are off.
+async fn list_cloud_uploads(
+    State(state): State<AppState>,
+    auth: ReadActor,
+    headers: HeaderMap,
+    Path(params): Params,
+    Query(query): Query<HashMap<String, String>>,
+) -> Reply {
+    use ovg_storage::transfers::cloud_uploads::{ListCursor, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT};
+    cloud_candidate(&state.config)?;
+    human_only(&auth)?;
+    let limit = match query.get("limit") {
+        None => DEFAULT_LIST_LIMIT,
+        Some(raw) => raw
+            .parse::<u32>()
+            .ok()
+            .filter(|limit| (1..=MAX_LIST_LIMIT).contains(limit))
+            .ok_or_else(invalid)?,
+    };
+    let after = query
+        .get("cursor")
+        .map(String::as_str)
+        .map(ListCursor::decode)
+        .transpose()?;
+    let mut scope = prelude(&state, &auth, &headers, &params, false).await?;
+    let (items, next) = scope.cloud_upload_list(limit, after).await?;
+    Ok(Json(json!({
+        "items": items.iter().map(cloud_summary_wire).collect::<Vec<_>>(),
+        "next_cursor": next.map(|cursor| cursor.encode()),
+    }))
+    .into_response())
+}
+
+async fn get_cloud_quota(
+    State(state): State<AppState>,
+    auth: ReadActor,
+    headers: HeaderMap,
+    Path(params): Params,
+) -> Reply {
+    cloud_candidate(&state.config)?;
+    human_only(&auth)?;
+    let mut scope = prelude(&state, &auth, &headers, &params, false).await?;
+    let quota = scope.cloud_quota().await?;
+    let writable = scope.authorize(true).await.is_ok()
+        && cloud::write_gate(&state.config).is_ok()
+        && object_s3::S3Target::from_env().is_some_and(|target| target.is_ok());
+    Ok(Json(cloud_quota_wire(quota, writable)).into_response())
+}
+
+async fn get_cloud_upload(
+    State(state): State<AppState>,
+    auth: ReadActor,
+    headers: HeaderMap,
+    Path(params): Params,
+) -> Reply {
+    cloud_candidate(&state.config)?;
+    human_only(&auth)?;
+    let mut scope = prelude(&state, &auth, &headers, &params, false).await?;
+    let upload_id = param(&params, "upload_id").ok_or_else(invalid)?;
+    let upload = scope.cloud_upload(upload_id).await?;
+    Ok(Json(cloud_upload_wire(&upload)).into_response())
 }
 
 // ----- errors -----
@@ -178,6 +324,11 @@ impl From<ovg_core::AppError> for Fail {
     fn from(error: ovg_core::AppError) -> Self {
         Self(error.into())
     }
+}
+
+/// The transfers error envelope, for other owners that read committed cloud objects.
+pub(crate) fn transfer_error_response(error: TransferError) -> Response {
+    Fail(error).into_response()
 }
 
 impl IntoResponse for Fail {
@@ -1928,6 +2079,71 @@ async fn download_derived_artifact(
 #[cfg(test)]
 mod transfer_unit_tests {
     use super::*;
+
+    #[test]
+    fn cloud_candidate_routes_are_off_by_default() {
+        let mut config = crate::config::AppConfig::default();
+        assert!(!config.cloud_uploads_candidate);
+        let refused = cloud_candidate(&config).err().unwrap().into_response();
+        assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+        config.cloud_uploads_candidate = true;
+        assert!(cloud_candidate(&config).is_ok());
+    }
+
+    #[test]
+    fn cloud_quota_wire_fails_closed_and_never_underflows() {
+        assert_eq!(cloud_quota_wire(None, true)["enabled"], false);
+        // No quota means no uploads, whatever the write flag says.
+        assert_eq!(cloud_quota_wire(None, true)["uploads_enabled"], false);
+        assert_eq!(cloud_quota_wire(None, false)["available_bytes"], 0);
+        let quota = cloud_quota_wire(Some((100, 30, 20)), false);
+        assert_eq!(quota["available_bytes"], 50);
+        // Provisioned quota is reported separately from write enablement.
+        assert_eq!(quota["enabled"], true);
+        assert_eq!(quota["uploads_enabled"], false);
+        assert_eq!(
+            cloud_quota_wire(Some((100, 0, 0)), true)["uploads_enabled"],
+            true
+        );
+        // A limit lowered below usage reports zero, not a negative number.
+        assert_eq!(
+            cloud_quota_wire(Some((10, 30, 20)), false)["available_bytes"],
+            0
+        );
+        assert_eq!(
+            cloud_quota_wire(Some((i64::MAX, 0, 0)), false)["available_bytes"],
+            i64::MAX
+        );
+    }
+
+    #[test]
+    fn cloud_upload_wire_hides_storage_internals() {
+        use ovg_storage::transfers::cloud_uploads::{CloudUpload, DeclaredPart, UploadState};
+        let now = ovg_storage::transfers::now_micros();
+        let upload = CloudUpload {
+            id: Uuid::nil(),
+            filename: "ortho.tif".into(),
+            object_key: "orgs/a/projects/b/artifacts/c/v1/ortho.tif".into(),
+            parts: vec![DeclaredPart {
+                number: 1,
+                size: 3,
+                checksum_sha256: "x".into(),
+            }],
+            total_bytes: 3,
+            provider_upload_id: Some("provider-secret-id".into()),
+            committed_etag: None,
+            state: UploadState::Uploading,
+            revision: 2,
+            expires_at: now,
+            created_at: now,
+        };
+        let wire = cloud_upload_wire(&upload).to_string();
+        assert!(wire.contains("\"state\":\"uploading\""));
+        assert!(wire.contains("\"part_count\":1"));
+        for hidden in ["orgs/", "provider-secret-id", "checksum"] {
+            assert!(!wire.contains(hidden), "{hidden}");
+        }
+    }
 
     #[test]
     fn cancellation_is_terminal_safe_and_marks_active_work() {
