@@ -20,10 +20,16 @@
 | **097** | Photogrammetry deliverables (COG DSM/DTM/ortho, contours, LAS 1.4/LAZ/PLY) | Integrated | [spec.md](097-photo-products/spec.md) |
 | **098** | Flycam textured 3D model (mesh, texture, OBJ/GLB/3D Tiles, Desktop view) | Integrated | [spec.md](098-photo-mesh/spec.md) |
 | **099** | Metashape-style photogrammetry processing report (PDF + JSON) | Integrated (end-to-end `georef.json` wiring in SPEC 100) | [spec.md](099-photo-report/spec.md) |
-| **101** | Desktop Reproject Layer with QGIS semantics (per-layer storage CRS, ADR-016) | Integrated 2026-12-07 (`#224`, `#229`; SC-008 met at `2d4e024d`) — an owner-approved exception to the 2026-12-06 scope lock | [spec.md](101-desktop-reproject-layer/spec.md) |
-| **102** | CAD ↔ GIS cross-reference, read-only (CAD in GIS, GIS and raster in CAD, side-by-side panes; no writeback) | Draft, owner-approved 2026-12-07; implementation on `feat/cad-gis-cross-reference-20261207`, not integrated | [spec.md](102-cad-gis-cross-reference/spec.md) |
+| **101** | Desktop Reproject Layer with QGIS semantics (per-layer storage CRS, ADR-016) | Integrated 2026-12-07 (`#224`, `#229`; SC-008 met at `93af4091`) — an owner-approved exception to the 2026-12-06 scope lock | [spec.md](101-desktop-reproject-layer/spec.md) |
+| **102** | CAD ↔ GIS cross-reference, read-only (CAD in GIS, GIS and raster in CAD, side-by-side panes; no writeback) | Owner-approved 2026-12-07; integration candidate, not release-qualified | [spec.md](102-cad-gis-cross-reference/spec.md) |
 
-> **Honest qualification boundaries:** Source integration on `main` is not production certification. Desktop local processing exposes 31/31 vector ops (Reproject stores a new layer in the target CRS, SPEC 101; SC-008 on the Windows runner: 200 000 parcels in 17.9 s, +7 MiB, tiles 1.36x WGS 84); COLMAP photogrammetry execution targets Linux with NVIDIA GPU; `desktop-auth-candidate`, `mobile-auth-candidate`, `spec085-rebase-candidate`, `e11-candidate`, and `mlt-tiles-candidate` remain opt-in Cargo features in `infra/rust-platform/Dockerfile.api-rust`.
+> **Honest qualification boundaries:** Source integration on `main` is not production certification. Desktop local processing exposes 31/31 vector ops (Reproject stores a new layer in the target CRS, SPEC 101; SC-008 on the Windows runner: 200 000 parcels in 20.9 s, +7 MiB, tiles 1.16x WGS 84); COLMAP photogrammetry execution targets Linux with NVIDIA GPU; `desktop-auth-candidate`, `mobile-auth-candidate`, `spec085-rebase-candidate`, `e11-candidate`, and `mlt-tiles-candidate` remain opt-in Cargo features in `infra/rust-platform/Dockerfile.api-rust`.
+
+## Candidate specifications (not on `main`)
+
+| SPEC | Title / Scope | Status | Link |
+| --- | --- | --- | --- |
+| **103** | Cloud Storage and Publication (ADR-010 provider-neutral S3, Cloud Drive, explicit raster publication; parent R005/R010) | Candidate on #235, off by default; owner-approved continuation 2026-12-07, not a new trust-boundary approval | [spec.md](103-cloud-storage-publication/spec.md) |
 
 ---
 

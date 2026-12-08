@@ -231,6 +231,177 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization_id}/projects/{project_id}/cloud-storage/quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Candidate (ADR-010). Answers 404 unless the server enables cloud upload candidates. */
+        get: operations["getCloudStorageQuota"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization_id}/projects/{project_id}/cloud-uploads/{upload_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Candidate (ADR-010). Answers 404 unless the server enables cloud upload candidates. */
+        get: operations["getCloudUpload"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization_id}/projects/{project_id}/cloud-uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Candidate (ADR-010). Answers 404 unless the server enables cloud upload candidates. The caller's own sessions in this project from the server ledger (never a bucket listing), newest first. Works without a quota so stored or unresolved sessions stay visible. A committed session is stored and verified, not a published layer. */
+        get: operations["listCloudUploads"];
+        put?: never;
+        /** @description QA-only candidate (ADR-010). Answers 404 unless the write candidate is enabled. Reserves quota idempotently per actor and key, then creates the provider upload once. */
+        post: operations["startCloudUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization_id}/projects/{project_id}/cloud-uploads/{upload_id}/parts/{part_number}/presign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description QA-only candidate (ADR-010). A short-lived signed URL for one declared part of the caller's own uploading session. Do not log or store the URL. */
+        post: operations["presignCloudUploadPart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization_id}/projects/{project_id}/cloud-uploads/{upload_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description QA-only candidate (ADR-010). Confirms that a re-selected file hashes to exactly the stored part plan of the caller's own, unexpired uploading session at this revision. Read-only: no reservation, transition or provider request. Parts are then sent again through presign; nothing is inferred from filename or size. */
+        post: operations["verifyCloudUploadResume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization_id}/projects/{project_id}/raster/layers/from-cloud-upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description QA-only candidate (ADR-010), off unless both cloud candidate flags are on. A project editor publishes their own committed GeoTIFF upload (at most 64 GiB) as a project raster layer. The server checks the stored object still has the size and ETag verified at completion, reads it in bounded ETag-pinned ranges, renders the existing raster tile pyramid with the native worker and stores a reference pinned to that version; the original object stays unchanged in cloud storage and no copy is kept. Objects up to 64 MiB are rendered at full resolution. Larger objects are rendered from their finest internal overview within the worker pixel budget (SPEC 103: at most 256 MiB read in 4096 ranges and 240 s); without such an overview the request is refused with 422, and one that would read more than that budget with 413. Idempotent per upload: a repeat returns the existing layer with 200. */
+        post: operations["publishCloudUploadRaster"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization_id}/projects/{project_id}/raster/layers/{layer_id}/tilejson": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description QA-only candidate (SPEC 103 FR-006), human sessions only. TileJSON 3.0 for the WebP XYZ tiles of a cloud-backed layer whose derived PMTiles archive is stored and pinned (layer `webp`). 404 when it has none or Cloud is off; the PNG tiles stay available. Private, no-store. */
+        get: operations["getRasterTileJson"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization_id}/projects/{project_id}/raster/layers/{layer_id}/tiles/{z}/{x}/{y}.webp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description QA-only candidate (SPEC 103 FR-006), human sessions only. One lossless WebP tile (XYZ scheme) of the layer's pinned PMTiles archive, read from the private bucket as two ETag-pinned ranges of at most 1 MiB (directory, then tile). The pixels of the PNG tile of the same address wherever it is not transparent. 404 while Cloud is off. Private, no-store. */
+        get: operations["getRasterWebpTile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization_id}/projects/{project_id}/cloud-uploads/{upload_id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description QA-only candidate (ADR-010). Verifies every part, completes once, verifies size and ETag, then commits the bytes. Committed is not published. */
+        post: operations["completeCloudUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization_id}/projects/{project_id}/cloud-uploads/{upload_id}/abort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description QA-only candidate (ADR-010). Refused while a provider outcome is unknown; releases quota only after provider abort, ListParts confirming NoSuchUpload, and an absent object. */
+        post: operations["abortCloudUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -562,6 +733,130 @@ export interface components {
         TransferJobList: {
             items: components["schemas"]["TransferJob"][];
         };
+        CloudStorageQuota: {
+            /** @description A quota is provisioned for the organization. */
+            enabled: boolean;
+            /** @description Uploads are accepted now: quota provisioned, write candidate enabled and storage configured. False whenever `enabled` is false. */
+            uploads_enabled: boolean;
+            limit_bytes: number | null;
+            reserved_bytes: number;
+            committed_bytes: number;
+            available_bytes: number;
+        };
+        /** @enum {string} */
+        CloudUploadState: "pending" | "uploading" | "completing" | "committed" | "aborting" | "released";
+        CloudUpload: {
+            /** Format: uuid */
+            id: string;
+            filename: string;
+            state: components["schemas"]["CloudUploadState"];
+            revision: number;
+            total_bytes: number;
+            part_count: number;
+            provider_outcome_unknown: boolean;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        CloudUploadPart: {
+            number: number;
+            size: number;
+            checksum_sha256: string;
+        };
+        StartCloudUpload: {
+            idempotency_key: string;
+            filename: string;
+            parts: components["schemas"]["CloudUploadPart"][];
+            ttl_seconds?: number;
+        };
+        CloudUploadRevision: {
+            revision: number;
+        };
+        ResumeCloudUpload: {
+            revision: number;
+            parts: components["schemas"]["CloudUploadPart"][];
+        };
+        CloudUploadList: {
+            items: components["schemas"]["CloudUpload"][];
+            next_cursor: string | null;
+        };
+        PublishCloudRaster: {
+            /** Format: uuid */
+            upload_id: string;
+            name: string;
+            /**
+             * @description rgb renders bands 1-3 (orthophoto); band renders one band with a ramp (DSM/DTM)
+             * @enum {string}
+             */
+            render: "rgb" | "band";
+            /** @description Only with render band; defaults to 1 */
+            band?: number;
+        };
+        /** @description The project raster layer, as listed by the raster catalog, with the worker metadata (method, width, height, epsg, bounds, pixel_size, maxzoom, legend, stats...) and its cloud source. No object key, ETag or provider identifier is returned. */
+        PublishedCloudRaster: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            epsg: number;
+            bounds: number[];
+            maxzoom: number;
+            tile_count: number;
+            byte_size: number;
+            /** Format: date-time */
+            created_at: string;
+            source: {
+                /** @enum {string} */
+                kind: "cloud_object";
+                /** Format: uuid */
+                upload_id: string;
+                filename: string;
+                bytes: number;
+                /** @description SHA-256 of the exact bytes the server read and rendered; null above 64 MiB, where the object is read only in ranges and pinned by size and ETag */
+                sha256: string | null;
+            };
+            /** @description Present when a larger object was rendered from an internal overview */
+            source_raster?: {
+                width: number;
+                height: number;
+                overview_level: number;
+                published_size: number[];
+            };
+            /** @description Present once the derived WebP PMTiles archive is stored and pinned (SPEC 103 FR-006); then `tiles/{z}/{x}/{y}.webp` and `tilejson` serve it. Omitted while Cloud is off. */
+            webp?: {
+                /** @enum {string} */
+                format: "pmtiles";
+                /** @enum {string} */
+                tile_format: "webp";
+                tiles: number;
+                minzoom: number;
+                maxzoom: number;
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        RasterTileJson: {
+            /** @enum {string} */
+            tilejson: "3.0.0";
+            name: string;
+            /** @enum {string} */
+            scheme: "xyz";
+            /** @enum {string} */
+            format: "webp";
+            tiles: string[];
+            minzoom: number;
+            maxzoom: number;
+            bounds: number[];
+        };
+        CloudPartUpload: {
+            /** @enum {string} */
+            method: "PUT";
+            url: string;
+            headers: {
+                [key: string]: string;
+            };
+            expires_in_seconds: number;
+        };
     };
     responses: {
         /** @description Safe error detail */
@@ -593,6 +888,9 @@ export interface components {
         ProjectId: string;
         JobId: string;
         ArtifactId: string;
+        UploadId: string;
+        LayerId: string;
+        PartNumber: number;
     };
     requestBodies: never;
     headers: never;
@@ -1031,6 +1329,377 @@ export interface operations {
             403: components["responses"]["ErrorDetail"];
             404: components["responses"]["ErrorDetail"];
             410: components["responses"]["TransferError"];
+        };
+    };
+    getCloudStorageQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Organization cloud storage byte quota; disabled when no limit is configured */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudStorageQuota"];
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+            404: components["responses"]["ErrorDetail"];
+        };
+    };
+    getCloudUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+                upload_id: components["parameters"]["UploadId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's own upload session in this project, without storage internals */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudUpload"];
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+            404: components["responses"]["TransferError"];
+        };
+    };
+    listCloudUploads: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description Opaque `next_cursor` of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the caller's sessions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudUploadList"];
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+            404: components["responses"]["ErrorDetail"];
+            422: components["responses"]["TransferError"];
+        };
+    };
+    startCloudUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartCloudUpload"];
+            };
+        };
+        responses: {
+            /** @description Replay of an earlier start with the same key and request */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudUpload"];
+                };
+            };
+            /** @description Quota reserved and provider upload created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudUpload"];
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+            404: components["responses"]["ErrorDetail"];
+            409: components["responses"]["TransferError"];
+            413: components["responses"]["TransferError"];
+            422: components["responses"]["TransferError"];
+            502: components["responses"]["TransferError"];
+            503: components["responses"]["TransferError"];
+        };
+    };
+    presignCloudUploadPart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+                upload_id: components["parameters"]["UploadId"];
+                part_number: components["parameters"]["PartNumber"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed part upload request; send exactly the listed headers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudPartUpload"];
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+            404: components["responses"]["TransferError"];
+            409: components["responses"]["TransferError"];
+            422: components["responses"]["TransferError"];
+        };
+    };
+    verifyCloudUploadResume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+                upload_id: components["parameters"]["UploadId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResumeCloudUpload"];
+            };
+        };
+        responses: {
+            /** @description The unchanged session; its parts may be sent again */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudUpload"];
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+            404: components["responses"]["TransferError"];
+            409: components["responses"]["TransferError"];
+            422: components["responses"]["TransferError"];
+        };
+    };
+    publishCloudUploadRaster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishCloudRaster"];
+            };
+        };
+        responses: {
+            /** @description Already published from this upload; the existing layer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedCloudRaster"];
+                };
+            };
+            /** @description Published layer */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedCloudRaster"];
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+            404: components["responses"]["ErrorDetail"];
+            /** @description The stored object changed or vanished (`code` CLOUD_OBJECT_CHANGED or CLOUD_OBJECT_MISSING), or the upload changed during publication (`detail`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            413: components["responses"]["ErrorDetail"];
+            /** @description Invalid name, render or band (`detail` string), an unreadable GeoTIFF from the worker, or a malformed body (FastAPI validation list) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            429: components["responses"]["ErrorDetail"];
+            502: components["responses"]["TransferError"];
+            503: components["responses"]["TransferError"];
+            504: components["responses"]["ErrorDetail"];
+        };
+    };
+    getRasterTileJson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+                layer_id: components["parameters"]["LayerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description TileJSON of the layer's WebP tiles */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RasterTileJson"];
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+            404: components["responses"]["ErrorDetail"];
+        };
+    };
+    getRasterWebpTile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+                layer_id: components["parameters"]["LayerId"];
+                z: number;
+                x: number;
+                y: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebP tile */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": string;
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+            404: components["responses"]["ErrorDetail"];
+            409: components["responses"]["TransferError"];
+            502: components["responses"]["TransferError"];
+            503: components["responses"]["TransferError"];
+        };
+    };
+    completeCloudUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+                upload_id: components["parameters"]["UploadId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudUploadRevision"];
+            };
+        };
+        responses: {
+            /** @description Committed session */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudUpload"];
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+            404: components["responses"]["TransferError"];
+            409: components["responses"]["TransferError"];
+            422: components["responses"]["TransferError"];
+            502: components["responses"]["TransferError"];
+            503: components["responses"]["TransferError"];
+        };
+    };
+    abortCloudUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+                upload_id: components["parameters"]["UploadId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudUploadRevision"];
+            };
+        };
+        responses: {
+            /** @description Released session */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudUpload"];
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+            404: components["responses"]["TransferError"];
+            409: components["responses"]["TransferError"];
+            502: components["responses"]["TransferError"];
+            503: components["responses"]["TransferError"];
         };
     };
 }

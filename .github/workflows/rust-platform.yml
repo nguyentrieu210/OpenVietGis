@@ -108,9 +108,20 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgdal-dev
 
       - name: Build and test the native raster worker
+        env:
+          OVG_PMTILES_EVIDENCE: ${{ runner.temp }}/pmtiles-evidence
         run: |
           cargo build --locked --manifest-path crates/ovg-raster-worker/Cargo.toml
           cargo test --locked --manifest-path crates/ovg-raster-worker/Cargo.toml
+
+      # SPEC 103 FR-006: an independent reader (the reference implementation, pinned by hash)
+      # must find the same WebP bytes at every z/x/y that tests/pmtiles.rs matched to its PNG.
+      - name: Read the WebP PMTiles archive with the reference reader
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pmtiles-venv"
+          echo "pmtiles==3.8.1 --hash=sha256:718561bb21f8c7dd5464fdcc3b9ad0e7b1c917be60ddfdf9a5ab56b8c67f7bde" > "$RUNNER_TEMP/pmtiles.txt"
+          "$RUNNER_TEMP/pmtiles-venv/bin/pip" install --no-deps --only-binary :all: --require-hashes -r "$RUNNER_TEMP/pmtiles.txt"
+          "$RUNNER_TEMP/pmtiles-venv/bin/python" -I crates/ovg-raster-worker/tests/pmtiles_reference.py "$RUNNER_TEMP/pmtiles-evidence"
 
   security-audit:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}

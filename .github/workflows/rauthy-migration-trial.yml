@@ -32,6 +32,23 @@ on:
       - ".github/workflows/rauthy-migration-trial.yml"
       - "crates/ovg-storage/src/collaboration.rs"
       - "crates/ovg-storage/tests/notice_hub.rs"
+      - "crates/ovg-storage/src/transfers/cloud_uploads.rs"
+      - "crates/ovg-storage/src/raster.rs"
+      - "crates/ovg-storage/tests/cloud_upload_ledger_postgres.rs"
+      - "apps/api/migrations/sql/0078_cloud_upload*"
+      - "apps/api/migrations/sql/0079_cloud_upload*"
+      - "apps/api/migrations/sql/0080_raster_cloud*"
+      - "apps/api/migrations/sql/0081_raster_derived*"
+      - "crates/ovg-pmtiles/**"
+      - "apps/api-rust/src/transfers/object_s3.rs"
+      - "apps/api-rust/src/transfers/cloud.rs"
+      - "apps/api-rust/src/transfers/s3_qa.rs"
+      - "apps/api-rust/src/raster_compute.rs"
+      - "apps/api-rust/src/raster_policy.rs"
+      - "crates/ovg-raster-worker/src/**"
+      - "packages/client-sdk/src/cloud-upload.ts"
+      - "apps/frontend/src/transfer/CloudUploadPanel.tsx"
+      - "tests/cloud/**"
 
 permissions:
   contents: read
@@ -40,12 +57,14 @@ jobs:
   rehearsal:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       # Job-local, synthetic credentials; no production database or identity provider.
       COMPOSE_PROJECT_NAME: openvietgis-rauthy-trial
       OPENVIETGIS_ENVIRONMENT: test
       OPENVIETGIS_TEST_DATABASE_URL: postgresql+psycopg://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_test
+      # The Cloud Drive smoke's preview origin; the job-local bucket allows CORS for it alone.
+      OVG_CLOUD_WEB_ORIGIN: http://127.0.0.1:4198
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -69,6 +88,8 @@ jobs:
           cp target/debug/openvietgis-api-rust target/debug/openvietgis-api-rust-native
           cargo build --locked -p openvietgis-api-rust --bin openvietgis-api-rust
           cargo build --locked -p ovg-storage --bin ovg-migrate
+          # The API runs the raster worker from its own directory (Cloud Drive smoke), as in ci.yml.
+          CARGO_TARGET_DIR="$PWD/target" cargo build --locked --manifest-path crates/ovg-raster-worker/Cargo.toml
       - run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
       - name: Migrate legacy accounts to a real Rauthy, qualify Desktop/Mobile sign-in, roll back
         env:
@@ -93,16 +114,117 @@ jobs:
           cargo test --locked -p openvietgis-api-rust --lib --features spec085-rebase-candidate editing::tests
           # SSE streams share one LISTEN connection per API process.
           cargo test --locked -p ovg-storage --test notice_hub -- --ignored --nocapture
+          # ADR-010 cloud upload ledger and raster publication: quota races, scope, idempotency and
+          # downgrade guards. Each test seeds its own organization; downgrade attempts roll back.
+          OVG085_TEST_MIGRATION_URL=postgres://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_test \
+            cargo test --locked -p ovg-storage --test cloud_upload_ledger_postgres -- --ignored --test-threads=1
           for suite in spec085_migration_runner spec085_rls_inventory spec085_native_identity_schema; do
             docker compose -f infra/dev/compose.yaml exec -T postgres-test createdb -U openvietgis "$suite"
             docker compose -f infra/dev/compose.yaml exec -T postgres-test psql -v ON_ERROR_STOP=1 -U openvietgis -d "$suite" -c "CREATE EXTENSION postgis"
             OVG085_TEST_MIGRATION_URL="postgres://openvietgis:openvietgis@127.0.0.1:54330/$suite" \
               cargo test --locked -p ovg-storage --test "$suite" -- --ignored
           done
+      - name: ADR-010 S3 adapter against a job-local SeaweedFS (synthetic keys, loopback only)
+        # Independent evidence: runs even when an earlier suite failed.
+        if: ${{ !cancelled() }}
+        env:
+          # Disposable QA engine in this job only: no managed provider, no Milion QA endpoint.
+          OPENVIETGIS_OBJECT_STORE_ENDPOINT: http://127.0.0.1:18333
+          OPENVIETGIS_OBJECT_STORE_REGION: us-east-1
+          OPENVIETGIS_OBJECT_STORE_BUCKET: ovg-s3-qa
+          OVG_S3_QA: disposable
+        run: |
+          set -euo pipefail
+          qa="$RUNNER_TEMP/s3-qa"
+          mkdir -p "$qa"
+          access="qa$(openssl rand -hex 10)"
+          secret="$(openssl rand -hex 24)"
+          echo "::add-mask::$access"
+          echo "::add-mask::$secret"
+          # Private copy for the browser smoke's API only: job temp, mode 0600, never printed.
+          ( umask 077; printf '{"access_key_id":"%s","secret_access_key":"%s"}' "$access" "$secret" > "$qa/keys.json" )
+          # One private identity; no anonymous identity, so unsigned reads are denied.
+          printf '{"identities":[{"name":"ovg_qa","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","List","Tagging","Write"]}]}' \
+            "$access" "$secret" > "$qa/s3.json"
+          chmod 0644 "$qa/s3.json"
+          # tmpfs holds only written bytes. 32 slots of 1 GiB leave room for the S3 QA objects, the
+          # smoke's COG above 64 MiB and its derived archive (8 x 64 MiB ran out of writable volumes).
+          docker run --detach --name ovg-s3-qa --network host --tmpfs /data \
+            -v "$qa/s3.json:/etc/ovg-s3/s3.json:ro" --entrypoint weed chrislusf/seaweedfs:4.55 \
+            server -ip=127.0.0.1 -ip.bind=127.0.0.1 -dir=/data \
+            -master.port=19333 -master.volumeSizeLimitMB=1024 -volume.port=18081 -volume.max=32 \
+            -filer -filer.port=18889 -s3 -s3.port=18333 -s3.config=/etc/ovg-s3/s3.json
+          # Ready once the master can assign a file id on a registered volume server.
+          for _ in $(seq 60); do
+            curl -fsS http://127.0.0.1:19333/dir/assign 2>/dev/null | grep -q '"fid"' && break
+            sleep 2
+          done
+          export AWS_ACCESS_KEY_ID="$access" AWS_SECRET_ACCESS_KEY="$secret" AWS_DEFAULT_REGION=us-east-1
+          for _ in $(seq 30); do
+            aws --endpoint-url "$OPENVIETGIS_OBJECT_STORE_ENDPOINT" s3api create-bucket \
+              --bucket "$OPENVIETGIS_OBJECT_STORE_BUCKET" >/dev/null 2>&1 && break
+            sleep 2
+          done
+          aws --endpoint-url "$OPENVIETGIS_OBJECT_STORE_ENDPOINT" s3api head-bucket --bucket "$OPENVIETGIS_OBJECT_STORE_BUCKET"
+          # The browser PUTs signed parts from the smoke's origin only; x-amz-checksum-sha256 is the
+          # one non-safelisted header it sends. OPTIONS preflights are answered by this rule.
+          printf '{"CORSRules":[{"AllowedOrigins":["%s"],"AllowedMethods":["PUT","GET","HEAD"],"AllowedHeaders":["x-amz-checksum-sha256"],"ExposeHeaders":["ETag"],"MaxAgeSeconds":600}]}' \
+            "$OVG_CLOUD_WEB_ORIGIN" > "$qa/cors.json"
+          aws --endpoint-url "$OPENVIETGIS_OBJECT_STORE_ENDPOINT" s3api put-bucket-cors \
+            --bucket "$OPENVIETGIS_OBJECT_STORE_BUCKET" --cors-configuration "file://$qa/cors.json"
+          aws --endpoint-url "$OPENVIETGIS_OBJECT_STORE_ENDPOINT" s3api get-bucket-cors --bucket "$OPENVIETGIS_OBJECT_STORE_BUCKET"
+          unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+          # Same feature set as the editing tests below, so the lib test binary is built once.
+          OPENVIETGIS_OBJECT_STORE_ACCESS_KEY_ID="$access" OPENVIETGIS_OBJECT_STORE_SECRET_ACCESS_KEY="$secret" \
+            cargo test --locked -p openvietgis-api-rust --lib --features spec085-rebase-candidate s3_qa -- --ignored --test-threads=1
+      - name: Build the Web app and GDAL fixtures for the Cloud Drive smoke
+        id: cloud-prep
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          pnpm --filter @openvietgis/frontend build
+          fx="$RUNNER_TEMP/cloud-smoke"
+          mkdir -p "$fx"
+          # Random 3-band Byte rasters (BSQ) described by ENVI headers, georeferenced in EPSG:32648.
+          raw() {
+            head -c $(( $2 * $2 * 3 )) /dev/urandom > "$fx/$1.raw"
+            printf 'ENVI\nsamples = %d\nlines = %d\nbands = 3\nheader offset = 0\nfile type = ENVI Standard\ndata type = 1\ninterleave = bsq\nbyte order = 0\n' \
+              "$2" "$2" > "$fx/$1.hdr"
+          }
+          raw small 512
+          raw large 5120
+          gdal_translate -q -a_srs EPSG:32648 -a_ullr 600000 1200256 600256 1200000 -co TILED=YES \
+            "$fx/small.raw" "$fx/cloud-small-rgb.tif"
+          # Uncompressed COG above 64 MiB with internal overviews: the brokered publication path.
+          gdal_translate -q -of COG -a_srs EPSG:32648 -a_ullr 600000 1200512 600512 1200000 \
+            -co COMPRESS=NONE -co BIGTIFF=YES "$fx/large.raw" "$fx/cloud-large-cog.tif"
+          rm "$fx"/*.raw "$fx"/*.hdr
+          test "$(stat -c %s "$fx/cloud-large-cog.tif")" -gt $(( 64 * 1024 * 1024 ))
+          gdalinfo "$fx/cloud-large-cog.tif" | grep -q 'Overviews: 2560x2560, 1280x1280'
+          ls -l "$fx"
+      - name: SPEC 103 Cloud Drive upload and publication in a real browser (job-local SeaweedFS)
+        if: ${{ !cancelled() && steps.cloud-prep.outcome == 'success' }}
+        env:
+          OPENVIETGIS_OBJECT_STORE_ENDPOINT: http://127.0.0.1:18333
+          OPENVIETGIS_OBJECT_STORE_REGION: us-east-1
+          OPENVIETGIS_OBJECT_STORE_BUCKET: ovg-s3-qa
+          OVG_S3_QA_KEYS: ${{ runner.temp }}/s3-qa/keys.json
+          OVG_CLOUD_SMALL: ${{ runner.temp }}/cloud-smoke/cloud-small-rgb.tif
+          OVG_CLOUD_LARGE: ${{ runner.temp }}/cloud-smoke/cloud-large-cog.tif
+        run: cargo run --locked -q -p ovg-ops -- run-with-test-database node tests/cloud/cloud-drive-smoke.mjs
+      - name: SeaweedFS fixture log on failure
+        if: failure()
+        # Signed query parameters are redacted should the server ever log a request line.
+        run: docker logs --tail 200 ovg-s3-qa 2>&1 | sed -E 's/(X-Amz-(Signature|Credential|Security-Token)=)[^&" ]*/\1REDACTED/g' || true
+      - name: Remove the job-local SeaweedFS
+        if: always()
+        run: docker rm --force ovg-s3-qa || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: rauthy-rehearsal-${{ github.sha }}
-          path: dist/rauthy-trial
+          path: |
+            dist/rauthy-trial
+            dist/cloud-smoke
           if-no-files-found: warn
           retention-days: 14

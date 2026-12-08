@@ -36,6 +36,7 @@ export type {
   components as ImportExportComponents
 } from "./generated/import-export";
 export * from "./transfers";
+export * from "./cloud-upload";
 export * from "./platform";
 export * from "./external-plugins";
 export * from "./marketplace-developers";

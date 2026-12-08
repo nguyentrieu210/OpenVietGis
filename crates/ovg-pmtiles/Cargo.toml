@@ -1,0 +1,11 @@
+[package]
+name = "ovg-pmtiles"
+description = "Dependency-free PMTiles v3 rules shared by the raster worker (writer) and the API (range reader)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
