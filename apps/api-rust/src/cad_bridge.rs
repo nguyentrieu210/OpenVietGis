@@ -10,10 +10,10 @@ use axum::{Json, Router};
 use ovg_core::AppError;
 use ovg_storage::cad_documents::{
     self, find_existing_georef_conversion, insert_dxf_export_conversion,
-    insert_rejected_dwg_conversion, load_cad_document_version_blob, load_dxf_export_source,
-    load_georef_draft_context, load_native_import_context, publish_cad_import,
-    validate_geojson_ops_postgis, validate_wkts_postgis, CadDocError, LinkedFilter,
-    PublishCadImportArgs, SaveCadVersionArgs,
+    insert_rejected_dwg_conversion, load_cad_document_version_blob, load_cad_reference_context,
+    load_dxf_export_source, load_georef_draft_context, load_native_import_context,
+    publish_cad_import, validate_geojson_ops_postgis, validate_wkts_postgis, CadDocError,
+    LinkedFilter, PublishCadImportArgs, SaveCadVersionArgs,
 };
 use ovg_storage::catalog::ProjectReadPolicy;
 use ovg_storage::editing::{EditError, Guard, Permission};
@@ -22,7 +22,9 @@ use serde_json::{json, Value};
 use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
-use crate::cad_worker::{run_export_georef_draft, run_parse_dxf, run_preview_native_import};
+use crate::cad_worker::{
+    run_cad_reference, run_export_georef_draft, run_parse_dxf, run_preview_native_import,
+};
 use crate::catalog::{project_read, CatalogError};
 use crate::edit_auth::{
     self, authenticate_actor, authenticate_json, require_csrf as actor_csrf, Failure,
@@ -77,6 +79,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route(
             &format!("{CAD_DOCS}/{{document_id}}/versions/{{version}}/preview-native-import"),
             post(preview_native_import),
+        )
+        .route(
+            &format!("{CAD_DOCS}/{{document_id}}/versions/{{version}}/reference"),
+            post(cad_reference),
         )
         .route(
             &format!("{CAD_BASE}/precision/traverse"),
@@ -1456,6 +1462,87 @@ async fn export_georef_draft(
 struct NativeImportBody {
     conversion_id: Uuid,
     expected_candidate_sha256: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReferenceBody {
+    #[serde(default)]
+    georef: Option<GeorefBody>,
+}
+
+/// SPEC 102: the stored DXF version as a read-only GIS reference, placed by the canonical fit
+/// from explicit controls or the reviewed import placement. Read permission on file-level CAD
+/// (GIS-scoped accounts refused, entities cannot be redacted); no writes, no conversion record.
+async fn cad_reference(
+    State(state): State<AppState>,
+    Path((org, proj, doc_id_raw, ver_raw)): Path<(String, String, String, String)>,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let (actor, headers, maybe_json) = authenticate_json(&state, request, &org).await?;
+    // Decoded file-level CAD goes to signed-in people only, like the download route.
+    if matches!(actor, edit_auth::Actor::Service(_)) {
+        return Err(EditError::detail(403, "CAD references require a signed-in user").into());
+    }
+    let body: ReferenceBody = match maybe_json {
+        Some(v) => serde_json::from_value(v).map_err(|_| EditError::InvalidRequest)?,
+        None => ReferenceBody::default(),
+    };
+    if let Some(g) = &body.georef {
+        validate_georef_fields(
+            g.crs_code,
+            &g.units,
+            &g.controls,
+            g.web_controls.as_ref(),
+            g.tolerance_m,
+            g.max_scale_deviation,
+        )?;
+    }
+    let (Ok(document_id), Ok(version)) = (Uuid::parse_str(&doc_id_raw), ver_raw.parse::<i32>())
+    else {
+        return Err(EditError::InvalidRequest.into());
+    };
+    // Read guard: FOR SHARE locks; GIS-scoped accounts are still refused.
+    let Some(mut scope) = edit_auth::open(&state, &actor, &org, &proj, Guard::Read).await? else {
+        return Err(EditError::InvalidRequest.into());
+    };
+    actor_csrf(&state, &actor, &headers)?;
+    scope.authorize(Permission::Read).await?;
+    let ctx = load_cad_reference_context(&mut scope, document_id, version).await?;
+    scope.rollback().await?;
+    if body.georef.is_none() && ctx.reviewed_summary.is_none() {
+        return Err(EditError::conflict(
+            "CAD_PLACEMENT_REQUIRED",
+            "CAD reference needs a reviewed placement or explicit control points for this version",
+        )
+        .into());
+    }
+    let payload = read_store_bytes(&state, &ctx.storage_key, &ctx.sha256).await?;
+    let georef = body.georef.map(|g| {
+        json!({
+            "crs_code": g.crs_code,
+            "units": g.units,
+            "controls": g.controls,
+            "web_controls": g.web_controls,
+            "tolerance_m": g.tolerance_m,
+            "max_scale_deviation": g.max_scale_deviation,
+        })
+    });
+    let mut reference = run_cad_reference(
+        &payload,
+        json!({
+            "document_id": document_id.to_string(),
+            "version": version,
+            "sha256": ctx.sha256,
+            "georef": georef,
+            "entity_summary": ctx.reviewed_summary,
+        }),
+    )
+    .await?;
+    reference["document_id"] = json!(document_id);
+    reference["version"] = json!(version);
+    reference["read_only"] = json!(true);
+    Ok(Json(reference))
 }
 
 async fn preview_native_import(

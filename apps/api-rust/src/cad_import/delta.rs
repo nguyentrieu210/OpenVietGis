@@ -33,7 +33,7 @@ fn conflict(code: &'static str, msg: &str) -> WorkerError {
     e.status = axum::http::StatusCode::CONFLICT;
     e
 }
-fn check(bytes: &[u8], expected: &str) -> Result<()> {
+pub(super) fn check(bytes: &[u8], expected: &str) -> Result<()> {
     if bytes.is_empty() || bytes.len() > LIMIT {
         return Err(invalid("Native DXF byte limit"));
     }
