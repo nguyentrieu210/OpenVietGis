@@ -321,6 +321,34 @@ pub async fn derived_pmtiles(
     .map_err(db_error)
 }
 
+/// Read the current layer and compare its archive pin in one scoped database snapshot.
+/// This is a receipt lookup, not authority to mutate or delete a still-existing object.
+/// No provider identifier or ETag is returned in the public layer representation.
+pub async fn derived_pmtiles_receipt(
+    read: &mut ProjectRead<'_>,
+    layer_id: Uuid,
+    (bytes, etag): (i64, &str),
+) -> Result<Option<(Value, bool)>, AppError> {
+    let row = sqlx::query(
+        "SELECT id,name,metadata,byte_size,created_at,
+                (derived_pmtiles_bytes=$4 AND derived_pmtiles_etag=$5) IS TRUE AS pin_matches
+         FROM raster.layers
+         WHERE organization_id=$1 AND project_id=$2 AND id=$3
+           AND source_upload_id IS NOT NULL",
+    )
+    .bind(read.organization_id())
+    .bind(read.project_id())
+    .bind(layer_id)
+    .bind(bytes)
+    .bind(etag)
+    .fetch_optional(&mut **read.transaction())
+    .await
+    .map_err(db_error)?;
+    row.as_ref()
+        .map(|row| Ok((wire(row)?, row.try_get("pin_matches").map_err(db_error)?)))
+        .transpose()
+}
+
 /// Pin a stored derived archive to its cloud-backed layer once: size and ETag stay in
 /// server-only columns, `webp` (format, zooms, tile count) joins the client metadata, the
 /// bytes count towards the layer's size, and an audit event records it. `None` when the layer

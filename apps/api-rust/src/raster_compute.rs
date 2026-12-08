@@ -1272,15 +1272,14 @@ async fn publish_cloud(
     edit.commit().await?;
     let layer = match archive {
         Some(archive) if created => {
-            let fallback = layer.clone();
-            // Its own task, holding the gate and the scratch: a dropped request cannot stop it
-            // between storing the archive and pinning (or removing) it.
+            // Its own task holds the gate and scratch through storage and pin reconciliation.
+            // A lost response or a task failure must not be reported as a confirmed outcome.
             tokio::spawn(async move {
                 let _held = (permit, scratch);
                 store_archive(&state, &auth, ids, layer, archive).await
             })
             .await
-            .unwrap_or(fallback)
+            .map_err(|_| archive_outcome_unknown())??
         }
         _ => layer,
     };
@@ -1345,19 +1344,36 @@ async fn verified_archive(
     Ok(Some((path, bytes, webp)))
 }
 
-/// Store the verified archive under the layer's derived key and pin it (SPEC 103 FR-006).
-/// The layer is already published with its PNG pyramid: on failure it stays without WebP
-/// and no unpinned object is kept.
+fn archive_outcome_unknown() -> ComputeError {
+    ComputeError::Storage(TransferError::coded(
+        503,
+        "RASTER_ARCHIVE_OUTCOME_UNKNOWN",
+        "WebP publication is not confirmed; refresh the raster catalog before retrying",
+    ))
+}
+
+fn confirmed_archive_receipt(receipt: Option<(Value, bool)>) -> Result<Value> {
+    match receipt {
+        Some((layer, true)) => Ok(layer),
+        Some((_, false)) => Err(archive_outcome_unknown()),
+        None => Err(detail(StatusCode::NOT_FOUND, "Raster layer not found")),
+    }
+}
+
+/// Store and pin the verified archive (SPEC 103 FR-006).
+/// A failed or lost database response is not proof of an unreferenced object.
+/// Reauthorize and compare the authoritative receipt before deciding the outcome.
 async fn store_archive(
     state: &AppState,
     auth: &ReadActor,
     ids: (Uuid, Uuid),
     layer: Value,
     (path, bytes, webp): (PathBuf, u64, Value),
-) -> Value {
-    let Some(id) = layer["id"].as_str().and_then(|v| v.parse::<Uuid>().ok()) else {
-        return layer;
-    };
+) -> Result<Value> {
+    let id = layer["id"]
+        .as_str()
+        .and_then(|v| v.parse::<Uuid>().ok())
+        .ok_or_else(archive_outcome_unknown)?;
     let stored = async {
         let key = crate::raster_policy::derived_key(ids, id)?;
         let client = crate::transfers::object_client()?;
@@ -1368,33 +1384,44 @@ async fn store_archive(
     let (client, key, head) = match stored {
         Ok(stored) => stored,
         Err(error) => {
-            tracing::warn!(layer = %id, error = ?error, "WebP archive not stored; the layer keeps PNG tiles");
-            return layer;
+            tracing::warn!(layer = %id, "WebP archive storage was not confirmed");
+            return Err(ComputeError::Storage(error));
         }
     };
     let pin = i64::try_from(head.size)
         .ok()
         .filter(|size| head.size == bytes && *size > 0)
-        .zip(head.etag.clone());
+        .zip(head.etag.clone().filter(|etag| !etag.is_empty()))
+        .ok_or_else(archive_outcome_unknown)?;
     let pinned = async {
-        let (size, etag) = pin.ok_or_else(|| invalid("Stored archive does not match"))?;
         let mut edit = authorize(state, auth, ids, true).await?;
         let actor = (edit.actor_id(), auth.display_name().to_owned());
-        let pinned = raster::pin_derived_pmtiles(&mut edit, id, (size, &etag), webp, actor).await?;
+        let pinned =
+            raster::pin_derived_pmtiles(&mut edit, id, (pin.0, &pin.1), webp, actor).await?;
         edit.commit().await?;
         Ok::<_, ComputeError>(pinned)
     }
     .await;
-    match pinned {
-        Ok(Some(pinned)) => pinned,
-        _ => {
-            tracing::warn!(layer = %id, "WebP archive not pinned; removing it, the layer keeps PNG tiles");
-            if client.delete_object(&key).await.is_err() {
-                tracing::warn!(layer = %id, "unpinned WebP archive could not be removed");
-            }
-            layer
-        }
+    if let Ok(Some(pinned)) = pinned {
+        return Ok(pinned);
     }
+
+    // COMMIT may have succeeded even if its acknowledgement was lost. A fresh
+    // scoped read either confirms that exact pin or leaves its outcome unknown.
+    // On denied access, query failure, or a nonmatching pin, retain the object.
+    let mut read = authorize(state, auth, ids, true).await?;
+    let receipt = raster::derived_pmtiles_receipt(&mut read, id, (pin.0, &pin.1)).await?;
+    read.commit().await?;
+    if receipt.is_none() {
+        // A successfully authorized lookup confirms the layer was deleted.
+        // The derived key is unique to this never-reused server-generated layer ID.
+        if client.delete_object(&key).await.is_err() {
+            tracing::warn!(layer = %id, "archive of deleted layer could not be removed");
+        }
+    } else if matches!(&receipt, Some((_, false))) {
+        tracing::warn!(layer = %id, "WebP pin unconfirmed; retaining archive for reconciliation");
+    }
+    confirmed_archive_receipt(receipt)
 }
 
 async fn report(
@@ -1593,6 +1620,28 @@ async fn terrain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_receipt_requires_exact_committed_pin() {
+        let current = json!({"id": "layer", "webp": {"format": "pmtiles"}});
+        let confirmed = confirmed_archive_receipt(Some((current.clone(), true)))
+            .ok()
+            .expect("matching receipt");
+        assert_eq!(confirmed, current);
+        let unknown = confirmed_archive_receipt(Some((json!({"id": "layer"}), false)));
+        assert!(matches!(
+            unknown,
+            Err(ComputeError::Storage(TransferError::Coded {
+                status: 503,
+                code: "RASTER_ARCHIVE_OUTCOME_UNKNOWN",
+                ..
+            }))
+        ));
+        assert!(matches!(
+            confirmed_archive_receipt(None),
+            Err(ComputeError::Detail(StatusCode::NOT_FOUND, _))
+        ));
+    }
 
     fn publish(body: &str) -> std::result::Result<PublishCloud, serde_json::Error> {
         serde_json::from_str(body)

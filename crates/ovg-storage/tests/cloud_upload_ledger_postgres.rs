@@ -1148,6 +1148,12 @@ async fn derived_archives_pin_once_stay_server_side_and_block_downgrade() {
     assert!(created);
     let id: Uuid = layer["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(raster::derived_pmtiles(&mut edit, id).await.unwrap(), None);
+    let unpinned = raster::derived_pmtiles_receipt(&mut edit, id, (40, "\"d-1\""))
+        .await
+        .unwrap()
+        .expect("existing layer without an archive");
+    assert!(!unpinned.1);
+    assert!(unpinned.0.get("webp").is_none());
 
     let webp = serde_json::json!({"format": "pmtiles", "minzoom": 0, "maxzoom": 0, "tiles": 1});
     let actor = (fixture.id("ADMIN"), "Cloud QA owner".to_owned());
@@ -1172,6 +1178,31 @@ async fn derived_archives_pin_once_stay_server_side_and_block_downgrade() {
         Some((40, "\"d-1\"".to_owned()))
     );
     edit.commit().await.unwrap();
+
+    // Simulate a lost COMMIT acknowledgement: a new scoped transaction must recover
+    // the authoritative layer without pinning it again or exposing the ETag.
+    let mut read = project_read(&fixture, "ORG", "PROJECT", "ADMIN", true).await;
+    let recovered = raster::derived_pmtiles_receipt(&mut read, id, (40, "\"d-1\""))
+        .await
+        .unwrap()
+        .expect("committed archive");
+    assert!(recovered.1);
+    assert_eq!(recovered.0, pinned);
+    assert!(!recovered.0.to_string().contains("d-1"));
+    for candidate in [(41, "\"d-1\""), (40, "\"d-2\"")] {
+        let receipt = raster::derived_pmtiles_receipt(&mut read, id, candidate)
+            .await
+            .unwrap()
+            .expect("the layer still exists");
+        assert!(!receipt.1);
+    }
+    assert!(
+        raster::derived_pmtiles_receipt(&mut read, Uuid::new_v4(), (40, "\"d-1\""))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    read.commit().await.unwrap();
 
     // Both pin columns or neither: reject UNKNOWN in either direction.
     for (bytes, etag) in [
@@ -1215,6 +1246,12 @@ async fn derived_archives_pin_once_stay_server_side_and_block_downgrade() {
     // Another tenant can neither read nor set it.
     let mut other = project_read(&fixture, "OTHER_ORG", "OTHER_PROJECT", "OTHER_ADMIN", true).await;
     assert_eq!(raster::derived_pmtiles(&mut other, id).await.unwrap(), None);
+    assert!(
+        raster::derived_pmtiles_receipt(&mut other, id, (40, "\"d-1\""))
+            .await
+            .unwrap()
+            .is_none()
+    );
     let foreign = raster::pin_derived_pmtiles(&mut other, id, (1, "x"), webp, actor);
     assert_eq!(foreign.await.unwrap(), None);
     drop(other);

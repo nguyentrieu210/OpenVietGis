@@ -78,8 +78,12 @@ candidate SPEC 102 (#231) are unaffected.
     columns (migration 0081), adds `webp` to the layer metadata, counts the bytes in the layer
     size and records `raster.layer.derive`. 0081 grants the runtime `UPDATE` on exactly those
     four columns, within the existing row policy; every other column stays insert-only.
-  - A failure leaves the layer with its PNG tiles and removes the unpinned object. Storing and
-    pinning run in their own task, so a dropped request cannot stop them in between.
+  - A failure leaves the already committed PNG layer intact. Storing, pinning and receipt
+    reconciliation run in their own task. If a pin acknowledgement is lost, a fresh authorized
+    lookup compares the exact size and ETag. Only a matching committed receipt confirms WebP;
+    an unconfirmed pin returns `503 RASTER_ARCHIVE_OUTCOME_UNKNOWN` and retains the object.
+    Cleanup is allowed after a fresh authorized lookup confirms that the unique layer ID is
+    gone, never on a failed query, revoked access or a nonmatching receipt.
   - `tiles/{z}/{x}/{y}.webp` reads the header and root, then the tile, as two `If-Match`
     ranges. `tilejson` (TileJSON 3.0) lists them. Both are for human sessions only and answer
     404 while Cloud is off, when the catalog also omits `webp`. PNG tiles keep their existing
@@ -135,7 +139,11 @@ releases its quota. Only an unknown provider answer leaves it `completing`.
 
 ## Acceptance gaps
 
-- Durable background jobs for publication: rendering and the WebP upload run inside the request.
+- Durable background jobs for publication: rendering begins inside the request, under the global
+  120 s HTTP guard, which may end it before the internal 240 s broker budget. Archive storage
+  and receipt reconciliation continue in the bounded task once the PNG layer commits.
+  An unconfirmed pin is retained for reconciliation; durable orphan cleanup and recovery
+  of an unpinned archive still require qualification.
 - Direct Desktop publish.
 - Analysis and 3D terrain on cloud-backed rasters.
 - Real VNData or Milion SeaweedFS evidence: credentials are not available to agents, and CI
