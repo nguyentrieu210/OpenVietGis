@@ -48,7 +48,7 @@ XY is the horizontal RMSE, √(RMSE_X² + RMSE_Y²). The owner approved SC-002 a
 SC-002's bound against surveyed checks is looser than the first draft's 3 cm because each check carries 2 cm of
 survey noise per axis; the bound against truth stays 3 cm.
 - SC-001 Distortion/projection Jacobians match finite differences to 1e-6 relative.
-- SC-002 48-camera block (GSD 3.3 cm), 0.5 px noise, wrong initial f (+3 %) and zero distortion, 5 control GCPs
+- SC-002 48-camera block (GSD 3.3 cm), 0.5 px noise, wrong initial f (+3 %), principal point 10 px off per axis and zero distortion, 5 control GCPs
   σ 2 cm, 12 checks surveyed with 2 cm noise: check RMSE vs truth XY ≤ 3 cm and Z ≤ 3 cm, vs surveyed XY ≤ 4.5 cm
   and Z ≤ 4 cm, recovered f within 0.2 %, reprojection RMSE < 0.8 px. The same on a COLMAP model with GCPs in
   VN-2000 (EPSG:5897) through the job pipeline: check RMSE vs surveyed XY and Z ≤ 4.5 cm.
