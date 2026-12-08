@@ -5,6 +5,7 @@
 //! runs inside one tenant transaction whose project authority was verified by
 //! [`TransferScope::guard`] and [`TransferScope::authorize`].
 
+pub mod cloud_uploads;
 pub mod delegation;
 mod delegation_records;
 

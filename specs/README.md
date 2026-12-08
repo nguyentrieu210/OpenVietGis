@@ -24,6 +24,12 @@
 
 > **Honest qualification boundaries:** Source integration on `main` is not production certification. Desktop local processing exposes 31/31 vector ops (Reproject stores a new layer in the target CRS, SPEC 101; SC-008 on the Windows runner: 200 000 parcels in 20.9 s, +7 MiB, tiles 1.16x WGS 84); COLMAP photogrammetry execution targets Linux with NVIDIA GPU; `desktop-auth-candidate`, `mobile-auth-candidate`, `spec085-rebase-candidate`, `e11-candidate`, and `mlt-tiles-candidate` remain opt-in Cargo features in `infra/rust-platform/Dockerfile.api-rust`.
 
+## Candidate specifications (not on `main`)
+
+| SPEC | Title / Scope | Status | Link |
+| --- | --- | --- | --- |
+| **103** | Cloud Storage and Publication (ADR-010 provider-neutral S3, Cloud Drive, explicit raster publication; parent R005/R010) | Candidate on #235, off by default; owner-approved continuation 2026-12-07, not a new trust-boundary approval | [spec.md](103-cloud-storage-publication/spec.md) |
+
 ---
 
 ## Historical specifications archive

@@ -10,6 +10,7 @@ members = [
     "crates/ovg-sync",
     "crates/ovg-processing",
     "crates/ovg-terrain",
+    "crates/ovg-pmtiles",
     "crates/ovg-module-sdk",
     "crates/ovg-formats",
     "tools/qgis-packager-rust",
@@ -63,6 +64,7 @@ ovg-spatial = { path = "crates/ovg-spatial" }
 ovg-sync = { path = "crates/ovg-sync" }
 ovg-processing = { path = "crates/ovg-processing" }
 ovg-terrain = { path = "crates/ovg-terrain" }
+ovg-pmtiles = { path = "crates/ovg-pmtiles" }
 ovg-module-sdk = { path = "crates/ovg-module-sdk" }
 ovg-formats = { path = "crates/ovg-formats" }
 ovg-module-house-numbering = { path = "modules/house_numbering/rust" }

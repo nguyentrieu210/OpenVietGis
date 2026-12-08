@@ -48,6 +48,13 @@ fn open(path: &Path) -> Result<Input> {
     Input::open_with_limits(path, 64 * MIB as u64, MAX_PIXELS, "20,000,000")
 }
 
+/// Pixels of a brokered level whose Float32 grid and overviews (4/3) stay within the 64 MiB
+/// COG limit even when incompressible: 12,582,912 for one band, 4,194,304 for RGB.
+fn brokered_pixels(method: &str) -> usize {
+    let bands = if method == "rgb" { 3 } else { 1 };
+    (64 * MIB * 3 / (4 * 4 * bands)).min(MAX_PIXELS)
+}
+
 pub(super) fn physical(input: &Input, index: usize) -> Result<Dataset> {
     let (w, h) = input.ds.raster_size();
     let mut out =
@@ -640,6 +647,9 @@ pub(crate) fn store(
     let mut input = match method {
         "interpolate" => vector::interpolate(params)?,
         "rasterize" => vector::rasterize(params)?,
+        _ if crate::broker::is_source(source) => {
+            Input::open_level(source, brokered_pixels(method))?
+        }
         _ => open(source)?,
     };
     if matches!(method, "interpolate" | "rasterize") {
@@ -920,10 +930,59 @@ pub(crate) fn store(
             "missing_area_m2":v.missing_area_m2,"unchanged_area_m2":v.unchanged_area_m2,
             "mean_delta_m":v.mean_delta_m,"min_delta_m":v.min_delta_m,"max_delta_m":v.max_delta_m}});
     }
-    Ok(
-        json!({"width":w,"height":h,"bands":input.ds.raster_count(),"output_bands":n,"epsg":input.epsg,"method":method,
+    let mut out = json!({"width":w,"height":h,"bands":input.ds.raster_count(),"output_bands":n,"epsg":input.epsg,"method":method,
         "pixel_size":[geo[1],geo[5].abs()],"bounds":bounds,"stats":channels[0],"channels":channels,"legend":legend,"maxzoom":maxzoom,
-        "tiles":tiles,"details":details}),
+        "tiles":tiles,"details":details});
+    if cfg["pmtiles"] == true {
+        out["pmtiles"] = webp_archive(root, &tiles, bounds, maxzoom)?;
+    }
+    Ok(out)
+}
+
+/// Lossless WebP copies of the pyramid in one PMTiles v3 archive, `tiles.pmtiles` (SPEC 103
+/// FR-006). Null when this GDAL has no WebP driver: the PNG pyramid then stays the only one.
+fn webp_archive(
+    root: &Path,
+    tiles: &[[usize; 3]],
+    bounds: [f64; 4],
+    maxzoom: usize,
+) -> Result<Value> {
+    let Ok(webp) = DriverManager::get_driver_by_name("WEBP") else {
+        return Ok(Value::Null);
+    };
+    // Lossless keeps every pixel of the PNG tile; QUALITY is the encoder effort here.
+    let options = RasterCreationOptions::from_iter(["LOSSLESS=TRUE", "QUALITY=1"]);
+    let (mut packed, mut size) = (Vec::with_capacity(tiles.len()), 0);
+    for &[z, x, y] in tiles {
+        let png = root.join(format!("{z}-{x}-{y}.png"));
+        let out = output_path(root, &format!("{z}-{x}-{y}.webp"))?;
+        Dataset::open(&png)?
+            .create_copy(&webp, &out, &options)?
+            .close()?;
+        let data = std::fs::read(&out)?;
+        std::fs::remove_file(&out)?;
+        size += data.len();
+        if size > 128 * MIB {
+            return Err("WebP tiles exceed 128 MiB".into());
+        }
+        packed.push((ovg_pmtiles::tile_id(z as u8, x as u32, y as u32)?, data));
+    }
+    let min_zoom = tiles.first().ok_or("Invalid raster tile manifest")?[0] as u8;
+    let metadata = json!({"name":"OpenVietGIS raster","type":"overlay","format":"webp",
+        "attribution":"OpenVietGIS","minzoom":min_zoom,"maxzoom":maxzoom,"bounds":bounds})
+    .to_string();
+    let set = ovg_pmtiles::Tileset {
+        tile_type: ovg_pmtiles::WEBP,
+        min_zoom,
+        max_zoom: maxzoom as u8,
+        bounds,
+        metadata: &metadata,
+    };
+    let archive = ovg_pmtiles::write(&set, packed)?;
+    std::fs::write(output_path(root, "tiles.pmtiles")?, &archive)?;
+    Ok(
+        json!({"format":"webp","bytes":archive.len(),"tiles":tiles.len(),
+        "minzoom":min_zoom,"maxzoom":maxzoom}),
     )
 }
 

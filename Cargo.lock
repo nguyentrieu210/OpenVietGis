@@ -1892,6 +1892,7 @@ dependencies = [
  "ovg-module-house-numbering",
  "ovg-module-sdk",
  "ovg-native-accelerator-candidates",
+ "ovg-pmtiles",
  "ovg-processing",
  "ovg-spatial",
  "ovg-storage",
@@ -2031,6 +2032,10 @@ dependencies = [
  "tokio",
  "uuid",
 ]
+
+[[package]]
+name = "ovg-pmtiles"
+version = "0.2.0"
 
 [[package]]
 name = "ovg-processing"

@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::{error::Error, ffi::CString, path::Path, ptr};
 
 mod analyze;
+mod broker;
 mod georeference;
 mod preview;
 
@@ -306,10 +307,8 @@ fn run() -> Result<Value> {
         first.to_str(),
         Some("--zonal" | "--profile" | "--streams" | "--polygonize")
     );
-    let _limits = limits(
-        report || first == "--contour" || first == "--store",
-        first == "--store",
-    )?;
+    let store = first == "--store" || first == "--store-brokered";
+    let _limits = limits(report || first == "--contour" || store, store)?;
     for (key, value) in [
         ("PROJ_NETWORK", "OFF"),
         ("GDAL_NUM_THREADS", "1"),
@@ -323,7 +322,7 @@ fn run() -> Result<Value> {
         gdal_sys::GDALSetCacheMax64(32 * 1024 * 1024);
         gdal_sys::OSRSetPROJEnableNetwork(0);
     }
-    if first == "--store" {
+    if store {
         let rest: Vec<_> = args.collect();
         if rest.len() != 7 {
             return Err(
@@ -338,15 +337,32 @@ fn run() -> Result<Value> {
                 .filter(|n| (1..=16).contains(n))
                 .ok_or_else(|| "Band index outside raster".into())
         };
-        return analyze::store(
-            Path::new(&rest[0]),
+        let source = if first == "--store" {
+            Path::new(&rest[0])
+        } else {
+            // A brokered cloud object is published only as a band or RGB layer (SPEC 103).
+            let size = rest[0]
+                .to_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .ok_or("Invalid brokered raster size")?;
+            if second.is_some() || !matches!(method, "band" | "rgb") {
+                return Err("Unsupported operation".into());
+            }
+            Path::new(broker::install(size)?)
+        };
+        let mut value = analyze::store(
+            source,
             second,
             method,
             band(&rest[3])?,
             band(&rest[4])?,
             Path::new(&rest[5]),
             Path::new(&rest[6]),
-        );
+        )?;
+        if let Some(level) = broker::LEVEL.get() {
+            value["source_raster"] = level.clone();
+        }
+        return Ok(value);
     }
     if first == "--analyze" {
         let rest: Vec<_> = args.collect();
@@ -412,11 +428,20 @@ fn run() -> Result<Value> {
 }
 
 fn main() {
+    // Brokered output follows the range requests as one final `J` frame.
+    let frame = if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--store-brokered")
+    {
+        "J"
+    } else {
+        ""
+    };
     match run() {
-        Ok(value) => println!("{value}"),
+        Ok(value) => println!("{frame}{value}"),
         Err(error) => {
             println!(
-                "{}",
+                "{frame}{}",
                 json!({"error":error.to_string().chars().take(250).collect::<String>()})
             );
             std::process::exit(1);

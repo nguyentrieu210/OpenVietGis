@@ -1,4 +1,5 @@
 import {TransferQueue} from "./TransferQueue";
+import {CloudUploadPanel} from "./CloudUploadPanel";
 import React,{Suspense,useEffect,useState} from "react";
 import {ApiError,getIntegrationHubAdapterProfile,listAllowlistedHosts,registerAllowlistedHost,listExternalConnections,createExternalConnection,loadCsrfToken,type IntegrationAdapterProfileResponse,type ExternalConnection} from "@openvietgis/client-sdk";
 import {lazyPanel} from "../workbenches/ui/lazy-panel";
@@ -16,13 +17,18 @@ import {Tabs as SharedTabs} from "@openvietgis/ui-react/compat";
 function Tabs<T extends string>(props:{tabs:[T,string][];tab:T;set:(t:T)=>void}){return <SharedTabs {...props} className="tool-tabs"/>}
 
 export function TransferTool({org,pid}:{org:string;pid:string}){
- const [tab,setTab]=useState<"import"|"export"|"jobs">(()=>{try{const t=sessionStorage.getItem("ovg:transfer-tab");sessionStorage.removeItem("ovg:transfer-tab");return t==="export"?"export":"import"}catch{return "import"}}),[busy,setBusy]=useState(false),[err,setErr]=useState(""),[profile,setProfile]=useState<IntegrationAdapterProfileResponse|null>(null);
+ // The Cloud Drive candidate mounts on first open and then stays mounted so switching tabs keeps an upload running.
+ const [cloudOpened,setCloudOpened]=useState(false);
+ const [tab,setTabState]=useState<"import"|"export"|"jobs"|"cloud">(()=>{try{const t=sessionStorage.getItem("ovg:transfer-tab");sessionStorage.removeItem("ovg:transfer-tab");return t==="export"?"export":"import"}catch{return "import"}}),[busy,setBusy]=useState(false),[err,setErr]=useState(""),[profile,setProfile]=useState<IntegrationAdapterProfileResponse|null>(null);
  const [loadFailed,setLoadFailed]=useState(false);
+ const setTab=(next:typeof tab)=>{if(next==="cloud")setCloudOpened(true);setTabState(next)};
  useEffect(()=>{if(tab!=="export"||profile||loadFailed)return;let live=true;getIntegrationHubAdapterProfile(client,org,pid,"qgis").then(p=>{if(live)setProfile(p)}).catch(()=>{if(live){setErr("Không tải được danh sách lớp để xuất.");setLoadFailed(true)}});return()=>{live=false}},[tab,org,pid,profile,loadFailed]);
  const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setErr("");try{await loadCsrfToken(client);await fn()}catch(e){setErr(e instanceof ApiError?"Không thực hiện được ("+e.status+").":e instanceof Error?e.message:"Không thực hiện được.")}finally{setBusy(false)}};
- return <div><Tabs tabs={[["import","Nhập tệp vào dự án"],["export","Xuất dữ liệu"],["jobs","Hàng đợi"]]} tab={tab} set={setTab}/>
+ return <div><Tabs tabs={[["import","Nhập tệp vào dự án"],["export","Xuất dữ liệu"],["jobs","Hàng đợi"],["cloud","Cloud Drive (thử nghiệm)"]]} tab={tab} set={setTab}/>
   {err&&<p className="error" role="alert">{err}</p>}
-  {tab==="import"?<ImportPanel org={org} pid={pid} busy={busy} action={action} refresh={reloadMap}/>
+  {cloudOpened&&<div hidden={tab!=="cloud"}><CloudUploadPanel key={org+":"+pid} client={client} org={org} pid={pid}/></div>}
+  {tab==="cloud"?null
+  :tab==="import"?<ImportPanel org={org} pid={pid} busy={busy} action={action} refresh={reloadMap}/>
   :tab==="jobs"?<TransferQueue key={org+":"+pid} client={client} org={org} project={pid} onPublished={reloadMap}/>
   :profile?<BatchExport client={client} org={org} projectId={pid} adapterKey="qgis" layers={profile.layers}/>:loadFailed?<button type="button" onClick={()=>{setErr("");setLoadFailed(false)}}>Thử tải lại</button>:<p>Đang tải danh sách lớp…</p>}
  </div>;

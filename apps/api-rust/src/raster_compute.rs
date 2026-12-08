@@ -10,7 +10,8 @@ use axum::{Json, Router};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ovg_core::AppError;
 use ovg_storage::catalog::{ProjectRead, ProjectReadPolicy};
-use ovg_storage::raster::{self, NewRaster, RasterTile};
+use ovg_storage::raster::{self, NewCloudRaster, NewRaster, RasterTile};
+use ovg_storage::transfers::TransferError;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::borrow::Cow;
@@ -19,12 +20,13 @@ use std::ffi::OsStr;
 use std::path::{Path as FsPath, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Semaphore, SemaphorePermit};
 use uuid::Uuid;
 
 use crate::catalog::{csrf_as, read_as, CatalogError, ReadActor};
 use crate::raster_policy::{valid_geotiff_magic, validate_store_intent, RasterMethod, StoreIntent};
+use crate::transfers::object_s3::{CommittedObjectReader, TenantKey, MAX_RANGE_BYTES};
 use crate::transfers::store::multipart_parts;
 use crate::AppState;
 
@@ -38,12 +40,25 @@ const MAX_TILES: usize = 1024;
 /// Point clouds and vector features for interpolate/rasterize travel in `params`.
 const MAX_PARAMS: usize = 12 * MIB;
 static GATE: Semaphore = Semaphore::const_new(1);
+/// Provider reads for one publication (at most 64 MiB, about 0.5 MiB/s minimum).
+const STAGE_SECONDS: u64 = 120;
+/// Budget of one brokered publication of a larger cloud GeoTIFF (SPEC 103 FR-004): bytes and
+/// ranges read for the worker, and the wall time of reads and rendering together.
+const BROKER_BYTES: u64 = 256 * MIB as u64;
+const BROKER_REQUESTS: u32 = 4096;
+const BROKER_SECONDS: u64 = 240;
+/// Largest logical object the broker opens (BigTIFF); reads stay within the budget above.
+const MAX_BROKERED_OBJECT: u64 = 64 << 30;
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route(&format!("{BASE}/analyze"), post(analyze))
         .route(&format!("{BASE}/georeference"), post(georeference))
         .route(&format!("{BASE}/layers"), post(store))
+        .route(
+            &format!("{BASE}/layers/from-cloud-upload"),
+            post(publish_cloud),
+        )
         .route(&format!("{BASE}/reports"), post(report))
         .route(
             &format!("{BASE}/layers/{{layer_id}}/terrain-preview"),
@@ -56,6 +71,8 @@ enum ComputeError {
     Domain(AppError),
     Detail(StatusCode, String),
     InvalidRequest,
+    /// Cloud object storage (ADR-010), rendered with the transfers `{code, message}` envelope.
+    Storage(TransferError),
 }
 
 impl From<CatalogError> for ComputeError {
@@ -79,6 +96,7 @@ impl IntoResponse for ComputeError {
                 (status, Json(json!({"detail": detail}))).into_response()
             }
             Self::InvalidRequest => CatalogError::InvalidRequest.into_response(),
+            Self::Storage(error) => crate::transfers::transfer_error_response(error),
         }
     }
 }
@@ -162,6 +180,16 @@ async fn native_worker_with_timeout(
     seconds: u64,
     output_limit: usize,
 ) -> Result<Value> {
+    run_worker(
+        worker_command(scratch, args)?,
+        scratch,
+        seconds,
+        output_limit,
+    )
+    .await
+}
+
+fn worker_command(scratch: &Scratch, args: &[&OsStr]) -> Result<tokio::process::Command> {
     let worker = std::env::current_exe()
         .map_err(|_| invalid("Raster worker unavailable"))?
         .with_file_name(format!("ovg-raster-worker{}", std::env::consts::EXE_SUFFIX));
@@ -185,7 +213,99 @@ async fn native_worker_with_timeout(
             cmd.env(key, value);
         }
     }
-    run_worker(cmd, scratch, seconds, output_limit).await
+    Ok(cmd)
+}
+
+fn worker_lost() -> ComputeError {
+    invalid("Raster worker unavailable or resource limit exceeded")
+}
+
+/// Run `--store-brokered`. The worker has no network or credentials: it asks for ranges of
+/// the pinned object on stdout, and each is read with `If-Match` and answered on its stdin.
+async fn brokered_worker(
+    scratch: &Scratch,
+    reader: &CommittedObjectReader,
+    args: &[&OsStr],
+    output_limit: usize,
+) -> Result<Value> {
+    let mut cmd = worker_command(scratch, args)?;
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn().map_err(|_| worker_lost())?;
+    let (Some(mut input), Some(mut output)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err(worker_lost());
+    };
+    let work = async {
+        serve_ranges(&mut output, &mut input, reader).await?;
+        let mut bytes = Vec::new();
+        (&mut output)
+            .take(output_limit as u64 + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|_| worker_lost())?;
+        if bytes.len() > output_limit {
+            return Err(worker_lost());
+        }
+        let status = child.wait().await.map_err(|_| worker_lost())?;
+        worker_output(status, &bytes, scratch)
+    };
+    // Dropping the future on timeout drops the child, which kills it.
+    tokio::time::timeout(Duration::from_secs(BROKER_SECONDS), work)
+        .await
+        .map_err(|_| {
+            detail(
+                StatusCode::GATEWAY_TIMEOUT,
+                "Publishing this GeoTIFF exceeded its time budget; retry later",
+            )
+        })?
+}
+
+/// Answer the worker's `R` frames (u64 LE offset, u32 LE length) until its final `J` frame,
+/// within the byte and request budget. The reader bounds each range to 1 MiB of the object.
+async fn serve_ranges<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    worker: &mut R,
+    input: &mut W,
+    reader: &CommittedObjectReader,
+) -> Result<()> {
+    let (mut fetched, mut requests) = (0u64, 0u32);
+    loop {
+        let mut tag = [0u8; 1];
+        worker
+            .read_exact(&mut tag)
+            .await
+            .map_err(|_| worker_lost())?;
+        match tag[0] {
+            b'J' => return Ok(()),
+            b'R' => {}
+            _ => return Err(invalid("Invalid raster worker request")),
+        }
+        let mut frame = [0u8; 12];
+        worker
+            .read_exact(&mut frame)
+            .await
+            .map_err(|_| worker_lost())?;
+        let offset = u64::from_le_bytes(frame[..8].try_into().expect("eight bytes"));
+        let length = u32::from_le_bytes(frame[8..].try_into().expect("four bytes"));
+        requests += 1;
+        fetched += u64::from(length);
+        if requests > BROKER_REQUESTS || fetched > BROKER_BYTES {
+            return Err(too_large(
+                "Publishing this GeoTIFF would read more than its budget; use a COG with internal overviews",
+            ));
+        }
+        let chunk = reader
+            .read(offset, length)
+            .await
+            .map_err(ComputeError::Storage)?;
+        input
+            .write_all(&length.to_le_bytes())
+            .await
+            .map_err(|_| worker_lost())?;
+        input.write_all(&chunk).await.map_err(|_| worker_lost())?;
+        input.flush().await.map_err(|_| worker_lost())?;
+    }
 }
 
 async fn run_worker(
@@ -220,8 +340,16 @@ async fn run_worker(
     .await
     .map_err(|_| invalid("Raster worker unavailable or resource limit exceeded"))?
     .map_err(|_| invalid("Raster worker unavailable or resource limit exceeded"))?;
+    worker_output(status, &bytes, scratch)
+}
+
+fn worker_output(
+    status: std::process::ExitStatus,
+    bytes: &[u8],
+    scratch: &Scratch,
+) -> Result<Value> {
     let value: Value =
-        serde_json::from_slice(&bytes).map_err(|_| invalid("Unable to process this GeoTIFF"))?;
+        serde_json::from_slice(bytes).map_err(|_| invalid("Unable to process this GeoTIFF"))?;
     if !status.success() || value.get("error").is_some() {
         let message = value
             .get("error")
@@ -589,9 +717,15 @@ async fn georeference(
 }
 
 async fn existing(read: &mut ProjectRead<'_>, id: Uuid, missing: &str) -> Result<Vec<u8>> {
-    let length = raster::file_size(read, id)
-        .await?
-        .ok_or_else(|| detail(StatusCode::NOT_FOUND, missing))?;
+    let Some(length) = raster::file_size(read, id).await? else {
+        if raster::cloud_source(read, id).await?.is_some() {
+            return Err(detail(
+                StatusCode::CONFLICT,
+                "Cloud-backed rasters cannot be used as analysis input yet",
+            ));
+        }
+        return Err(detail(StatusCode::NOT_FOUND, missing));
+    };
     if length > MAX_INPUT as i64 {
         return Err(too_large("Input raster exceeds 64 MiB"));
     }
@@ -895,6 +1029,401 @@ async fn store(
     Ok((StatusCode::CREATED, Json(value)))
 }
 
+/// ADR-010 publication: a committed cloud upload becomes a project raster layer.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PublishCloud {
+    upload_id: Uuid,
+    name: String,
+    /// `rgb`: bands 1-3 as colour (orthophoto); `band`: one band with a ramp (DSM/DTM).
+    render: String,
+    #[serde(default)]
+    band: Option<u8>,
+}
+
+/// Worker method and bands (a, b, c) for the existing `--store` renderer.
+fn publish_plan(input: &PublishCloud) -> Result<(&'static str, u8, u8, u8)> {
+    let name = input.name.trim();
+    if name.is_empty() || name.chars().count() > 160 {
+        return Err(invalid("Raster name is required"));
+    }
+    match (input.render.as_str(), input.band) {
+        ("rgb", None) => Ok(("rgb", 1, 2, 3)),
+        ("band", band) => {
+            let band = band.unwrap_or(1);
+            if !(1..=16).contains(&band) {
+                return Err(invalid("Band index outside raster"));
+            }
+            Ok(("band", band, 2, 3))
+        }
+        _ => Err(invalid("Render must be rgb (without band) or band")),
+    }
+}
+
+/// Copy the pinned object into the worker scratch with bounded, ETag-pinned range reads
+/// (one MiB in memory at a time) and hash exactly the bytes the worker will render.
+async fn stage_cloud_object(
+    scratch: &Scratch,
+    reader: &CommittedObjectReader,
+) -> Result<(PathBuf, String)> {
+    use sha2::{Digest, Sha256};
+    let path = scratch.path("source.tif");
+    let unavailable = |_| invalid("Raster workspace unavailable");
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .await
+        .map_err(unavailable)?;
+    let mut hasher = Sha256::new();
+    let mut offset = 0;
+    while offset < reader.size() {
+        let length = (reader.size() - offset).min(u64::from(MAX_RANGE_BYTES));
+        let chunk = reader
+            .read(offset, length as u32)
+            .await
+            .map_err(ComputeError::Storage)?;
+        if offset == 0 {
+            let magic = chunk.get(..4).and_then(|v| v.try_into().ok());
+            if !magic.is_some_and(valid_geotiff_magic) {
+                return Err(invalid("Only GeoTIFF objects can be published as rasters"));
+            }
+        }
+        hasher.update(&chunk);
+        file.write_all(&chunk).await.map_err(unavailable)?;
+        offset += length;
+    }
+    file.flush().await.map_err(unavailable)?;
+    Ok((path, hex::encode(hasher.finalize())))
+}
+
+/// Idempotent per upload: the second request returns the existing layer (200). Only the
+/// caller's own committed upload in this project can be published, by a project editor.
+/// The original object stays in cloud storage; the layer keeps its pyramid and a reference
+/// pinned to the verified size and ETag, never a copy of the object.
+async fn publish_cloud(
+    State(state): State<AppState>,
+    auth: ReadActor,
+    Path(ids): Path<(Uuid, Uuid)>,
+    req: Request,
+) -> Result<(StatusCode, Json<Value>)> {
+    if !crate::transfers::publication_enabled(&state.config) {
+        return Err(detail(StatusCode::NOT_FOUND, "Not Found"));
+    }
+    // Rust-only route: machine principals are not granted it.
+    if !auth.is_human() {
+        return Err(detail(
+            StatusCode::FORBIDDEN,
+            "Human project access required",
+        ));
+    }
+    csrf_as(&state, &auth, req.headers())?;
+    let (_, data) = body(req, 16 * 1024).await?;
+    let input: PublishCloud =
+        serde_json::from_slice(&data).map_err(|_| ComputeError::InvalidRequest)?;
+    let (method, a, b, c) = publish_plan(&input)?;
+    let name = input.name.trim().to_owned();
+
+    let mut edit = authorize(&state, &auth, ids, true).await?;
+    // Ownership first, also for repeats: another member's upload is not found.
+    let object = raster::committed_cloud_object(&mut edit, input.upload_id)
+        .await?
+        .ok_or_else(|| detail(StatusCode::NOT_FOUND, "Committed cloud upload not found"))?;
+    if let Some(layer) = raster::cloud_layer_for_upload(&mut edit, input.upload_id).await? {
+        edit.commit().await?;
+        return Ok((StatusCode::OK, Json(layer)));
+    }
+    let bytes = u64::try_from(object.bytes)
+        .map_err(|_| ComputeError::Domain(AppError::internal("invalid cloud object size")))?;
+    if bytes > MAX_BROKERED_OBJECT {
+        return Err(too_large(
+            "Cloud GeoTIFFs up to 64 GiB can be published as raster layers",
+        ));
+    }
+    check_quota(&mut edit, 0).await?;
+    edit.commit().await?;
+
+    // No database transaction is open during provider reads or rendering.
+    let permit = gate()?;
+    let key = TenantKey::stored(ids.0, ids.1, &object.object_key).map_err(ComputeError::Storage)?;
+    let client = crate::transfers::object_client().map_err(ComputeError::Storage)?;
+    let scratch = Scratch::create()?;
+    let stalled = |_| {
+        detail(
+            StatusCode::GATEWAY_TIMEOUT,
+            "Cloud storage did not return the object in time; retry later",
+        )
+    };
+    let config = scratch.path("config.json");
+    tokio::fs::write(
+        &config,
+        json!({
+            "formula": null, "clip": null, "third": "-", "band_c": c, "factor": null,
+            "resampling": null, "sentinel_baseline": null, "params": null,
+            "pmtiles": true,
+        })
+        .to_string(),
+    )
+    .await
+    .map_err(|_| invalid("Raster workspace unavailable"))?;
+    let (a, b) = (a.to_string(), b.to_string());
+    let (mut metadata, sha256) = if bytes <= MAX_INPUT as u64 {
+        // One overall limit, so a slow provider cannot hold the single raster gate for long.
+        let (source, sha256) = tokio::time::timeout(Duration::from_secs(STAGE_SECONDS), async {
+            let reader = CommittedObjectReader::open(client, key, bytes, &object.etag)
+                .await
+                .map_err(ComputeError::Storage)?;
+            stage_cloud_object(&scratch, &reader).await
+        })
+        .await
+        .map_err(stalled)??;
+        let args = [
+            OsStr::new("--store"),
+            source.as_os_str(),
+            OsStr::new("-"),
+            OsStr::new(method),
+            OsStr::new(&a),
+            OsStr::new(&b),
+            scratch.0.as_os_str(),
+            config.as_os_str(),
+        ];
+        let metadata = native_worker_with_timeout(&scratch, &args, 65, 4 * MIB).await?;
+        (metadata, Some(sha256))
+    } else {
+        // Larger objects are never copied: the worker reads its finest overview level within
+        // the pixel limit through bounded, pinned ranges (SPEC 103 FR-004).
+        let reader = tokio::time::timeout(
+            Duration::from_secs(STAGE_SECONDS),
+            CommittedObjectReader::open(client, key, bytes, &object.etag),
+        )
+        .await
+        .map_err(stalled)?
+        .map_err(ComputeError::Storage)?;
+        let magic = reader.read(0, 4).await.map_err(ComputeError::Storage)?;
+        let magic = magic.get(..4).and_then(|v| v.try_into().ok());
+        if !magic.is_some_and(valid_geotiff_magic) {
+            return Err(invalid("Only GeoTIFF objects can be published as rasters"));
+        }
+        let size = bytes.to_string();
+        let args = [
+            OsStr::new("--store-brokered"),
+            OsStr::new(&size),
+            OsStr::new("-"),
+            OsStr::new(method),
+            OsStr::new(&a),
+            OsStr::new(&b),
+            scratch.0.as_os_str(),
+            config.as_os_str(),
+        ];
+        let metadata = brokered_worker(&scratch, &reader, &args, 4 * MIB).await?;
+        (metadata, None)
+    };
+    let manifest = metadata
+        .as_object_mut()
+        .and_then(|m| m.remove("tiles"))
+        .ok_or_else(|| invalid("Invalid raster tile manifest"))?;
+    let report = metadata.as_object_mut().and_then(|m| m.remove("pmtiles"));
+    // The pyramid and the WebP archive are kept; the worker's re-encoded COG is discarded
+    // with the scratch.
+    let tiles = read_tiles(&scratch, manifest, 0).await?;
+    let archive = verified_archive(&scratch, report, &tiles).await?;
+    let size = tiles.iter().map(|t| t.png.len()).sum::<usize>();
+    let derived = archive.as_ref().map_or(0, |(_, bytes, _)| *bytes as usize);
+    metadata["tile_count"] = json!(tiles.len());
+    metadata["source"] = json!({
+        "kind": "cloud_object",
+        "upload_id": object.upload_id,
+        "filename": object.filename,
+        "bytes": object.bytes,
+        "sha256": sha256,
+    });
+
+    let mut edit = authorize(&state, &auth, ids, true).await?;
+    // Still this actor's committed upload at the same verified version.
+    if raster::committed_cloud_object(&mut edit, object.upload_id)
+        .await?
+        .as_ref()
+        != Some(&object)
+    {
+        return Err(detail(
+            StatusCode::CONFLICT,
+            "The cloud upload changed during publication",
+        ));
+    }
+    // A concurrent request may have published it meanwhile: answer it, not a quota refusal.
+    if let Some(layer) = raster::cloud_layer_for_upload(&mut edit, object.upload_id).await? {
+        edit.commit().await?;
+        return Ok((StatusCode::OK, Json(layer)));
+    }
+    check_quota(&mut edit, size + derived).await?;
+    let actor_id = edit.actor_id();
+    let (layer, created) = raster::insert_cloud_layer(
+        &mut edit,
+        NewCloudRaster {
+            name,
+            metadata,
+            tiles,
+            object,
+            actor_id,
+            actor_display: auth.display_name().to_owned(),
+        },
+    )
+    .await?;
+    edit.commit().await?;
+    let layer = match archive {
+        Some(archive) if created => {
+            // Its own task holds the gate and scratch through storage and pin reconciliation.
+            // A lost response or a task failure must not be reported as a confirmed outcome.
+            tokio::spawn(async move {
+                let _held = (permit, scratch);
+                store_archive(&state, &auth, ids, layer, archive).await
+            })
+            .await
+            .map_err(|_| archive_outcome_unknown())??
+        }
+        _ => layer,
+    };
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(layer)))
+}
+
+/// The worker's WebP archive (SPEC 103 FR-006), checked before it leaves the scratch: a
+/// PMTiles v3 file of the reported size whose root directory addresses exactly the PNG
+/// pyramid's tiles, each within one range read. `None` when the worker made none.
+async fn verified_archive(
+    scratch: &Scratch,
+    report: Option<Value>,
+    tiles: &[RasterTile],
+) -> Result<Option<(PathBuf, u64, Value)>> {
+    let Some(report) = report.filter(|report| !report.is_null()) else {
+        return Ok(None);
+    };
+    let bad = || invalid("Invalid WebP tile archive");
+    let path = scratch.path(crate::raster_policy::DERIVED_PMTILES);
+    let meta = tokio::fs::symlink_metadata(&path)
+        .await
+        .map_err(|_| bad())?;
+    let bytes = meta.len();
+    if !meta.is_file()
+        || report["bytes"].as_u64() != Some(bytes)
+        || bytes > (MAX_OUTPUT + MIB) as u64
+    {
+        return Err(bad());
+    }
+    let mut first = vec![0; (bytes as usize).min(ovg_pmtiles::ROOT_LIMIT)];
+    tokio::fs::File::open(&path)
+        .await
+        .map_err(|_| bad())?
+        .read_exact(&mut first)
+        .await
+        .map_err(|_| bad())?;
+    let header = ovg_pmtiles::Header::decode(&first, bytes).map_err(|_| bad())?;
+    let (offset, len) = (header.root.0 as usize, header.root.1 as usize);
+    let entries = ovg_pmtiles::decode_directory(&first[offset..offset + len]).map_err(|_| bad())?;
+    let expected = tiles
+        .iter()
+        .map(|t| ovg_pmtiles::tile_id(t.z as u8, t.x as u32, t.y as u32))
+        .collect::<std::result::Result<HashSet<_>, _>>()
+        .map_err(|_| bad())?;
+    let addressed = entries.len() == expected.len()
+        && entries.iter().all(|e| {
+            expected.contains(&e.id)
+                && e.run == 1
+                && e.len <= u64::from(MAX_RANGE_BYTES)
+                && e.offset.saturating_add(e.len) <= header.tiles.1
+        });
+    if header.tile_type != ovg_pmtiles::WEBP || !addressed {
+        return Err(bad());
+    }
+    let webp = json!({"format": "pmtiles", "tile_format": "webp", "tiles": entries.len(),
+        "minzoom": header.min_zoom, "maxzoom": header.max_zoom});
+    Ok(Some((path, bytes, webp)))
+}
+
+fn archive_outcome_unknown() -> ComputeError {
+    ComputeError::Storage(TransferError::coded(
+        503,
+        "RASTER_ARCHIVE_OUTCOME_UNKNOWN",
+        "WebP publication is not confirmed; refresh the raster catalog before retrying",
+    ))
+}
+
+fn confirmed_archive_receipt(receipt: Option<(Value, bool)>) -> Result<Value> {
+    match receipt {
+        Some((layer, true)) => Ok(layer),
+        Some((_, false)) => Err(archive_outcome_unknown()),
+        None => Err(detail(StatusCode::NOT_FOUND, "Raster layer not found")),
+    }
+}
+
+/// Store and pin the verified archive (SPEC 103 FR-006).
+/// A failed or lost database response is not proof of an unreferenced object.
+/// Reauthorize and compare the authoritative receipt before deciding the outcome.
+async fn store_archive(
+    state: &AppState,
+    auth: &ReadActor,
+    ids: (Uuid, Uuid),
+    layer: Value,
+    (path, bytes, webp): (PathBuf, u64, Value),
+) -> Result<Value> {
+    let id = layer["id"]
+        .as_str()
+        .and_then(|v| v.parse::<Uuid>().ok())
+        .ok_or_else(archive_outcome_unknown)?;
+    let stored = async {
+        let key = crate::raster_policy::derived_key(ids, id)?;
+        let client = crate::transfers::object_client()?;
+        let head = client.put_file(&key, &path).await?;
+        Ok::<_, TransferError>((client, key, head))
+    }
+    .await;
+    let (client, key, head) = match stored {
+        Ok(stored) => stored,
+        Err(error) => {
+            tracing::warn!(layer = %id, "WebP archive storage was not confirmed");
+            return Err(ComputeError::Storage(error));
+        }
+    };
+    let pin = i64::try_from(head.size)
+        .ok()
+        .filter(|size| head.size == bytes && *size > 0)
+        .zip(head.etag.clone().filter(|etag| !etag.is_empty()))
+        .ok_or_else(archive_outcome_unknown)?;
+    let pinned = async {
+        let mut edit = authorize(state, auth, ids, true).await?;
+        let actor = (edit.actor_id(), auth.display_name().to_owned());
+        let pinned =
+            raster::pin_derived_pmtiles(&mut edit, id, (pin.0, &pin.1), webp, actor).await?;
+        edit.commit().await?;
+        Ok::<_, ComputeError>(pinned)
+    }
+    .await;
+    if let Ok(Some(pinned)) = pinned {
+        return Ok(pinned);
+    }
+
+    // COMMIT may have succeeded even if its acknowledgement was lost. A fresh
+    // scoped read either confirms that exact pin or leaves its outcome unknown.
+    // On denied access, query failure, or a nonmatching pin, retain the object.
+    let mut read = authorize(state, auth, ids, true).await?;
+    let receipt = raster::derived_pmtiles_receipt(&mut read, id, (pin.0, &pin.1)).await?;
+    read.commit().await?;
+    if receipt.is_none() {
+        // A successfully authorized lookup confirms the layer was deleted.
+        // The derived key is unique to this never-reused server-generated layer ID.
+        if client.delete_object(&key).await.is_err() {
+            tracing::warn!(layer = %id, "archive of deleted layer could not be removed");
+        }
+    } else if matches!(&receipt, Some((_, false))) {
+        tracing::warn!(layer = %id, "WebP pin unconfirmed; retaining archive for reconciliation");
+    }
+    confirmed_archive_receipt(receipt)
+}
+
 async fn report(
     State(state): State<AppState>,
     auth: ReadActor,
@@ -1091,6 +1620,205 @@ async fn terrain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_receipt_requires_exact_committed_pin() {
+        let current = json!({"id": "layer", "webp": {"format": "pmtiles"}});
+        let confirmed = confirmed_archive_receipt(Some((current.clone(), true)))
+            .ok()
+            .expect("matching receipt");
+        assert_eq!(confirmed, current);
+        let unknown = confirmed_archive_receipt(Some((json!({"id": "layer"}), false)));
+        assert!(matches!(
+            unknown,
+            Err(ComputeError::Storage(TransferError::Coded {
+                status: 503,
+                code: "RASTER_ARCHIVE_OUTCOME_UNKNOWN",
+                ..
+            }))
+        ));
+        assert!(matches!(
+            confirmed_archive_receipt(None),
+            Err(ComputeError::Detail(StatusCode::NOT_FOUND, _))
+        ));
+    }
+
+    fn publish(body: &str) -> std::result::Result<PublishCloud, serde_json::Error> {
+        serde_json::from_str(body)
+    }
+
+    #[tokio::test]
+    async fn cloud_objects_stage_in_pinned_chunks_hashed_and_geotiff_only() {
+        use crate::transfers::object_s3::tests::{fixture, key, Scripted};
+        use sha2::{Digest, Sha256};
+        fn answers(chunks: &[String]) -> Vec<Scripted> {
+            let size: usize = chunks.iter().map(String::len).sum();
+            let tag = |extra: (&'static str, String)| vec![("etag", "\"v1\"".to_owned()), extra];
+            let mut out = vec![Some((
+                200,
+                tag(("content-length", size.to_string())),
+                String::new(),
+            ))];
+            let mut start = 0;
+            for chunk in chunks {
+                let end = start + chunk.len() - 1;
+                let range = format!("bytes {start}-{end}/{size}");
+                out.push(Some((206, tag(("content-range", range)), chunk.clone())));
+                start = end + 1;
+            }
+            out
+        }
+        let mib = MAX_RANGE_BYTES as usize;
+        let chunks = [format!("II*\u{0}{}", "a".repeat(mib - 4)), "xyz".to_owned()];
+        let object: String = chunks.concat();
+        let (client, seen) = fixture(answers(&chunks)).await;
+        let size = object.len() as u64;
+        let Ok(reader) = CommittedObjectReader::open(client, key(), size, "\"v1\"").await else {
+            panic!("the verified version opens");
+        };
+        let scratch = Scratch::create().ok().unwrap();
+        let Ok((path, sha256)) = stage_cloud_object(&scratch, &reader).await else {
+            panic!("a GeoTIFF object stages");
+        };
+        assert_eq!(std::fs::read(&path).unwrap(), object.as_bytes());
+        assert_eq!(sha256, hex::encode(Sha256::digest(object.as_bytes())));
+        {
+            let seen = seen.lock().unwrap();
+            let ranges: Vec<_> = seen[1..].iter().map(|s| s.header("range")).collect();
+            assert_eq!(
+                ranges,
+                [
+                    Some(format!("bytes=0-{}", mib - 1).as_str()),
+                    Some(format!("bytes={mib}-{}", mib + 2).as_str())
+                ]
+            );
+            assert!(seen[1..]
+                .iter()
+                .all(|s| s.header("if-match") == Some("\"v1\"")));
+        }
+
+        // Anything that is not a TIFF is refused after the first chunk.
+        let zip = ["PK\u{3}\u{4}not a raster".to_owned()];
+        let (client, _) = fixture(answers(&zip)).await;
+        let Ok(reader) =
+            CommittedObjectReader::open(client, key(), zip[0].len() as u64, "\"v1\"").await
+        else {
+            panic!("the verified version opens");
+        };
+        let scratch = Scratch::create().ok().unwrap();
+        assert!(stage_cloud_object(&scratch, &reader).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn brokered_worker_ranges_are_pinned_exact_and_budgeted() {
+        use crate::transfers::object_s3::tests::{fixture, key, Scripted};
+        let object = "II*\u{0}0123456789";
+        let size = object.len();
+        let pinned = |extra: (&'static str, String)| vec![("etag", "\"v1\"".to_owned()), extra];
+        let head = || -> Scripted {
+            Some((
+                200,
+                pinned(("content-length", size.to_string())),
+                String::new(),
+            ))
+        };
+        let range = |start: usize, end: usize| -> Scripted {
+            let answer = format!("bytes {start}-{end}/{size}");
+            Some((
+                206,
+                pinned(("content-range", answer)),
+                object[start..=end].to_owned(),
+            ))
+        };
+        let frame = |offset: u64, length: u32| {
+            let mut frame = vec![b'R'];
+            frame.extend(offset.to_le_bytes());
+            frame.extend(length.to_le_bytes());
+            frame
+        };
+        // The worker's frames go in one end of a pipe; the API answers on the other.
+        async fn serve(
+            reader: &CommittedObjectReader,
+            frames: Vec<u8>,
+        ) -> (Result<()>, tokio::io::DuplexStream) {
+            let (mut worker, api) = tokio::io::duplex(1 << 16);
+            worker.write_all(&frames).await.unwrap();
+            let (mut from_worker, mut to_worker) = tokio::io::split(api);
+            let served = serve_ranges(&mut from_worker, &mut to_worker, reader).await;
+            (served, worker)
+        }
+        let open = |client| CommittedObjectReader::open(client, key(), size as u64, "\"v1\"");
+
+        let (client, seen) = fixture(vec![head(), range(0, 3), range(10, 13)]).await;
+        let Ok(reader) = open(client).await else {
+            panic!("the verified version opens");
+        };
+        let frames = [frame(0, 4), frame(10, 4), b"J{}".to_vec()].concat();
+        let (served, mut worker) = serve(&reader, frames).await;
+        assert!(served.is_ok());
+        let mut answers = [0u8; 16];
+        worker.read_exact(&mut answers).await.unwrap();
+        let four = 4u32.to_le_bytes();
+        assert_eq!(
+            answers.as_slice(),
+            [&four[..], b"II*\0", &four, b"6789"].concat()
+        );
+        {
+            let seen = seen.lock().unwrap();
+            let ranges: Vec<_> = seen[1..].iter().map(|s| s.header("range")).collect();
+            assert_eq!(ranges, [Some("bytes=0-3"), Some("bytes=10-13")]);
+            assert!(seen[1..]
+                .iter()
+                .all(|s| s.header("if-match") == Some("\"v1\"")));
+        }
+
+        // Over the byte budget, past the object or not a frame: refused before any read.
+        for frames in [
+            frame(0, (BROKER_BYTES + 1) as u32),
+            frame(size as u64 - 2, 4),
+            b"X".to_vec(),
+        ] {
+            let (client, seen) = fixture(vec![head()]).await;
+            let Ok(reader) = open(client).await else {
+                panic!("the verified version opens");
+            };
+            let (served, _) = serve(&reader, frames).await;
+            assert!(served.is_err());
+            assert_eq!(seen.lock().unwrap().len(), 1, "only the version check");
+        }
+    }
+
+    #[test]
+    fn cloud_publication_requests_are_strict() {
+        let id = "\"upload_id\":\"6f1c2e8a-0000-4000-8000-000000000001\"";
+        let plan = |body: String| publish_plan(&publish(&body).unwrap()).ok();
+        assert_eq!(
+            plan(format!(r#"{{{id},"name":"Ortho","render":"rgb"}}"#)),
+            Some(("rgb", 1, 2, 3))
+        );
+        assert_eq!(
+            plan(format!(r#"{{{id},"name":"DSM","render":"band"}}"#)),
+            Some(("band", 1, 2, 3))
+        );
+        assert_eq!(
+            plan(format!(r#"{{{id},"name":"DSM","render":"band","band":4}}"#)),
+            Some(("band", 4, 2, 3))
+        );
+        for refused in [
+            format!(r#"{{{id},"name":"  ","render":"rgb"}}"#),
+            format!(r#"{{{id},"name":"{}","render":"rgb"}}"#, "x".repeat(161)),
+            format!(r#"{{{id},"name":"O","render":"rgb","band":1}}"#),
+            format!(r#"{{{id},"name":"O","render":"band","band":0}}"#),
+            format!(r#"{{{id},"name":"O","render":"band","band":17}}"#),
+            format!(r#"{{{id},"name":"O","render":"ndvi"}}"#),
+        ] {
+            assert_eq!(plan(refused.clone()), None, "{refused}");
+        }
+        // No client-chosen keys, URLs or paths are accepted.
+        assert!(publish(&format!(r#"{{{id},"name":"O","render":"rgb","key":"x"}}"#)).is_err());
+        assert!(publish(r#"{"name":"O","render":"rgb"}"#).is_err());
+        assert!(publish(r#"{"upload_id":"not-a-uuid","name":"O","render":"rgb"}"#).is_err());
+    }
 
     #[test]
     fn sentinel_profile_is_bounded() {

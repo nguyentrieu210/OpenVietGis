@@ -246,3 +246,159 @@ export async function downloadDerivedArtifact(
     };
   });
 }
+
+export type CloudStorageQuota = components["schemas"]["CloudStorageQuota"];
+export type CloudUploadState = components["schemas"]["CloudUploadState"];
+export type CloudUpload = components["schemas"]["CloudUpload"];
+
+/** ADR-010 candidate: 404 unless the server enables cloud upload candidates. */
+export async function getCloudStorageQuota(
+  client: ApiClient,
+  organizationId: string,
+  projectId: string
+): Promise<CloudStorageQuota> {
+  return wrapTransfer(() =>
+    client.request<CloudStorageQuota>(`${projectBase(organizationId, projectId)}/cloud-storage/quota`)
+  );
+}
+
+/** ADR-010 candidate: the caller's own upload session; 404 for anyone else's. */
+export async function getCloudUpload(
+  client: ApiClient,
+  organizationId: string,
+  projectId: string,
+  uploadId: string
+): Promise<CloudUpload> {
+  return wrapTransfer(() =>
+    client.request<CloudUpload>(
+      `${projectBase(organizationId, projectId)}/cloud-uploads/${encodeURIComponent(uploadId)}`
+    )
+  );
+}
+
+export type CloudUploadList = components["schemas"]["CloudUploadList"];
+export type ResumeCloudUpload = components["schemas"]["ResumeCloudUpload"];
+
+/** ADR-010 candidate: one page of the caller's own sessions, newest first. Not a bucket listing. */
+export async function listCloudUploads(
+  client: ApiClient,
+  organizationId: string,
+  projectId: string,
+  page: { limit?: number; cursor?: string } = {}
+): Promise<CloudUploadList> {
+  const query = new URLSearchParams();
+  if (page.limit !== undefined) query.set("limit", String(page.limit));
+  if (page.cursor !== undefined) query.set("cursor", page.cursor);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return wrapTransfer(() =>
+    client.request<CloudUploadList>(`${projectBase(organizationId, projectId)}/cloud-uploads${suffix}`)
+  );
+}
+
+export type StartCloudUpload = components["schemas"]["StartCloudUpload"];
+export type CloudPartUpload = components["schemas"]["CloudPartUpload"];
+
+function cloudUploadPath(organizationId: string, projectId: string, uploadId: string): string {
+  return `${projectBase(organizationId, projectId)}/cloud-uploads/${encodeURIComponent(uploadId)}`;
+}
+
+/** QA-only ADR-010 candidate: reserve quota (idempotent per key) and create the provider upload. */
+export async function startCloudUpload(
+  client: ApiClient,
+  organizationId: string,
+  projectId: string,
+  input: StartCloudUpload
+): Promise<CloudUpload> {
+  return wrapTransfer(() =>
+    client.request<CloudUpload>(`${projectBase(organizationId, projectId)}/cloud-uploads`, {
+      method: "POST",
+      body: JSON.stringify(input)
+    })
+  );
+}
+
+/** QA-only candidate: a short-lived signed part URL. Never log or persist the result. */
+export async function presignCloudUploadPart(
+  client: ApiClient,
+  organizationId: string,
+  projectId: string,
+  uploadId: string,
+  partNumber: number
+): Promise<CloudPartUpload> {
+  return wrapTransfer(() =>
+    client.request<CloudPartUpload>(
+      `${cloudUploadPath(organizationId, projectId, uploadId)}/parts/${partNumber}/presign`,
+      { method: "POST" }
+    )
+  );
+}
+
+/** QA-only candidate: confirm a re-selected file hashes to the stored plan. Changes nothing. */
+export async function verifyCloudUploadResume(
+  client: ApiClient,
+  organizationId: string,
+  projectId: string,
+  uploadId: string,
+  input: ResumeCloudUpload
+): Promise<CloudUpload> {
+  return wrapTransfer(() =>
+    client.request<CloudUpload>(`${cloudUploadPath(organizationId, projectId, uploadId)}/resume`, {
+      method: "POST",
+      body: JSON.stringify(input)
+    })
+  );
+}
+
+export type PublishCloudRaster = components["schemas"]["PublishCloudRaster"];
+export type PublishedCloudRaster = components["schemas"]["PublishedCloudRaster"];
+
+/**
+ * QA-only candidate: publish the caller's own committed GeoTIFF upload as a project raster
+ * layer. Idempotent per upload (`created` is false when it already existed).
+ */
+export async function publishCloudUploadRaster(
+  client: ApiClient,
+  organizationId: string,
+  projectId: string,
+  input: PublishCloudRaster
+): Promise<{ layer: PublishedCloudRaster; created: boolean }> {
+  return wrapTransfer(async () => {
+    const response = await client.requestRaw(`${projectBase(organizationId, projectId)}/raster/layers/from-cloud-upload`, {
+      method: "POST",
+      body: JSON.stringify(input)
+    });
+    return { layer: (await response.json()) as PublishedCloudRaster, created: response.status === 201 };
+  });
+}
+
+/** QA-only candidate: verify, complete once and commit. Committed is not published. */
+export async function completeCloudUpload(
+  client: ApiClient,
+  organizationId: string,
+  projectId: string,
+  uploadId: string,
+  revision: number
+): Promise<CloudUpload> {
+  return wrapTransfer(() =>
+    client.request<CloudUpload>(`${cloudUploadPath(organizationId, projectId, uploadId)}/complete`, {
+      method: "POST",
+      body: JSON.stringify({ revision })
+    })
+  );
+}
+
+/** QA-only candidate: refused while a provider outcome is unknown. */
+export async function abortCloudUpload(
+  client: ApiClient,
+  organizationId: string,
+  projectId: string,
+  uploadId: string,
+  revision: number
+): Promise<CloudUpload> {
+  return wrapTransfer(() =>
+    client.request<CloudUpload>(`${cloudUploadPath(organizationId, projectId, uploadId)}/abort`, {
+      method: "POST",
+      body: JSON.stringify({ revision })
+    })
+  );
+}
