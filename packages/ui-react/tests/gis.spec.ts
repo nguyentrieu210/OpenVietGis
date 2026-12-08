@@ -37,6 +37,14 @@ test('CRS selection, CAD coordinate validation and snap capability',async({page}
  await expect(page.getByRole('button',{name:'intersection',exact:true})).toBeDisabled();
  await page.getByRole('button',{name:'edge',exact:true}).click();await expect(page.getByTestId('gis-event')).toContainText('"edge"');
 });
+test('symbol editor speaks Vietnamese when the host asks for it',async({page})=>{
+ await page.goto('/?gis&vi');
+ const editor=page.getByRole('form',{name:'Trình sửa ký hiệu'});
+ for(const label of ['Màu tô','Màu viền','Độ mờ đục','Kích thước ký hiệu'])await expect(editor.getByLabel(label,{exact:true})).toBeVisible();
+ await expect(editor.getByText(/Fill color|Stroke color|Opacity|Symbol size|Apply symbol/)).toHaveCount(0);
+ await editor.getByLabel('Màu tô',{exact:true}).fill('#00ff00');await editor.getByRole('button',{name:'Áp dụng ký hiệu'}).click();
+ await expect(page.getByTestId('gis-event')).toContainText('#00ff00');
+});
 test('symbol and ramp apply, typed property revision and read-only',async({page})=>{
  await page.goto('/?gis');await page.getByLabel('Fill color').fill('#ff0000');await page.getByRole('button',{name:'Apply symbol'}).click();await expect(page.getByTestId('gis-event')).toContainText('#ff0000');
  await page.getByRole('button',{name:'Apply ramp'}).click();await expect(page.getByTestId('gis-event')).toHaveText('["#000000","#808080","#ffffff"]');

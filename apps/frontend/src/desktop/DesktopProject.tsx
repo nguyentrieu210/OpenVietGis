@@ -4,44 +4,42 @@ import {LayerProperties,cleanLayerView,emptyLayerView,type LayerView} from "../L
 import {localLayer,localRow,sourceFields,mapStyle,layerStyle} from "./local-symbology";
 import type {SpatialLayer} from "@openvietgis/client-sdk";
 import type {StudioRow} from "../studio-contract";
+import {uiConfirm} from "../ui-dialog";
 import {Button,Input} from "@openvietgis/ui-react";
 import {GisIcon} from "@openvietgis/ui-react/toolbar/gis-icons";
-import {createContext,useContext,useCallback,useEffect,useRef,useState,type ReactNode,type ComponentProps} from "react";
+import {useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import LocalWorkbench from "./LocalWorkbench";
 import ProcessingPanel,{localProcessing} from "./ProcessingPanel";
 import {ImportLayerSelect, localImportOptions, singleLocalImportLayer} from "../transfer/ImportLayerSelect";
 import PhotoWorkspacePanel from "./PhotoWorkspacePanel";
-import {Workbench,type PanelSpec} from "@openvietgis/ui-react/workbench";
-import {projectMapPanels} from "@openvietgis/ui-react/workbench/project-panels";
+import {Workbench,type PanelSpec,type PanelActivation} from "@openvietgis/ui-react/workbench";
+import {WorkbenchSlots,useWorkbenchSlot} from "@openvietgis/ui-react/workbench/panel-slots";
+import {projectMapPanels,projectPanel,areaPanels} from "@openvietgis/ui-react/workbench/project-panels";
 import {STUDIO_COMMAND_EVENT,studioCommandFor,type StudioMode,type StudioDocumentActivity,type StudioDocumentLifecycle,type StudioMapStatus} from "./StudioShell";
 import {desktop,type LayerInfo,type ProjectState,type ProjectLayer,type ViewState,type LayerStyle,type ProcessingRef,type FeatureRow} from "../platform/desktop";
 import {EXCHANGE_CRS} from "../crs-display";
-const StudioPanels=createContext<{layers:ReactNode;map:ReactNode;photo:ReactNode;processing:ReactNode;attributeRef:(el:HTMLDivElement|null)=>void}>({layers:null,map:null,photo:null,processing:null,attributeRef:()=>{}});
-function LayersDock(){return <div className="studio-dock-panel">{useContext(StudioPanels).layers}</div>}
-function MapDock(){return <div className="studio-dock-panel studio-dock-map">{useContext(StudioPanels).map}</div>}
-function PhotoDock(){return <div className="studio-dock-panel">{useContext(StudioPanels).photo}</div>}
-function ProcessingDock(){return <div className="studio-dock-panel">{useContext(StudioPanels).processing}</div>}
-function AttributesDock(){return <div className="studio-dock-panel studio-attribute-host" ref={useContext(StudioPanels).attributeRef}/>}
+function ProjectSlot({api}:Parameters<PanelSpec["render"]>[0]){
+ return useWorkbenchSlot(api.id)??null;
+}
 const defaultPanels=["map","layers","inspector"];
 const panels:PanelSpec[]=[
- ...projectMapPanels(MapDock,LayersDock,AttributesDock,true),
- {id:"inspector",title:"Xử lý ảnh Flycam",render:PhotoDock,persistent:true,placement:"within",referencePanel:"layers"},
- {id:"processing",title:"Xử lý không gian",render:ProcessingDock,persistent:true,placement:"within",referencePanel:"layers"},
+ ...projectMapPanels(ProjectSlot,ProjectSlot,ProjectSlot,true),
+ projectPanel("photo",ProjectSlot,{id:"inspector",persistent:true}),
+ projectPanel("processing",ProjectSlot,{title:"Xử lý không gian",persistent:true}),
 ];
 export default function DesktopProject({rootHandle,projectId,mode,onActivity,onLifecycle,onStatus}:{rootHandle:string;projectId:string;mode:StudioMode;onActivity?:(state:StudioDocumentActivity)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void;onStatus?:(status:StudioMapStatus)=>void}){
  const [toolbarHost,setToolbarHost]=useState<HTMLDivElement|null>(null);
  const [controlsHost,setControlsHost]=useState<HTMLDivElement|null>(null);
- const workbenchApi=useRef<Parameters<NonNullable<ComponentProps<typeof Workbench>["onReady"]>>[0]|null>(null);
- useEffect(()=>{workbenchApi.current?.getPanel(mode==="photo"?"inspector":"layers")?.api.setActive()},[mode]);
- const showAttributes=useCallback(()=>{
-  const api=workbenchApi.current,map=api?.getPanel("map");
-  if(!api||!map)return;
-  const existing=api.getPanel("attributes");
-  const panel=existing??api.addPanel({id:"attributes",component:"attributes",title:"Bảng thuộc tính",renderer:"always",position:{referencePanel:map,direction:"below"},initialHeight:220,minimumWidth:120,minimumHeight:80});
-  if(existing&&(panel.group===map.group||panel.group===api.getPanel("layers")?.group))panel.api.moveTo({group:map.group,position:"bottom"});
-  panel.api.setActive();
- },[]);
- useEffect(()=>{const onCommand=(event:Event)=>{const id=studioCommandFor(event,projectId);const panel=id==="view.layers"?"layers":id==="view.attributes"?"attributes":id==="view.photo"?"inspector":id==="workspace.processing"?"processing":null;if(panel==="attributes")showAttributes();else if(panel)workbenchApi.current?.getPanel(panel)?.api.setActive()};window.addEventListener(STUDIO_COMMAND_EVENT,onCommand);return()=>window.removeEventListener(STUDIO_COMMAND_EVENT,onCommand)},[projectId,showAttributes]);
+ const area=mode==='photo'?'flycam':'gis';
+ const dockPanels=useMemo(()=>areaPanels(panels,area),[area]);
+ const modeActivation=useMemo<PanelActivation>(()=>mode==='photo'?{id:'inspector',maximize:true}:{id:'map',maximize:false},[mode]);
+ const [manualActivation,setManualActivation]=useState<{mode:StudioMode;request:PanelActivation}|null>(null);
+ const panelActivation=manualActivation?.mode===mode?manualActivation.request:modeActivation;
+ // Never replay an old mode's panel request during a layout transition.
+ useEffect(()=>{setManualActivation(null)},[mode]);
+ const requestPanel=useCallback((id:string)=>setManualActivation({mode,request:{id,openIfMissing:true}}),[mode]);
+ const showAttributes=useCallback(()=>requestPanel("attributes"),[requestPanel]);
+ useEffect(()=>{const onCommand=(event:Event)=>{const id=studioCommandFor(event,projectId);const panel=id==="view.layers"?"layers":id==="view.attributes"?"attributes":id==="view.photo"?"inspector":id==="workspace.processing"?"processing":null;if(panel)requestPanel(panel)};window.addEventListener(STUDIO_COMMAND_EVENT,onCommand);return()=>window.removeEventListener(STUDIO_COMMAND_EVENT,onCommand)},[projectId,requestPanel]);
  const [attributeHost,setAttributeHost]=useState<HTMLDivElement|null>(null);
  const [mapActivity,setMapActivity]=useState<StudioDocumentActivity>({busy:false,dirty:false}),[photoActivity,setPhotoActivity]=useState<StudioDocumentActivity>({busy:false,dirty:false});
  const mapLifecycle=useRef<StudioDocumentLifecycle|null>(null),photoLifecycle=useRef<StudioDocumentLifecycle|null>(null);
@@ -192,7 +190,7 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  const remove=async(id:string)=>{
    if(id==="root")throw Error("Không xóa được lớp mặc định.");
    if(mapActivity.busy||mapActivity.dirty)throw Error("Hãy hoàn tất, lưu hoặc hủy bản nháp trước khi xóa lớp.");
-   if(!window.confirm(`Xóa lớp “${nameOf(id)}” khỏi dự án? Có thể khôi phục lớp vừa xóa gần nhất; lần xóa tiếp theo sẽ xóa hẳn lớp này.`))return;
+   if(!(await uiConfirm(`Xóa lớp “${nameOf(id)}” khỏi dự án? Có thể khôi phục lớp vừa xóa gần nhất; lần xóa tiếp theo sẽ xóa hẳn lớp này.`,{danger:true,okLabel:"Xóa"})))return;
    setProperties(null);
    const wasActive=id===active;
    if(wasActive){layerViews.current[active]=view.current;setActive("root");setVisible(v=>v.includes("root")?v:[...v,"root"])}
@@ -228,7 +226,7 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  const renderLayer=(l:typeof treeLayers[number])=><ProjectLayerRow key={l.id} id={l.id} selected={active===l.id} className={active===l.id?"active":""}>
          <LayerVisibility label={"Hiển thị "+l.name} checked={visible.includes(l.id)} disabled={busy||active===l.id}
            title={active===l.id?"Chọn lớp khác để ẩn lớp đang làm việc":undefined} onChange={()=>void run(()=>toggle(l.id))}/>
-         <SymbolPreview family="polygon" style={symbolFor(styleFor(l.id))}/>
+         <SymbolPreview family="polygon" style={symbolFor(styleFor(l.id))} locale="vi"/>
          <LayerName id={l.id} name={l.name} order={treeOrder} title={l.name} aria-pressed={active===l.id} aria-disabled={busy}
            onClick={()=>void run(()=>select(l.id))}
            onNavigate={next=>{
@@ -260,7 +258,7 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
      {catalog&&<><ImportLayerSelect options={localImportOptions(catalog.layers)} value={table} onChange={setTable} disabled={busy}/>
       <label><input type="checkbox" checked={preserveSchema} onChange={e=>setPreserveSchema(e.target.checked)}/> Giữ kiểu trường nguồn</label>
       <Button disabled={busy||mapActivity.busy||mapActivity.dirty||!table} onClick={()=>void run(importSelected)}>Tạo lớp từ bảng</Button></>}
-     <details><summary>Ký hiệu đơn</summary><SymbolEditor key={active} family="polygon" value={symbolFor(styleFor(active))} disabled={busy||!presentation} onApply={symbol=>changeStyle(active,storedSymbol(symbol))}/></details>
+     <details><summary>Ký hiệu đơn</summary><SymbolEditor key={active} locale="vi" family="polygon" value={symbolFor(styleFor(active))} disabled={busy||!presentation} onApply={symbol=>changeStyle(active,storedSymbol(symbol))}/></details>
      <Button disabled={busy||!presentation||!handles[active]} onClick={()=>void run(openProperties)}><GisIcon name="settings" size={15}/> Thuộc tính và ký hiệu lớp…</Button>
      <Button disabled={busy} onClick={()=>void run(restore)}>Khôi phục lớp vừa xóa</Button>
      <details><summary>Dấu trang ({presentation?.bookmarks?.length??0})</summary>
@@ -288,5 +286,12 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  const processingPanel=presentation?<ProcessingPanel open backend={localProcessing(rootHandle,processingRevision,activeFeatures,{active,info:key=>({name:nameOf(key),crs:layers.find(l=>l.id===key)?.crs??4326})})} revision={processingRevision} picked={pickedFeature?{layer:active,feature:pickedFeature}:undefined} onPreview={setProcessingPreview} onCommit={async id=>{await reload();try{await ensure(id);setVisible(v=>v.includes(id)?v:[...v,id])}catch{/* The layer stays listed when the open-layer limit is reached. */}}}/>:null;
  const photoPanel=presentation?<PhotoWorkspacePanel key={rootHandle} handle={rootHandle} selected={photoPreview} onSelect={setPhotoPreview} expanded={mode==="photo"} onActivity={setPhotoActivity} onLifecycle={api=>{photoLifecycle.current=api}}/>:null;
  const mapPanel=presentation&&handles[active]?<><nav className="studio-layer-tabs" aria-label="Lớp đang mở">{ordered.filter(id=>!!handles[id]).map(id=><button key={id} aria-pressed={id===active} disabled={busy||(mapActivity.busy||mapActivity.dirty)&&id!==active} onClick={()=>void run(()=>select(id))}>{id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id}</button>)}</nav><LocalWorkbench key={handles[active]} projectId={projectId} layerCrs={activeCrs} handle={handles[active]!} activeName={active==="root"?"Lớp mặc định":layers.find(l=>l.id===active)?.name??active} overlays={overlays} photoPreview={photoPreview?{handle:rootHandle,id:photoPreview}:undefined} attributeHost={attributeHost} toolbarHost={toolbarHost} onActivity={setMapActivity} onLifecycle={api=>{mapLifecycle.current=api}} onStatus={onStatus} initialView={view.current} onView={v=>{view.current=v;layerViews.current[active]=v}} onSelect={setPickedFeature} preview={processingPreview} layerStyle={styleFor(active)} symbology={symbology} jumpTo={jumpTo} layerOrder={ordered.map(id=>id===active?"active":handles[id]).filter((id):id is string=>!!id)}/></>:<p role="status">Đang mở bản đồ…</p>;
- return <StudioPanels.Provider value={{layers:layerPanel,map:mapPanel,photo:photoPanel,processing:processingPanel,attributeRef:setAttributeHost}}><div className="studio-project-frame"><div className="studio-toolstrip"><div className="studio-global-toolbar" ref={setToolbarHost}/><div className="studio-panel-shortcuts"><button onClick={()=>workbenchApi.current?.getPanel("layers")?.api.setActive()}>Lớp</button><button onClick={()=>workbenchApi.current?.getPanel("inspector")?.api.setActive()}>Flycam</button><button onClick={showAttributes}>Bảng thuộc tính</button><div ref={setControlsHost}/></div></div><Workbench scope={{account:"local",project:projectId,workspace:"studio-qgis-v2"}} panels={panels} visiblePanels={defaultPanels} preset="studio" locale="vi" compact controlsHost={controlsHost} locked={mapActivity.busy||photoActivity.busy||busy} canReset={()=>!mapActivity.busy&&!photoActivity.busy&&!busy} onReady={api=>{workbenchApi.current=api;api.getPanel(mode==="photo"?"inspector":"layers")?.api.setActive()}}/></div></StudioPanels.Provider>;
+ const content=new Map<string,ReactNode>([
+  ["layers",<div className="studio-dock-panel">{layerPanel}</div>],
+  ["map",<div className="studio-dock-panel studio-dock-map">{mapPanel}</div>],
+  ["inspector",<div className="studio-dock-panel">{photoPanel}</div>],
+  ["processing",<div className="studio-dock-panel">{processingPanel}</div>],
+  ["attributes",<div className="studio-dock-panel studio-attribute-host" ref={setAttributeHost}/>],
+ ]);
+ return <WorkbenchSlots content={content}><div className="studio-project-frame"><div className="studio-toolstrip"><div className="studio-global-toolbar" ref={setToolbarHost}/><div className="studio-panel-shortcuts"><button onClick={()=>requestPanel("layers")}>Lớp</button><button onClick={()=>requestPanel("inspector")}>Flycam</button><button onClick={showAttributes}>Bảng thuộc tính</button><div ref={setControlsHost}/></div></div><Workbench scope={{account:"local",project:projectId,workspace:"studio-qgis-v2"}} panels={dockPanels} layoutArea={area} visiblePanels={defaultPanels} preset="studio" locale="vi" compact controlsHost={controlsHost} locked={mapActivity.busy||photoActivity.busy||busy} canReset={()=>!mapActivity.busy&&!photoActivity.busy&&!busy} activatePanel={panelActivation}/></div></WorkbenchSlots>;
 }

@@ -64,7 +64,7 @@ try {
  const consent=hub.getByRole("region",{name:"Yêu cầu quyền GIS"});
  const mapResult=async()=>{await frame.locator("#mapresult").getByText(/"ok":/).waitFor();return JSON.parse(await frame.locator("#mapresult").innerText())};
  const request=async(button,approve=true)=>{await frame.getByRole("button",{name:button,exact:true}).click();await consent.waitFor();assert.equal(await frame.locator("#mapresult").innerText(),"pending");await consent.getByRole("button",{name:approve?"Đồng ý một lần":"Từ chối",exact:true}).click();const result=await mapResult();await page.waitForTimeout(2100);return result};
- await page.locator(".partner-docked").waitFor();
+ await page.locator(".ovg-modeless-host[data-surface=modeless]").waitFor();
  assert.equal(await page.getByRole("dialog",{name:"Plugin của dự án"}).getAttribute("aria-modal"),"false");
  // Screenshot canvas and count the host's distinctive layer color.
  const purple=async()=>{const buf=await page.locator("canvas.maplibregl-canvas").screenshot();return page.evaluate(async base64=>{const image=new Image();image.src="data:image/png;base64,"+base64;await image.decode();const c=document.createElement("canvas");c.width=image.width;c.height=image.height;const ctx=c.getContext("2d");ctx.drawImage(image,0,0);const a=ctx.getImageData(0,0,c.width,c.height).data;let n=0;for(let i=0;i<a.length;i+=4)if(Math.abs(a[i]-124)<5&&Math.abs(a[i+1]-58)<5&&Math.abs(a[i+2]-237)<5)n++;return n},buf.toString("base64"))};

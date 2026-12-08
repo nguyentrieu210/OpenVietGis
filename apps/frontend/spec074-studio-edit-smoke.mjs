@@ -152,6 +152,7 @@ try{
    await expect(sqlitePicker.locator('.ovg-ws-card')).toHaveCount(1);
    await projectSearch.press('Enter');
  }
+ const answerConfirm=name=>page.getByRole('dialog',{name:'Xác nhận',exact:true}).getByRole('button',{name,exact:true}).click();
  await browse();await selectProject(ids[0]);
  await expect(sqlitePicker).toHaveCount(0);
  async function openBatch(){
@@ -163,14 +164,14 @@ try{
  const draft='{ "edits": [], "links": [] }';
  const batch=await openBatch();await batch.fill(draft);
  await browse();await projectSearch.press('Escape');await expect(batch).toHaveValue(draft);
- await browse();page.once('dialog',dialog=>dialog.dismiss());await selectProject(ids[1]);
+ await browse();await selectProject(ids[1]);await answerConfirm('Hủy');
  await expect(sqlitePicker).toBeVisible();
- page.once('dialog',dialog=>dialog.accept());await selectProject(ids[1]);
+ await selectProject(ids[1]);await answerConfirm('Đồng ý');
  await expect(sqlitePicker.getByRole('alert')).toContainText('CAD_EDITOR_ACTIVE');
  assert.deepEqual(await page.evaluate(()=>[...window.__switchFixture.leases]),[ids[0]]);
  await projectSearch.press('Escape');await expect(batch).toHaveValue(draft);
  await page.evaluate(()=>{window.__switchFixture.denyClose=false});
- await browse();page.once('dialog',dialog=>dialog.accept());await selectProject(ids[1]);
+ await browse();await selectProject(ids[1]);await answerConfirm('Đồng ý');
  await expect(sqlitePicker).toHaveCount(0);
  await expect(await openBatch()).toHaveValue('{"edits":[],"links":[]}');
  assert.deepEqual(await page.evaluate(()=>[...window.__switchFixture.leases]),[ids[1]]);

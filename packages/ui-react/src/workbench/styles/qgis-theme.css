@@ -4,7 +4,7 @@
    active semantic tokens in both themes without recoloring map/print data. */
 
 /* ---- Dialog shell (Modal + tool workbench): slim title bar, flat body, buttons bottom-right ---- */
-.qgis-studio .live-modal,.qgis-studio .core-workbench{border-radius:4px;border:1px solid var(--ovg-line);box-shadow:0 10px 28px var(--ovg-wb-shadow-ink);background:var(--ovg-panel);color:var(--ovg-ink)}
+.qgis-studio .live-modal{border-radius:4px;border:1px solid var(--ovg-line);box-shadow:0 10px 28px var(--ovg-wb-shadow-ink);background:var(--ovg-panel);color:var(--ovg-ink)}.qgis-studio .core-workbench{background:var(--ovg-panel);color:var(--ovg-ink)}
 .qgis-studio .live-modal>header,.qgis-studio .core-workbench>header{display:flex;align-items:center;gap:8px;min-height:34px;padding:4px 6px 4px 12px;background:var(--ovg-header);border-bottom:1px solid var(--ovg-line)}
 .qgis-studio .live-modal>header small,.qgis-studio .core-workbench>header small{display:none}
 .qgis-studio .live-modal>header h2,.qgis-studio .core-workbench>header b{margin:0;font-size:13px;font-weight:600;color:var(--ovg-ink)}
@@ -27,11 +27,11 @@
 .qgis-studio :is(.live-modal-body,.core-workbench-body) label{font-size:12px;color:var(--ovg-ink)}
 
 /* buttons: neutral by default, one primary colour, primary actions sit at the right like QGIS OK */
-.qgis-studio :is(.live-modal-body,.core-workbench-body) button:where(:not([class*="ovg-v2-"])){min-height:28px;padding:3px 12px;border:1px solid var(--ovg-line);border-radius:3px;background:var(--ovg-surface);color:var(--ovg-ink);font-size:12.5px;font-weight:500;box-shadow:none;background-image:none}
-.qgis-studio :is(.live-modal-body,.core-workbench-body) button:where(:not([class*="ovg-v2-"])):not(:disabled):hover{background:var(--ovg-wb-hover);border-color:var(--ovg-ui-line)}
+.qgis-studio :is(.live-modal-body,.core-workbench-body) button:where(:not([class*="ovg-v2-"]):not(.lp-tabs>button)){min-height:28px;padding:3px 12px;border:1px solid var(--ovg-line);border-radius:3px;background:var(--ovg-surface);color:var(--ovg-ink);font-size:12.5px;font-weight:500;box-shadow:none;background-image:none}
+.qgis-studio :is(.live-modal-body,.core-workbench-body) button:where(:not([class*="ovg-v2-"]):not(.lp-tabs>button)):not(:disabled):hover{background:var(--ovg-wb-hover);border-color:var(--ovg-ui-line)}
 .qgis-studio :is(.live-modal-body,.core-workbench-body) :is(button.primary,button[type=submit]):where(:not([class*="ovg-v2-"])){background:var(--ovg-primary);border-color:var(--ovg-primary);color:var(--ovg-ui-on-primary);width:auto;min-width:110px;display:block;margin-left:auto}
 .qgis-studio :is(.live-modal-body,.core-workbench-body) :is(button.primary,button[type=submit]):where(:not([class*="ovg-v2-"])):not(:disabled):hover{background:var(--ovg-primary-hover)}
-.qgis-studio :is(.live-modal-body,.core-workbench-body) button:where(:not([class*="ovg-v2-"])):disabled{opacity:.5;cursor:not-allowed}
+.qgis-studio :is(.live-modal-body,.core-workbench-body) button:where(:not([class*="ovg-v2-"]):not(.lp-tabs>button)):disabled{opacity:.5;cursor:not-allowed}
 .qgis-studio :is(.live-modal-body,.core-workbench-body) :is(button.danger,.danger>button):where(:not([class*="ovg-v2-"])){color:var(--ovg-danger)}
 .qgis-studio .live-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
 
@@ -176,7 +176,7 @@
 .qgis-studio .qgis-layer-row .qgis-layer-name{justify-content:flex-start!important;text-align:left!important;flex:1;min-width:0}
 .qgis-studio .qgis-layer-row .qgis-layer-name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ovg-select-box{position:absolute;z-index:5;border:1.5px dashed var(--ovg-ui-line);background:var(--ovg-wb-hover);pointer-events:none}
-.qgis-studio .ovg-map-menu{position:fixed;z-index:1200}
+.qgis-studio .ovg-map-menu{position:fixed;z-index:var(--ovg-z-popover)}
 
 /* Identify Results */
 .qgis-studio .insp-toolbar{display:flex;flex-wrap:wrap;gap:4px;padding-bottom:6px;border-bottom:1px solid var(--ovg-line-soft)}
@@ -225,8 +225,8 @@
 .qgis-studio .qgis-tree{flex:0 1 auto;min-height:48px}
 .qgis-studio .qgis-layers{justify-content:flex-start}
 .ovg-map-mode{right:14px;max-width:calc(100% - 28px)}
-.ovg-hotkey-switch{position:relative}
-.ovg-hotkey-switch>summary{list-style:none;cursor:pointer}.ovg-hotkey-switch>summary::-webkit-details-marker{display:none}
+.ovg-hotkey-switch,.ovg-view-menu{position:relative}
+.ovg-hotkey-switch>summary,.ovg-view-menu>summary{list-style:none;cursor:pointer}.ovg-hotkey-switch>summary::-webkit-details-marker,.ovg-view-menu>summary::-webkit-details-marker{display:none}
 .ovg-hotkey-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:60;display:grid;min-width:190px;padding:4px;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:4px;box-shadow:0 8px 20px var(--ovg-wb-shadow-ink)}
 .ovg-hotkey-menu button{text-align:left;padding:6px 10px;border:0;background:none;font-size:12.5px;color:var(--ovg-ui-ink);cursor:pointer;border-radius:3px}
 .ovg-hotkey-menu button:hover{background:var(--ovg-wb-hover)}
@@ -283,9 +283,9 @@
 .ovg-chat-list small{color:var(--ovg-ui-muted);font-size:10.5px}
 .ovg-chat-log form{border-top:1px solid var(--ovg-ui-line);padding:6px 4px 2px}
 .ovg-chat-log input,.ovg-cursor-chat input{width:100%;box-sizing:border-box;min-height:28px;padding:3px 8px;border:1px solid var(--ovg-ui-line);border-radius:14px;font-size:12.5px}
-.ovg-cursor-chat{position:fixed;z-index:4000;width:260px}
+.ovg-cursor-chat{position:fixed;z-index:calc(var(--ovg-z-modal) - 1);width:260px}
 .ovg-cursor-chat input{border:2px solid var(--ovg-ui-line);box-shadow:0 6px 18px var(--ovg-wb-shadow-ink)}
-.ovg-chat-bubble{position:fixed;z-index:3500;max-width:260px;pointer-events:none;background:var(--peer-color);color:#fff;padding:5px 10px;border-radius:12px 12px 12px 2px;font-size:12.5px;line-height:1.35;box-shadow:0 4px 14px #0004;animation:ovg-bubble .18s ease-out}
+.ovg-chat-bubble{position:fixed;z-index:calc(var(--ovg-z-floating) - 400);max-width:260px;pointer-events:none;background:var(--peer-color);color:#fff;padding:5px 10px;border-radius:12px 12px 12px 2px;font-size:12.5px;line-height:1.35;box-shadow:0 4px 14px #0004;animation:ovg-bubble .18s ease-out}
 .ovg-chat-bubble b{display:block;font-size:10.5px;opacity:.85}
 @keyframes ovg-bubble{from{opacity:0;transform:translateY(4px)}}
 @media (prefers-reduced-motion:reduce){.ovg-chat-bubble{animation:none}}
@@ -457,7 +457,7 @@
 
 /* Task reminders */
 .ovg-reminder{position:relative}
-.ovg-reminder-toast{position:fixed;right:16px;top:64px;z-index:4200;width:300px;padding:12px 14px;border-radius:12px;background:var(--ovg-wb-chrome);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--ovg-ui-line);box-shadow:0 16px 36px var(--ovg-wb-shadow-ink);color:var(--ovg-ui-ink);font-size:13px;animation:ovg-bubble .2s ease-out}
+.ovg-reminder-toast{position:fixed;right:16px;top:64px;z-index:calc(var(--ovg-z-modal) - 1);width:300px;padding:12px 14px;border-radius:12px;background:var(--ovg-wb-chrome);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--ovg-ui-line);box-shadow:0 16px 36px var(--ovg-wb-shadow-ink);color:var(--ovg-ui-ink);font-size:13px;animation:ovg-bubble .2s ease-out}
 .ovg-reminder-toast>b{display:block;margin-bottom:6px}
 .ovg-reminder-toast p{display:flex;justify-content:space-between;gap:8px;margin:4px 0}
 .ovg-reminder-toast p span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -489,7 +489,8 @@
 .qgis-studio .maplibregl-ctrl-group button{width:32px;height:32px;background-color:transparent!important}
 .qgis-studio .maplibregl-ctrl-group button+button{border-top:1px solid var(--ovg-ui-line)!important}
 .qgis-studio .maplibregl-ctrl-group button:hover{background-color:var(--ovg-wb-hover)!important}
-.qgis-studio .maplibregl-ctrl-group .maplibregl-ctrl-icon{filter:invert(1) brightness(1.6)}
+/* MapLibre glyphs are dark (#333); invert only on the dark chrome, or zoom/compass fade to near-white in light. */
+[data-ovg-theme=dark] .qgis-studio .maplibregl-ctrl-group .maplibregl-ctrl-icon{filter:invert(1) brightness(1.6)}
 
 /* Collapsed chat shrinks to its title pill (ignore the remembered open size) */
 .ovg-live-chat.closed{width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;resize:none!important}
@@ -498,7 +499,7 @@
 /* Account menu: clean list like Google / Microsoft account menus */
 
 /* Chat rail on the right edge (Zalo PC style): rooms column + conversation pane */
-.ovg-chat-root{position:fixed;top:0;right:0;width:0;height:0;z-index:3800}
+.ovg-chat-root{position:fixed;top:0;right:0;width:0;height:0;z-index:calc(var(--ovg-z-floating) - 100)}
 .ovg-chat-rail{position:fixed;right:0;top:calc(var(--ovg-header-h,52px) + 62px);bottom:26px;display:flex;flex-direction:row-reverse;pointer-events:none}
 .ovg-rail{pointer-events:auto;width:52px;display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px 0;background:var(--ovg-wb-chrome);backdrop-filter:blur(14px) saturate(150%);-webkit-backdrop-filter:blur(14px) saturate(150%);border-left:1px solid var(--ovg-ui-line);border-radius:12px 0 0 12px;box-shadow:-6px 0 20px var(--ovg-wb-shadow-ink);overflow-y:auto;scrollbar-width:none}
 .ovg-rail-room{position:relative;flex:none;width:36px;height:36px;border-radius:50%;border:2px solid transparent;display:grid;place-items:center;color:#fff;font-size:12px;font-weight:700;cursor:pointer;transition:border-radius .15s,transform .15s}
@@ -608,7 +609,7 @@
 .qgis-studio .qgis-category-row.off{opacity:.5}
 .qgis-studio .qgis-rename{flex:1;min-width:0;height:22px;padding:0 6px;border:1px solid var(--ovg-ui-line);border-radius:3px;font-size:12.5px}
 .qgis-studio .qgis-row-toggle.lock{font-size:10px!important}
-.qgis-opacity-pop{position:fixed;z-index:4600;display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:center;width:230px;padding:10px 12px;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:8px;box-shadow:0 10px 26px var(--ovg-wb-shadow-ink);font-size:12.5px}
+.qgis-opacity-pop{position:fixed;z-index:var(--ovg-z-popover);display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:center;width:230px;padding:10px 12px;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:8px;box-shadow:0 10px 26px var(--ovg-wb-shadow-ink);font-size:12.5px}
 .qgis-opacity-pop b{grid-column:1/-1;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .qgis-opacity-pop button{grid-column:1/-1;justify-self:end;padding:3px 12px;border:1px solid var(--ovg-ui-line);border-radius:5px;background:var(--ovg-wb-chrome);color:var(--ovg-ui-ink);cursor:pointer}
 .qgis-themes{position:relative;display:inline-flex}
@@ -725,3 +726,23 @@
 .live-import .import-fields summary { cursor: pointer; }
 .live-import .import-fields table { width: 100%; border-collapse: collapse; margin-block: 6px; }
 .live-import .import-fields :is(th, td) { padding: 4px 6px; text-align: start; overflow-wrap: anywhere; border-bottom: 1px solid var(--ovg-line); }
+/* Wave 17: the export dialog speaks the same workstation dialog language as Layer Properties and the toolbox:
+   token radii, 28px controls (40px on touch), a segmented scope control, section titles in ink, not uppercase. */
+.xp{border-radius:var(--ovg-ui-radius-md);font-size:var(--ovg-ui-type-xs)}
+.xp>header b{font-size:var(--ovg-ui-type-sm)}
+.xp>header button{width:28px;height:28px;border-radius:var(--ovg-ui-radius-sm)}
+.xp>header button:hover:not(:disabled),.xp-col-head button:hover{background:var(--ovg-wb-hover)}
+.xp-search,.xp-name,.xp-layer-list label,.xp-fmt,.xp-gi{border-radius:var(--ovg-ui-radius-sm)}
+.xp-search,.xp-name input{height:28px}
+.xp-col-head button{min-height:28px;padding:0 6px;border-radius:var(--ovg-ui-radius-sm);color:var(--ovg-ui-primary)}
+.xp-opts h4{margin:8px 0 0;font-size:var(--ovg-ui-type-xs);font-weight:600;text-transform:none;letter-spacing:0;color:var(--ovg-ui-ink)}
+.xp-fmt{padding:8px 10px}
+.xp-fmt.on{box-shadow:inset 0 0 0 1px var(--ovg-wb-selected-line)}
+.xp-scope{display:inline-flex;flex-wrap:wrap;gap:0;justify-self:start;max-width:100%;border:1px solid var(--ovg-ui-line);border-radius:var(--ovg-ui-radius-sm)}
+.xp-scope button{min-height:28px;padding:0 10px;border:0;border-radius:0;font-size:var(--ovg-ui-type-xs);white-space:nowrap}
+.xp-scope button+button{border-inline-start:1px solid var(--ovg-ui-line)}
+.xp-opts>section[aria-label="Kiểm tra chuyển đổi"]{display:grid;gap:6px;padding:8px 10px;border:1px solid var(--ovg-ui-line);border-radius:var(--ovg-ui-radius-sm)}
+.xp>footer span{font-size:var(--ovg-ui-type-xs)}
+.xp>footer button{min-height:28px;padding:0 12px;border-radius:var(--ovg-ui-radius-sm)}
+.xp :is(button,input,select):focus-visible{outline:2px solid var(--ovg-ui-focus);outline-offset:1px}
+@media (pointer:coarse){.xp :is(.xp-scope button,.xp-col-head button,footer button,header button,.xp-search,.xp-name input){min-height:40px}.xp>header button{min-width:40px}}

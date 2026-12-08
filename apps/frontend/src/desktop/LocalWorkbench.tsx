@@ -10,6 +10,7 @@ import {useLocalAttributePage} from "./useLocalAttributePage";
 import {LocalAttributeForm} from "./LocalAttributeForm";
 import {readLocalDraft,validateLocalAttributes,type LocalAttributeDraft} from "./local-attribute-draft";
 import {Modal} from "../studio-ui";
+import {uiConfirm} from "../ui-dialog";
 import {MapScaleControl} from "../MapScaleControl";
 import {ImportLayerSelect, localImportOptions, singleLocalImportLayer} from "../transfer/ImportLayerSelect";
 import {attributeColumns,attributeText} from "./layer-presentation";
@@ -202,7 +203,7 @@ export default function LocalWorkbench({projectId,handle,layerCrs=4326,activeNam
   const [splitIndex,setSplitIndex]=useState("1"),[mergePin,setMergePin]=useState<{id:string;revision:string}>();
   useEffect(()=>setSplitIndex("1"),[selected?.id,selected?.revision]);
   const splitSelected=()=>run(async()=>{if(!selected||!allowDiscard())return;await desktop.splitFeature(handle,selected.id,selected.revision,Number(splitIndex));await afterMutation();setNotice("Đã tách đường; có thể hoàn tác.")});
-  const mergeSelected=()=>run(async()=>{if(!selected||!mergePin||!allowDiscard()||!window.confirm("Gộp hai đường tại đầu mút chung? Đường đã ghim giữ ID, đường đang chọn bị xóa; có thể hoàn tác."))return;await desktop.mergeFeatures(handle,mergePin.id,mergePin.revision,selected.id,selected.revision);setMergePin(undefined);await afterMutation();setNotice("Đã gộp đường; có thể hoàn tác.")});
+  const mergeSelected=()=>run(async()=>{if(!selected||!mergePin||!allowDiscard()||!(await uiConfirm("Gộp hai đường tại đầu mút chung? Đường đã ghim giữ ID, đường đang chọn bị xóa; có thể hoàn tác.")))return;await desktop.mergeFeatures(handle,mergePin.id,mergePin.revision,selected.id,selected.revision);setMergePin(undefined);await afterMutation();setNotice("Đã gộp đường; có thể hoàn tác.")});
   const writeAttributes=async(updates:AttributeUpdate[])=>{let ok=false;await run(async()=>{const n=await desktop.updateAttributesBatch(handle,updates);await afterMutation();setNotice(`Đã ghi thuộc tính ${n} đối tượng; mỗi nhóm tối đa 32 đối tượng là một bước Hoàn tác.`);ok=true});return ok};
   const afterMutation=async()=>{setAttrEditor(undefined);snapFeatures.current=[];setSnapAvailable(false);clearDraft();setVertexMode(false);setSelected(undefined);setAttrs("{}");resetGeometryText("");tablePage.refresh();if(tileMode.current)await setVectorTiles(true);else invalidate()};
   useEffect(()=>{
@@ -411,7 +412,7 @@ export default function LocalWorkbench({projectId,handle,layerCrs=4326,activeNam
   const saveSchema=()=>run(async()=>{
     const f:unknown=JSON.parse(schemaText);
     if(!Array.isArray(f)||f.length>128)throw Error("Schema phải là danh sách tối đa 128 trường");
-    if(!window.confirm("Áp dụng schema mới? Tất cả dữ liệu hiện có phải hợp lệ; lịch sử Undo/Redo của lớp sẽ được đặt lại."))return;
+    if(!(await uiConfirm("Áp dụng schema mới? Tất cả dữ liệu hiện có phải hợp lệ; lịch sử Undo/Redo của lớp sẽ được đặt lại.")))return;
     await desktop.setSchema(handle,f as AttributeField[],true);setSchemaOpen(false);await afterMutation();
   });
   const openDirect=()=>run(async()=>{
@@ -427,7 +428,7 @@ export default function LocalWorkbench({projectId,handle,layerCrs=4326,activeNam
   const openAsset=(kind:"cad"|"las"|"laz"|"copc"|"glb")=>run(async()=>{
     if(asset)throw Error("Đóng tài nguyên hiện tại trước khi mở tài nguyên khác");
     const epsg=kind==="cad"?4326:kind==="glb"?null:Number(lasEpsg);
-    if(kind==="cad"&&!window.confirm("Xác nhận DXF POINT/LINE sử dụng tọa độ XY WGS84, không phải hệ mét CAD?"))return;
+    if(kind==="cad"&&!(await uiConfirm("Xác nhận DXF POINT/LINE sử dụng tọa độ XY WGS84, không phải hệ mét CAD?")))return;
     if(kind!=="cad"&&kind!=="glb"&&(!Number.isSafeInteger(epsg)||Number(epsg)<=0||Number(epsg)>4294967295))throw Error("EPSG không hợp lệ");
     const a=await desktop.openAsset(handle,kind,epsg);if(!a)return;
     setAsset(a);setPointPage(0);
@@ -518,7 +519,7 @@ export default function LocalWorkbench({projectId,handle,layerCrs=4326,activeNam
     await afterMutation();
   };
   const remove=()=>run(async()=>{
-    if(!selected||!allowDiscard()||!window.confirm("Xóa đối tượng đã chọn? Có thể hoàn tác."))return;
+    if(!selected||!allowDiscard()||!(await uiConfirm("Xóa đối tượng đã chọn? Có thể hoàn tác.")))return;
     await sendLocal(()=>({kind:"edit",input:{command:crypto.randomUUID(),id:selected.id,revision:selected.revision,kind:null,xy:[],attributes:{}}}));
     await afterMutation();
   });
@@ -567,7 +568,7 @@ export default function LocalWorkbench({projectId,handle,layerCrs=4326,activeNam
   const canEditAttributes=selected&&!busy&&!kind&&!vertexMode&&geometryText===JSON.stringify(selected.geometry,null,2)&&tablePage.rows.some(r=>r.id===selected.id);
   const columns=attributeColumns(tablePage.rows);
   const attributes=<section className="ovg-local-table studio-attributes" aria-label="Bảng thuộc tính">
-      <AttributeTableToolbar scope={<span>{activeName}</span>}
+      <AttributeTableToolbar showTitle={false} scope={<span>{activeName}</span>}
         filter={{value:tablePage.query,onChange:tablePage.changeQuery}}
         summary={tablePage.loading?"Đang tải trang thuộc tính…":tablePage.error?"":tablePage.rows.length+" đối tượng trên trang"}>
         <AttributeEditAction disabledReason={selected&&!busy&&(kind||vertexMode||geometryText!==JSON.stringify(selected.geometry,null,2))?"Hoàn tất bản nháp hình học trước khi mở biểu mẫu thuộc tính.":undefined} open={canEditAttributes?()=>{setAttrError("");setAttrEditor({id:selected.id,revision:selected.revision,original:attributeDraft})}:undefined}/>
@@ -639,7 +640,7 @@ history:<div className="studio-ribbon-group"><span>Lịch sử</span><Button dis
   return <section className="ovg-local-workbench studio-gis-workbench">
     {write.phase==="unknown"&&<p role="alert">Chưa xác định kết quả giao dịch GeoPackage. Yêu cầu ban đầu đang được giữ nguyên; kho hiện tại chưa có API biên nhận theo payload. Không gửi lại, đổi lớp hoặc bỏ nháp trước khi xác minh dữ liệu.</p>}
     {kind&&newFeatureId.current&&createFields!==undefined&&createPortal(<div className="ovg-feature-dialog">
-      <Modal title="Tạo đối tượng GIS" size="sm" close={()=>{if(!working.current&&fence.getSnapshot().phase==="idle")setCreateFields(undefined)}} footer={<>
+      <Modal id="desktop.create-feature" title="Tạo đối tượng GIS" size="sm" close={()=>{if(!working.current&&fence.getSnapshot().phase==="idle")setCreateFields(undefined)}} footer={<>
         <Button disabled={busy} onClick={()=>setCreateFields(undefined)}>Trở lại bản đồ</Button>
         <Button variant="primary" disabled={busy||!!parsedAttributes.problem||createIssues.size>0} onClick={()=>void run(async()=>{
           try{await saveDrawing(createFields)}catch(error){if(alive.current)setCreateError(String(error));throw error}

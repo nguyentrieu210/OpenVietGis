@@ -1,6 +1,6 @@
 /* Shared ribbon and plugin popup layout. The shell is a portal, not a map panel. */
 .core-ribbon-menu.core-ribbon-menu-fixed,.ovg-plugin-submenu{
- position:fixed;z-index:10000;box-sizing:border-box;background:var(--ovg-ui-surface);color:var(--ovg-ui-ink);
+ position:fixed;z-index:var(--ovg-z-popover);box-sizing:border-box;background:var(--ovg-ui-surface);color:var(--ovg-ui-ink);
  border:1px solid var(--ovg-ui-line);border-radius:4px;box-shadow:0 5px 16px var(--ovg-wb-shadow-ink);
  font:12.5px/1.4 system-ui,sans-serif;padding:5px;min-width:0;max-width:calc(100vw - 16px)
 }
@@ -24,7 +24,7 @@
 .core-ribbon-menu-fixed .core-menu-items code{flex:0 0 86px;max-width:86px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;position:static;margin:0;text-align:right;color:var(--ovg-ui-muted);font:10px/1.3 ui-monospace,monospace;background:transparent;border:0}
 .core-menu-items p{padding:8px;margin:0;color:var(--ovg-ui-muted)}
 .core-ribbon-menu .ovg-menu-separator{height:1px;background:var(--ovg-ui-line);margin:4px 7px}
-.ovg-plugin-submenu{width:min(280px,calc(100vw - 16px));z-index:10001;overflow:auto}
+.ovg-plugin-submenu{width:min(280px,calc(100vw - 16px));z-index:calc(var(--ovg-z-popover) + 1);overflow:auto}
 .ovg-plugin-submenu .ovg-menu-check{width:15px;flex:0 0 15px;color:var(--ovg-ui-primary);text-align:center}
 .core-ribbon-menu :is(button,input):focus-visible,.ovg-plugin-submenu button:focus-visible{outline:2px solid var(--ovg-ui-primary);outline-offset:-2px}
 @media(max-width:480px){.core-ribbon-menu-fixed .core-menu-items code{flex-basis:64px;max-width:64px}.core-menu-command small{display:none}}

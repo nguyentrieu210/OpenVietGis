@@ -1,4 +1,5 @@
-import {useEffect,useRef,useState,type CSSProperties,type ReactNode} from "react";
+import {useEffect,useLayoutEffect,useRef,useState,type CSSProperties,type ReactNode} from "react";
+import {registerSurface} from "@openvietgis/ui-react/workbench/surfaces";
 import {createPortal} from "react-dom";
 import {HostedDialog} from "@openvietgis/ui-react";
 import {GisIcon} from "@openvietgis/ui-react/toolbar/gis-icons";
@@ -29,7 +30,8 @@ export function ProjectOpenDialog({projects,activeId,location,onOpen,onClose,sid
   const needle=searchText(query);
   const matches=projects.filter(p=>searchText(p.name).includes(needle)||p.id.toLowerCase().includes(needle));
   const dismiss=()=>{if(!opening)onClose()};
-  return createPortal(<div className="qgis-studio ovg-ws-shade" onMouseDown={e=>{if(e.target===e.currentTarget)dismiss()}}>
+  const shade=useRef<HTMLDivElement>(null);useLayoutEffect(()=>registerSurface("app.project-open","modal",shade.current!),[]);
+  return createPortal(<div ref={shade} className="qgis-studio ovg-ws-shade" onMouseDown={e=>{if(e.target===e.currentTarget)dismiss()}}>
     <HostedDialog as="div" className="ovg-ws" title="Mở dự án" onRequestClose={dismiss}>
       <header><b>Mở dự án</b><button type="button" aria-label="Đóng" disabled={opening} onClick={dismiss}>×</button></header>
       <div className={"ovg-ws-body"+(sidebar?"":" ovg-ws-local")}>

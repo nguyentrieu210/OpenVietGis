@@ -38,48 +38,66 @@
 
 /* Compact Workbench chrome. Scoped opt-in: the document/dock engine and the
    old menu/ribbon/toolbar are not affected. One row when there is room. */
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header.top.ovg-project-header[data-header-layout="compact"]{
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header.top.ovg-project-header[data-header-layout="compact"]{
  display:grid;grid-template-columns:auto minmax(0,max-content) auto minmax(0,1fr);column-gap:6px;row-gap:3px;padding:3px 8px;min-height:38px;
 }
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"]>.brand{grid-column:1;grid-row:1;gap:5px}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"]>.brand .brand-mark{width:27px;height:27px;flex-basis:27px}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"]>.brand .brand-wordmark b{font-size:13px}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"]>.brand .brand-wordmark small{display:none}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"]>.ovg-workspace-picker{grid-column:2;grid-row:1;min-width:0;gap:3px;order:0;height:auto}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-ws-trigger{font-size:12px;height:28px;max-width:min(28vw,260px);gap:4px;padding-inline:6px}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-ws-trigger b{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-ws-trigger[data-same-scope="true"] :is(.org,.ovg-workspace-divider){display:none}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-access-shortcut{border:0;background:transparent;color:var(--color-text-2);padding:0;width:28px;height:28px;justify-content:center;margin:0;flex:none}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-access-shortcut>span{display:none}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"]>.ovg-storage-mode{grid-column:3;grid-row:1;white-space:nowrap}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar{
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"]>.brand{grid-column:1;grid-row:1;gap:5px}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"]>.brand .brand-mark{width:27px;height:27px;flex-basis:27px}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"]>.brand .brand-wordmark b{font-size:13px}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"]>.brand .brand-wordmark small{display:none}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"]>.ovg-workspace-picker{grid-column:2;grid-row:1;min-width:0;gap:3px;order:0;height:auto}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-ws-trigger{font-size:12px;height:28px;max-width:min(28vw,260px);gap:4px;padding-inline:6px}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-ws-trigger b{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-ws-trigger[data-same-scope="true"] :is(.org,.ovg-workspace-divider){display:none}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-access-shortcut{border:0;background:transparent;color:var(--color-text-2);padding:0;width:28px;height:28px;justify-content:center;margin:0;flex:none}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-access-shortcut>span{display:none}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"]>.ovg-storage-mode{grid-column:3;grid-row:1;white-space:nowrap}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar{
  grid-column:4;grid-row:1;display:flex;justify-content:flex-end;gap:3px;flex-wrap:wrap;align-items:center;min-width:0;overflow:visible
 }
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar>.ovg-header-tools{flex:0 1 auto;gap:3px;margin:0;flex-wrap:wrap}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] .top-integration-hub-btn{margin-left:0!important}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar>.ovg-workbench-search-button{min-width:0;height:28px;padding:0 7px;gap:3px;font-size:11px}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-workbench-search-button kbd{font-size:10px;margin-left:3px}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] :is(.ovg-shared-tools,.ovg-adaptive-panel-actions){display:flex;flex:0 0 auto;align-items:center;gap:2px;padding-inline-start:4px;border-inline-start:1px solid var(--color-border)}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header.top[data-header-layout="compact"] :is(button,summary).ovg-header-icon-action{
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar>.ovg-header-tools{flex:0 1 auto;gap:3px;margin:0;flex-wrap:wrap}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] .top-integration-hub-btn{margin-left:0!important}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar>.ovg-workbench-search-button{min-width:0;height:28px;padding:0 7px;gap:3px;font-size:11px}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-workbench-search-button kbd{font-size:10px;margin-left:3px}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] :is(.ovg-shared-tools,.ovg-adaptive-panel-actions){display:flex;flex:0 0 auto;align-items:center;gap:2px;padding-inline-start:4px;border-inline-start:1px solid var(--color-border)}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header.top[data-header-layout="compact"] :is(button,summary).ovg-header-icon-action{
  width:28px!important;min-width:28px!important;height:28px!important;min-height:28px!important;padding:0!important;display:inline-flex;align-items:center;justify-content:center;gap:0;position:relative;
  border:1px solid transparent!important;border-radius:4px!important;color:var(--color-text-2)!important;background:transparent!important;box-shadow:none!important;
 }
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header.top[data-header-layout="compact"] :is(button,summary).ovg-header-icon-action:is(:hover,[aria-pressed="true"],[aria-expanded="true"]){background:var(--color-fill-2)!important;color:rgb(var(--primary-6,22,93,255))!important}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header.top[data-header-layout="compact"] :is(button,summary).ovg-header-icon-action[aria-pressed="true"]{background:var(--ovg-wb-selected,var(--color-primary-light-1))!important}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-header-icon-action svg{font-size:17px;width:17px;height:17px;flex:none}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-header-action-text{display:none}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-avatars{margin:0!important}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-layout-controls-host{flex:none}
-.ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] :is(.ovg-header-icon-action,.ovg-access-shortcut,.ovg-workbench-search-button):focus-visible{outline:2px solid rgb(var(--primary-6,22,93,255));outline-offset:-2px}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header.top[data-header-layout="compact"] :is(button,summary).ovg-header-icon-action:is(:hover,[aria-pressed="true"],[aria-expanded="true"]){background:var(--color-fill-2)!important;color:rgb(var(--primary-6,22,93,255))!important}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header.top[data-header-layout="compact"] :is(button,summary).ovg-header-icon-action[aria-pressed="true"]{background:var(--ovg-wb-selected,var(--color-primary-light-1))!important}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-header-icon-action svg{font-size:17px;width:17px;height:17px;flex:none}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-header-action-text{display:none}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-avatars{margin:0!important}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-layout-controls-host{flex:none}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] :is(.ovg-header-icon-action,.ovg-access-shortcut,.ovg-workbench-search-button):focus-visible{outline:2px solid rgb(var(--primary-6,22,93,255));outline-offset:-2px}
 @media(max-width:1199px){
  .ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header.top.ovg-project-header[data-header-layout="compact"]{grid-template-columns:auto minmax(0,1fr) auto}
  .ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar{grid-column:1/-1;grid-row:2;justify-content:flex-start}
 }
 @media(max-width:780px){
- .ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-ws-trigger{max-width:100%}
- .ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-workbench-search-button :is(kbd,.ovg-header-search-label){display:none}
- .ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar>.ovg-workbench-search-button{width:28px;padding:0}
+ .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-ws-trigger{max-width:100%}
+ .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] .ovg-workbench-search-button :is(kbd,.ovg-header-search-label){display:none}
+ .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar>.ovg-workbench-search-button{width:28px;padding:0}
 }
 @media(pointer:coarse){
- .ovg-adaptive-frame.qgis-studio .ovg-adaptive-main>header.top[data-header-layout="compact"] :is(button,summary).ovg-header-icon-action{width:40px!important;min-width:40px!important;height:40px!important;min-height:40px!important}
+ .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header.top[data-header-layout="compact"] :is(button,summary).ovg-header-icon-action{width:40px!important;min-width:40px!important;height:40px!important;min-height:40px!important}
 }
+
+/* Phone width: keep one header row; the tools row opens as a panel under it.
+   Overflow stays visible so inline popups (hotkey menu) are not clipped. */
+.ovg-adaptive-frame .ovg-adaptive-main>header .ovg-header-tools-toggle{display:none!important}
+@media(max-width:600px){
+ .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header.top.ovg-project-header[data-header-layout="compact"]{position:relative;grid-template-columns:auto minmax(0,1fr) auto auto auto}
+ .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"]>.ovg-header-tools-toggle{display:inline-flex!important;grid-column:5;grid-row:1}
+ /* Tool search stays one tap away in the header row; the other tools wait behind the toggle, which is
+    dropped when search is the only tool (Desktop). */
+ .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"]:not(:has(#ovg-workspace-topbar>:not(.ovg-workbench-search-button)))>.ovg-header-tools-toggle{display:none!important}
+ .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar:not([data-open]){display:flex;grid-column:4;grid-row:1}
+ .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar:not([data-open])>:not(.ovg-workbench-search-button){display:none}
+ .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header[data-header-layout="compact"] #ovg-workspace-topbar[data-open]{position:absolute;left:0;right:0;top:100%;grid-column:auto;grid-row:auto;padding:6px 8px;background:var(--color-bg-1,var(--ovg-ui-surface));border-bottom:1px solid var(--color-border,var(--ovg-ui-line));box-shadow:0 4px 10px var(--ovg-wb-shadow-ink)}
+}
+/* The layout menu trigger is a header action, not a grey form button: same height and quiet chrome
+   as the command search beside it. */
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header.top .ovg-layout-controls-host .arco-btn{height:28px;padding:0 10px;border:1px solid var(--ovg-ui-line);border-radius:4px;background:transparent;color:var(--color-text-2);font-size:12px;font-weight:400}
+.ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header.top .ovg-layout-controls-host .arco-btn:is(:hover,[aria-expanded=true]){background:var(--color-fill-2);color:rgb(var(--primary-6))}

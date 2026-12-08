@@ -49,7 +49,7 @@ try{
   return route.fulfill({json:body});
  });
  await page.goto(testUrl,{waitUntil:"domcontentloaded"});
- const modes=page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(page.getByRole("group",{name:"Không gian làm việc"}));
+ const modes=page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(page.getByRole("group",{name:"Không gian làm việc"})).first();
  await modes.waitFor({timeout:30000});
  await page.locator("#ovg-3d-height option").filter({hasText:"Buildings · height_m"}).waitFor({state:"attached",timeout:20000}).catch(async e=>{console.error("PAGE:",(await page.locator("body").innerText()).slice(0,3000),"ERRORS:",errors);throw e});
  await page.locator(".ovg-map-3d-options").evaluate(e=>e.open=true);await page.getByLabel("Chiều cao 3D (m)").selectOption(JSON.stringify(["layer1","height_m"]));

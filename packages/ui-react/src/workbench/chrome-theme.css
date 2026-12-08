@@ -30,7 +30,7 @@
 .ovg-arco-theme .ovg-workbench-frame .ovg-presence-toggle{color:var(--ovg-ui-success)!important;border-color:var(--ovg-ui-line)!important}
 .ovg-arco-theme .ovg-workbench-frame .ovg-presence-toggle[aria-pressed=false]{color:var(--ovg-ui-muted)!important}
 .ovg-arco-theme .ovg-workbench-frame .ovg-adaptive-rail .ovg-rail-item{color:var(--ovg-ui-muted)}
-.ovg-arco-theme .ovg-workbench-frame .ovg-adaptive-rail .ovg-rail-item:not(:disabled):hover{background:var(--ovg-wb-hover);color:var(--ovg-ui-ink)}
+.ovg-arco-theme .ovg-workbench-frame .ovg-adaptive-rail .ovg-rail-item:not([aria-disabled=true]):hover{background:var(--ovg-wb-hover);color:var(--ovg-ui-ink)}
 .ovg-arco-theme .ovg-workbench-frame .ovg-adaptive-rail .ovg-rail-item.active{background:var(--ovg-wb-selected);color:var(--ovg-ui-primary)}
 .ovg-arco-theme .ovg-workbench-frame .core-ribbon-group>button{background:transparent!important;color:var(--ovg-ui-ink)!important}
 .ovg-arco-theme .ovg-workbench-frame .core-ribbon-group>button:is(:hover,.active,[aria-expanded=true]){background:var(--ovg-wb-selected)!important;color:var(--ovg-ui-primary)!important}
@@ -48,7 +48,7 @@
  background:var(--ovg-wb-selected)!important;color:var(--ovg-ui-primary)!important;border-color:var(--ovg-wb-selected-line)!important;
 }
 .ovg-arco-theme .ovg-workbench-frame .qgis-icon-button:disabled{color:var(--color-text-4)!important}
-.ovg-arco-theme .ovg-workbench-frame :is(.qgis-toolstrip-grip,.qgis-tool-grip,.qgis-tools-reset,.qgis-tools-actions button,.qgis-tools-detail){
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-toolstrip-grip,.qgis-tool-grip,.qgis-tools-reset,.qgis-tools-actions>.qgis-tools-action,.qgis-tools-detail){
  background:transparent!important;color:var(--ovg-ui-muted)!important;border-color:var(--ovg-ui-line)!important;
 }
 .ovg-arco-theme .ovg-workbench-frame .qgis-tools-detail[aria-pressed=true]{background:var(--ovg-wb-selected)!important;color:var(--ovg-ui-primary)!important;border-color:var(--ovg-wb-selected-line)!important}
@@ -75,7 +75,10 @@
 .ovg-arco-theme .ovg-workbench-frame :is(.qgis-badge,.qgis-layer-row.group){background:var(--ovg-wb-chrome)!important;color:var(--ovg-ui-ink)!important}
 .ovg-arco-theme .ovg-workbench-frame .qgis-layer-row{color:var(--ovg-ui-ink)!important}
 .ovg-arco-theme .ovg-workbench-frame .qgis-layer-row:hover{background:var(--ovg-wb-hover)!important}
-.ovg-arco-theme .ovg-workbench-frame .qgis-layer-row:is(.active,.picked,.selected){background:var(--ovg-wb-selected)!important;border-color:var(--ovg-wb-selected-line)!important;color:var(--ovg-ui-ink)!important}
+/* Selected rows: a fill plus a leading accent bar, not a boxed outline around every selected row. */
+.ovg-arco-theme .ovg-workbench-frame .qgis-layer-row:is(.active,.picked,.selected){background:var(--ovg-wb-selected)!important;box-shadow:inset 3px 0 0 var(--ovg-ui-primary);color:var(--ovg-ui-ink)!important}
+/* The drop line (border-top/bottom) stays visible when dragging onto the selected row. */
+.ovg-arco-theme .ovg-workbench-frame .qgis-layer-row:is(.active,.picked,.selected):not(.drop-before,.drop-after){border-color:transparent!important;box-shadow:inset 3px 0 0 var(--ovg-ui-primary);color:var(--ovg-ui-ink)!important}
 .ovg-arco-theme .ovg-workbench-frame :is(.qgis-check input,.qgis-basemaps input[type=checkbox],.qgis-table input[type=checkbox],.qgis-basemaps input[type=radio]){accent-color:var(--ovg-ui-primary)}
 .ovg-arco-theme .ovg-workbench-frame :is(.qgis-filter,.qgis-table header select,.qgis-table header input:not([type=checkbox]),.qgis-table .attribute-form-nav button){
  background:var(--ovg-wb-surface)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important;

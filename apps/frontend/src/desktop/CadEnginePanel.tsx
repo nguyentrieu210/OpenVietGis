@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState,type KeyboardEvent} from "react";
 import {nativeCad,type EngineEdit,type EngineStep,type GisCreate,type NativeFrame,type CaptureRenderer,type NativeHistoryNavigation} from "../platform/desktop";
 import {cadHandle,validateCadEdit,validateCadCreation,parseCadCommand,cadHistoryAfter,cadViewBounds,cadWorldPoint,cadPixelPoint,cadDistance,type CadXY} from "./cad-engine-tools";
+import {registerSurface} from "@openvietgis/ui-react/workbench/surfaces";
 type Entity={handle:string;type:string;layer:string};
 const fmt=(v:number)=>v.toLocaleString("vi-VN",{maximumFractionDigits:6});
 const stepLabel=(step:EngineStep)=>{
@@ -112,7 +113,10 @@ export default function CadEnginePanel({handle,asset,revision,layer,sourceEpsg,o
   const r=await nativeCad.engineCreateFromGis(handle,asset,revision,layer,feature.trim(),sourceEpsg,kind);
   if(g===epoch.current&&mounted.current){clearVersion();setCommandNotice("Đã tạo Handle "+r.entity);await onChanged()}
  });
- return <><button disabled={disabled} onClick={()=>dialog.current?.showModal()}>Mở không gian biên tập CAD</button>
+ // Native top-layer modal (backdrop, trap, guarded Escape) holding an engine command chain; it joins the
+ // surface registry only while open so map shortcuts stay blocked behind it and nothing else stacks above it.
+ const openEditor=()=>{const d=dialog.current;if(!d)return;d.showModal();const off=registerSurface("cad.engine-editor","modal",d);d.addEventListener("close",off,{once:true})};
+ return <><button disabled={disabled} onClick={openEditor}>Mở không gian biên tập CAD</button>
  <dialog className="studio-survey-dialog studio-cad-dialog" ref={dialog} aria-label="Biên tập bản vẽ CAD" onCancel={e=>{if(busy||steps.length){e.preventDefault();setError("Hoàn tất hoặc bỏ chuỗi lệnh trước khi đóng.")}}}>
  <header className="studio-survey-header"><strong>OpenVietGIS Studio · CAD</strong><span>{asset.slice(0,8)} · {entities.length} entity · {currentEntity?.type??"Chưa chọn đối tượng"}</span><button disabled={busy||steps.length>0} onClick={()=>dialog.current?.close()}>Đóng</button></header>
  <div className="studio-ribbon" role="toolbar" aria-label="Lệnh CAD">
@@ -137,9 +141,9 @@ export default function CadEnginePanel({handle,asset,revision,layer,sourceEpsg,o
     onClick={e=>{if(suppressClick.current||!measuring||busy||disabled)return;const p=pixel(e.clientX,e.clientY);const world=p&&inside(p)?cadWorldPoint(frame.pixel_to_world,[p.x,p.y]):null;if(world)setMeasurePoints(old=>old.length>=2?[world]:[...old,world])}}>
    <g transform={`translate(${shift[0]} ${shift[1]})`}>
    <image href={image} width={frame.width} height={frame.height}/>
-   {frame.entities.map(e=><rect key={e.handle} x={e.bounds[0]} y={e.bounds[1]} width={Math.max(4,e.bounds[2]-e.bounds[0])} height={Math.max(4,e.bounds[3]-e.bounds[1])} fill="transparent" stroke={selected===e.handle?"#f59e0b":"transparent"} strokeWidth={2} style={{cursor:"pointer"}} onClick={()=>{if(!measuring&&!suppressClick.current&&!busy&&!disabled)setSelected(e.handle)}}><title>{e.handle} · {e.type} · {e.layer}</title></rect>)}
-   {measuring&&activeMeasure.length===2&&activeMeasure[0]&&activeMeasure[1]&&<line x1={activeMeasure[0][0]} y1={activeMeasure[0][1]} x2={activeMeasure[1][0]} y2={activeMeasure[1][1]} stroke="#f59e0b" strokeWidth={2} vectorEffect="non-scaling-stroke" pointerEvents="none"/>}
-   {measuring&&activeMeasure.map((p,i)=>p&&<circle key={i} cx={p[0]} cy={p[1]} r={4} fill="#f59e0b" stroke="white" pointerEvents="none"/>)}
+   {frame.entities.map(e=><rect key={e.handle} x={e.bounds[0]} y={e.bounds[1]} width={Math.max(4,e.bounds[2]-e.bounds[0])} height={Math.max(4,e.bounds[3]-e.bounds[1])} fill="transparent" strokeWidth={2} style={{cursor:"pointer",stroke:selected===e.handle?"var(--ovg-ui-focus)":"transparent"}} onClick={()=>{if(!measuring&&!suppressClick.current&&!busy&&!disabled)setSelected(e.handle)}}><title>{e.handle} · {e.type} · {e.layer}</title></rect>)}
+   {measuring&&activeMeasure.length===2&&activeMeasure[0]&&activeMeasure[1]&&<line x1={activeMeasure[0][0]} y1={activeMeasure[0][1]} x2={activeMeasure[1][0]} y2={activeMeasure[1][1]} style={{stroke:"var(--ovg-ui-warning)"}} strokeWidth={2} vectorEffect="non-scaling-stroke" pointerEvents="none"/>}
+   {measuring&&activeMeasure.map((p,i)=>p&&<circle key={i} cx={p[0]} cy={p[1]} r={4} style={{fill:"var(--ovg-ui-warning)",stroke:"var(--ovg-ui-surface)"}} pointerEvents="none"/>)}
   </g></svg>
   <p aria-live="off">Tọa độ con trỏ (đơn vị bản vẽ): {cursor?fmt(cursor[0])+" / "+fmt(cursor[1]):"—"}</p>
   {measuring&&<div><p>Đo từ khung hình native, chưa bắt điểm hình học chính xác; không quy đổi sang mét.</p>{measurePoints.map((p,i)=><p key={i}>{i===0?"A":"B"}: X {fmt(p[0])} · Y {fmt(p[1])}</p>)}{measurePoints.length===2&&<p role="status"><strong>Khoảng cách A–B:</strong> {fmt(cadDistance(measurePoints[0]!,measurePoints[1]!))} đơn vị bản vẽ</p>}<button onClick={()=>setMeasurePoints([])}>Xóa phép đo</button></div>}

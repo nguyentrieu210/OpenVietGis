@@ -4,7 +4,7 @@ import {mkdir} from "node:fs/promises";
 import {fileURLToPath} from "node:url";
 const base=process.env.OVG_LAB_URL||"https://dev.openvietgis.cloud";
 const origin=new URL(base).origin;
-const org="fixture-org-084",pid="fixture-project-084";
+const org="08400000-0000-4000-8000-000000000001",pid="08400000-0000-4000-8000-000000000002";
 const args=["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader"];
 if(process.env.OVG_TEST_LOOPBACK==="1")args.push("--host-resolver-rules=MAP dev.openvietgis.cloud 127.0.0.1");
 const browser=await chromium.launch({headless:true,args});
@@ -21,33 +21,63 @@ try{
   if(!p.startsWith("/api/v1/"))return route.continue();
   if(req.method()!=="GET")return route.fulfill({status:405,json:{detail:"Read-only fixture"}});
   let body;
-  if(p.endsWith("/me"))body={id:"fixture-user-084",display_name:"Kiểm thử Workbench",status:"active"};
+  if(p.endsWith("/me"))body={id:"08400000-0000-4000-8000-000000000003",display_name:"Kiểm thử Workbench",status:"active"};
   else if(p.endsWith("/auth/providers"))body=[{id:"fixture",display_name:"Identity fixture"}];
   else if(p.endsWith("/me/avatar"))body={data_url:null};
   else if(p.endsWith("/me/organizations"))body=[{id:org,name:"Fixture GIS",role:"owner",status:"active"}];
+  else if(p===`/api/v1/organizations/${org}/members`||p===`/api/v1/organizations/${org}/grants`)body=[];
   else if(p.endsWith("/projects"))body=[{id:pid,organization_id:org,name:"Dự án kiểm thử SPEC 084",slug:"fixture",status:"active"}];
+  else if(p.endsWith("/map"))body={configuration_revision:1,configuration:{layers:[],basemap:"grid",default_viewpoint:null}};
   else if(p.endsWith("/effective-permissions"))body={permissions:["project.read","project.edit","project.manage"]};
-  else if(p.endsWith("/access/mine"))body={restricted:false};
+  else if(p.endsWith("/access/mine"))body={restricted:false,rules:[]};
   else if(["/extensions/activations","/layers","/sources","/cad/documents","/rasters","/3d/scenes","/3d/models","/3d/tilesets","/partner-contributions","/collaboration/notifications","/collaboration/comment-pins","/collaboration/tasks","/collaboration/messages","/collaboration/members","/collaboration/edit-locks"].some(x=>p.endsWith(x)))body={items:[],next_after_id:null};
   else {unknown.add(p.replace("/api/v1/organizations/"+org+"/projects/"+pid,"/project"));return route.fulfill({status:404,json:{detail:"Fixture not found"}})}
   return route.fulfill({json:body});
  });
  await page.goto(origin+"/app/organizations/"+org+"/projects/"+pid+"/spatial",{waitUntil:"domcontentloaded",timeout:30000});
- await page.locator(".ovg-rail-host .ovg-adaptive-rail").waitFor({timeout:45000});
+ await page.locator(".ovg-rail-host .ovg-adaptive-rail").waitFor({timeout:45000}).catch(async e=>{console.log("STARTUP_URL",page.url());console.log("STARTUP_BODY",(await page.locator("body").innerText()).slice(0,2000));console.log("UNMATCHED_FIXTURE_ENDPOINTS",JSON.stringify([...unknown]));throw e});
  const rail=page.locator(".ovg-rail-host"),button=name=>rail.getByRole("button",{name,exact:true});
  await page.waitForFunction(()=>document.querySelector('[data-testid=map-engine-ready]')?.getAttribute("data-ready")==="true",null,{timeout:30000});
  const canvas=page.locator('[data-testid="map-canvas"]');
  await page.getByTestId("studio-dockview").waitFor();
- assert.equal(await rail.locator("button").count(),9);
+ assert.equal(await rail.locator(".ovg-rail-modes button").count(),5);
+ assert.deepEqual(await rail.locator(".ovg-rail-modes button").evaluateAll(buttons=>buttons.map(b=>b.getAttribute("aria-label"))),["Home","GIS","CAD","3D","Flycam"]);
+ assert.equal(await rail.locator(".ovg-rail-end button").count(),2);
+ assert.equal(await rail.locator(".ovg-rail-end button[aria-pressed]").count(),0);
  assert.equal(await page.locator(".ovg-rail-account .ovg-account-trigger").count(),1);
  assert.equal(await page.locator(".qgis-browser").count(),1);
  assert.equal(await page.locator(".qgis-layers").count(),1);
  assert.equal(await page.locator(".ovg-studio-dockview").count(),1);
  await canvas.evaluate(el=>el.dataset.adaptiveProbe="same-map");
- for(const area of ["Data","Flycam","Layout","GIS"]){
+ for(const area of ["Flycam","GIS"]){
   await button(area).click({timeout:7000});
   assert.equal(await button(area).getAttribute("aria-pressed"),"true");
   if(area!=="GIS")await page.locator(".ovg-context-toolbar").waitFor();
+  assert.equal(await canvas.getAttribute("data-adaptive-probe"),"same-map");
+ }
+ // Utilities must not change the selected production workspace.
+ await button("AI").click();
+ await page.locator(".ovg-ai-dock-host").waitFor();
+ assert.equal(await button("GIS").getAttribute("aria-pressed"),"true");
+ assert.equal(await canvas.getAttribute("data-adaptive-probe"),"same-map");
+ await page.getByRole("button",{name:"Đóng AI Copilot",exact:true}).click();
+ await page.locator(".ovg-ai-dock-host").waitFor({state:"hidden"});
+ await button("Plugin").click();
+ const marketplace=page.getByRole("dialog",{name:"Chợ ứng dụng",exact:true});
+ await marketplace.waitFor();
+ assert.equal(await button("GIS").getAttribute("aria-pressed"),"true");
+ await marketplace.getByRole("button",{name:"Đóng",exact:true}).click();
+ await marketplace.waitFor({state:"hidden"});
+ // Home owns organization and project permissions without changing the map.
+ for(const [label,expected] of [["Thành viên và quyền tổ chức",""],["Quyền truy cập dự án",pid]]){
+  await button("Home").click();
+  const homePicker=page.getByRole("dialog",{name:"Mở dự án"});
+  await homePicker.getByRole("button",{name:label,exact:true}).click();
+  const access=page.getByRole("dialog",{name:"Phân quyền tổ chức & dự án"});
+  await access.waitFor();
+  assert.equal(await access.getByRole("combobox",{name:"Phạm vi quyền"}).inputValue(),expected);
+  await access.getByRole("button",{name:"Đóng",exact:true}).click();
+  await access.waitFor({state:"hidden"});
   assert.equal(await canvas.getAttribute("data-adaptive-probe"),"same-map");
  }
  const account=page.getByRole("button",{name:"Menu tài khoản",exact:true});

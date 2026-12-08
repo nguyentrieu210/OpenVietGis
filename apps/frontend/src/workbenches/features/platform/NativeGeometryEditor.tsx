@@ -147,32 +147,32 @@ export function NativeGeometryEditor({
       <svg data-testid="native-edit-canvas" aria-label="Lưới biên tập tọa độ gốc" className={drawAllowed ? "ovg-edit-canvas drawing" : "ovg-edit-canvas"}
         viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none"
         onClick={addPoint} onPointerMove={e => { if (drawAllowed) setSnap(pointer(e).candidate); }} onPointerLeave={() => setSnap(null)}>
-        <rect width={width} height={height} fill="#f0f6fa" />
-        {[1, 2, 3, 4, 5, 6, 7].map(i => <line key={`x${i}`} x1={i * width / 8} x2={i * width / 8} y1={0} y2={height} stroke="#cbd5e1" />)}
-        {[1, 2, 3, 4, 5].map(i => <line key={`y${i}`} x1={0} x2={width} y1={i * height / 6} y2={i * height / 6} stroke="#cbd5e1" />)}
+        <rect width={width} height={height} style={{fill: "var(--ovg-ui-panel)"}} />
+        {[1, 2, 3, 4, 5, 6, 7].map(i => <line key={`x${i}`} x1={i * width / 8} x2={i * width / 8} y1={0} y2={height} style={{stroke: "var(--ovg-ui-line)"}} />)}
+        {[1, 2, 3, 4, 5].map(i => <line key={`y${i}`} x1={0} x2={width} y1={i * height / 6} y2={i * height / 6} style={{stroke: "var(--ovg-ui-line)"}} />)}
         {display.map(({ id, geometry }) => {
           const selected = opType !== "create" && id === featureId;
-          const color = selected ? "#d97706" : "#64748b";
+          const color = selected ? "var(--ovg-ui-warning)" : "var(--ovg-ui-muted)";
           const handle = (event: MouseEvent<SVGElement>) => {
             if (mode === "select" && opType !== "create") {event.stopPropagation();chooseFeature(id);}
           };
           if (geometry.type === "Point") {
             const p = screen(geometry.coordinates);
-            return <circle key={id} data-feature-id={id} cx={p[0]} cy={p[1]} r={7} fill={color} stroke="#fff" strokeWidth={2} onClick={handle}><title>{id}</title></circle>;
+            return <circle key={id} data-feature-id={id} cx={p[0]} cy={p[1]} r={7} style={{fill: color, stroke: "var(--ovg-ui-surface)"}} strokeWidth={2} onClick={handle}><title>{id}</title></circle>;
           }
-          return <path key={id} data-feature-id={id} d={path(geometry)} fill={geometry.type === "Polygon" ? "#a3c4d5" : "none"} fillRule="evenodd" stroke={color} strokeWidth={3} onClick={handle}><title>{id}</title></path>;
+          return <path key={id} data-feature-id={id} d={path(geometry)} style={{fill: geometry.type === "Polygon" ? "var(--ovg-ui-selected)" : "none", stroke: color}} fillRule="evenodd" strokeWidth={3} onClick={handle}><title>{id}</title></path>;
         })}
         {points.length > 1 && <polyline points={[...points, ...(sketch?.type === "Polygon" ? [points[0]!] : [])].map(p => screen(p).join(",")).join(" ")}
-          stroke="#2563eb" strokeWidth={3} fill={sketch?.type === "Polygon" ? "#93c5fd55" : "none"} pointerEvents="none" />}
+          style={{stroke: "var(--ovg-ui-primary)", fill: sketch?.type === "Polygon" ? "var(--ovg-ui-primary)" : "none"}} fillOpacity={0.2} strokeWidth={3} pointerEvents="none" />}
         {points.map((point, index) => {
           const p = screen(point);
           return <circle key={index} cx={p[0]} cy={p[1]} r={selectedVertex === index ? 9 : 6}
-            stroke="#1d4ed8" strokeWidth={2} fill={selectedVertex === index ? "#fde047" : "white"}
+            style={{stroke: "var(--ovg-ui-primary)", fill: selectedVertex === index ? "var(--ovg-ui-warning)" : "var(--ovg-ui-surface)"}} strokeWidth={2}
             data-testid={`draft-vertex-${index}`}
             onClick={e => { if (drawAllowed) { e.stopPropagation();setSelectedVertex(index); } }} />;
         })}
         {snap && <circle cx={screen(snap.point)[0]} cy={screen(snap.point)[1]} r={13}
-          stroke="#16a34a" strokeWidth={2} fill="none" pointerEvents="none" data-testid="snap-highlight" />}
+          style={{stroke: "var(--ovg-ui-success)"}} strokeWidth={2} fill="none" pointerEvents="none" data-testid="snap-highlight" />}
       </svg>
       <p className="ovg-sketch-coordinates">X: {bounds[0].toFixed(6)} → {bounds[2].toFixed(6)} · Y: {bounds[1].toFixed(6)} → {bounds[3].toFixed(6)}</p>
       <p role="status" data-testid="snap-status">{snap ? `Bám ${snap.kind === "vertex" ? "đỉnh" : "đoạn"}: ${snap.featureId} · ${snap.point.map(n => n.toFixed(6)).join(", ")}` : "Chưa có ứng viên bám hình học."}</p>

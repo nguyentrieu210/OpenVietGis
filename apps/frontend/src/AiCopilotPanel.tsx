@@ -14,11 +14,11 @@ import type {PartnerMapBridge} from "./plugins/partner-map-bridge";
 export function AiCopilotPanel({org,pid,bridge,mode,docked=false,onDismiss}:{org:string;pid:string;bridge:RefObject<PartnerMapBridge|null>;mode:"gis"|"cad"|"3d";docked?:boolean;onDismiss?:()=>void}) {
  const host=useRef<HTMLSpanElement>(null),modeRef=useRef(mode),modeEpoch=useRef(0);if(modeRef.current!==mode){modeRef.current=mode;modeEpoch.current++}
  const dismissRef=useRef(onDismiss);dismissRef.current=onDismiss;
- const [available,setAvailable]=useState(false);
+ const [available,setAvailable]=useState(false),[checked,setChecked]=useState(false);
  const [mobile,setMobile]=useState(()=>window.matchMedia("(max-width:900px)").matches);
  useEffect(()=>{const query=window.matchMedia("(max-width:900px)");const onChange=()=>setMobile(query.matches);query.addEventListener("change",onChange);return()=>query.removeEventListener("change",onChange);},[]);
  useEffect(()=>{
-   setAvailable(false);
+   setAvailable(false);setChecked(false);
    const controller=new AbortController();
    let unmount:(()=>void)|undefined;
    void (async()=>{
@@ -39,10 +39,11 @@ export function AiCopilotPanel({org,pid,bridge,mode,docked=false,onDismiss}:{org
        unmount=mountAiCopilot(host.current,{organizationId:org,projectId:pid,getBridge:()=>bridge.current,getMode:()=>modeRef.current,getContextEpoch:()=>modeEpoch.current,requestAgent:requestAi,docked,onDismiss:()=>dismissRef.current?.(),runCad:(method,args)=>executeCadCopilot(org,pid,method,args)});
        setAvailable(true);
      }catch{/* Copilot remains unavailable until the approved service is ready. */}
+     finally{if(!controller.signal.aborted)setChecked(true)}
    })();
    return()=>{controller.abort();unmount?.()};
  },[org,pid,bridge,docked,docked?false:mobile]);
  const element=<span ref={host} className="ai-copilot-host"/>;
- if(docked)return <div className="ovg-ai-dock-host">{element}{!available&&<div role="status"><p>AI chưa sẵn sàng hoặc dịch vụ MCP chưa được xác minh.</p><button type="button" onClick={onDismiss}>Đóng AI Copilot</button></div>}</div>;
+ if(docked)return <div className="ovg-ai-dock-host">{element}{!available&&<div className="ovg-ai-unavailable" role="status" aria-busy={!checked}><p>{checked?"AI chưa sẵn sàng hoặc dịch vụ MCP chưa được xác minh.":"Đang kiểm tra dịch vụ AI…"}</p><button type="button" onClick={onDismiss}>Đóng AI Copilot</button></div>}</div>;
  return mobile?createPortal(element,document.body):element;
 }

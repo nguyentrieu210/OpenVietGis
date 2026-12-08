@@ -42,7 +42,7 @@ try{
  const search=page.getByRole("combobox",{name:"Tìm lệnh Workbench"});
  await search.fill("ATTR");await search.press("Enter");
  await page.locator(".live-table-row").first().click();
- const tree=page.getByLabel("Cây layer",{exact:true});await tree.waitFor();
+ const tree=page.getByLabel("Cây lớp",{exact:true});await tree.waitFor();
  await modes.getByRole("button",{name:"Địa cầu",exact:true}).click();
  const globe=page.locator(".qgis-map-region [data-ovg3d-engine=cesium]");await globe.waitFor();
  assert.equal(await work.getByRole("button",{name:"3D",exact:true}).getAttribute("aria-pressed"),"true");

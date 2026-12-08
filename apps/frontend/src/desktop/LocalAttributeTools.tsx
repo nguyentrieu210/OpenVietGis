@@ -2,6 +2,7 @@ import {useEffect,useMemo,useState} from "react";
 import type {SpatialLayer} from "@openvietgis/client-sdk";
 import {desktop,type FeatureRow} from "../platform/desktop";
 import {readJoinTable} from "../attributes/ExcelJoin";
+import {uiConfirm} from "../ui-dialog";
 import {joinTable} from "../attributes/join-contract";
 import type {CalculationMode} from "../attributes/field-calculation-plan";
 import type {LayerView} from "../LayerProperties";
@@ -33,7 +34,7 @@ export default function LocalAttributeTools({handle,disabled,write}:{handle:stri
  const plan=(label:string,make:()=>AttributeUpdate[])=>{setMessage("");try{const updates=make();setPending({label,updates});if(!updates.length)setMessage("Không có giá trị nào thay đổi.")}catch(e){setPending(undefined);setMessage(String(e))}};
  const apply=async()=>{
   if(!pending?.updates.length)return;
-  if(!window.confirm(`${pending.label}: ghi ${pending.updates.length} đối tượng? Mỗi nhóm tối đa 32 đối tượng là một bước Hoàn tác.`))return;
+  if(!(await uiConfirm(`${pending.label}: ghi ${pending.updates.length} đối tượng? Mỗi nhóm tối đa 32 đối tượng là một bước Hoàn tác.`)))return;
   if(await write(pending.updates)){setPending(undefined);setPopulation(undefined)}
  };
  const names=population?.fields.map(f=>f.field_id)??[];

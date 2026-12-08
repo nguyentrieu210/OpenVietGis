@@ -30,7 +30,7 @@ export function TransferTool({org,pid}:{org:string;pid:string}){
   {tab==="cloud"?null
   :tab==="import"?<ImportPanel org={org} pid={pid} busy={busy} action={action} refresh={reloadMap}/>
   :tab==="jobs"?<TransferQueue key={org+":"+pid} client={client} org={org} project={pid} onPublished={reloadMap}/>
-  :profile?<BatchExport client={client} org={org} projectId={pid} adapterKey="qgis" layers={profile.layers}/>:loadFailed?<button type="button" onClick={()=>{setErr("");setLoadFailed(false)}}>Thử tải lại</button>:<p>Đang tải danh sách lớp…</p>}
+  :profile?<BatchExport client={client} org={org} projectId={pid} adapterKey="qgis" layers={profile.layers}/>:loadFailed?<button type="button" onClick={()=>{setErr("");setLoadFailed(false)}}>Thử tải lại</button>:<p className="ovg-state" role="status">Đang tải danh sách lớp…</p>}
  </div>;
 }
 

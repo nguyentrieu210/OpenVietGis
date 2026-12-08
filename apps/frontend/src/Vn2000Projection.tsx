@@ -37,6 +37,6 @@ export function Vn2000Projection({client,org,pid}:ProjectionContext){
  <label>Tọa độ XY (kinh độ, vĩ độ hoặc Đông, Bắc)<textarea rows={4} maxLength={20000} value={raw} disabled={busy} onChange={e=>{clear();setRaw(e.target.value)}} placeholder="106.70 11.50"/></label>
  <label><input type="checkbox" checked={ack} disabled={busy} onChange={e=>{clear();setAck(e.target.checked)}}/> Xác nhận toàn bộ tọa độ thực sự thuộc datum VN-2000 và thứ tự XY.</label>
  <button type="button" disabled={!ack||busy||!zones.length||!raw.trim()} onClick={()=>void convert()}>{busy?"Đang chuyển…":"Chuyển tọa độ"}</button>{busy&&<button type="button" onClick={clear}>Hủy</button>}
- {error&&<p role="alert">{error}</p>}{result&&<label>Kết quả XY<textarea aria-label="Kết quả chuyển tọa độ" rows={5} readOnly value={result}/></label>}
+ {!zones.length&&!error&&<p role="status" aria-busy="true">Đang tải danh mục phép chiếu…</p>}{error&&<p role="alert">{error}</p>}{result&&<label>Kết quả XY<textarea aria-label="Kết quả chuyển tọa độ" rows={5} readOnly value={result}/></label>}
  </div>}</details>;
 }

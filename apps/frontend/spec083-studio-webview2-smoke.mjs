@@ -336,9 +336,11 @@ await withStudio(async page => {
   await page.getByLabel("Đối chiếu với").selectOption(runs[1]);
   await expect(page.getByText(/Báo cáo này chỉ lưu số liệu tổng hợp/)).toBeVisible();
   await errors.getByRole("row").nth(1).scrollIntoViewIfNeeded();
-  const overDock=await errors.evaluate(table=>table.getBoundingClientRect().width>
-    document.querySelector(".ovg-photo-workspace").getBoundingClientRect().width);
-  assert.ok(overDock,"The report must use the Studio window rather than the inspector's width");
+  // Flycam now fills the workbench, so "wider than the dock" no longer proves anything: the report must be a
+  // top-layer window sized from the Studio window (min(52rem, 100vw - 24px)), not from the panel it was opened in.
+  const windowSized=await errors.evaluate(table=>{const d=table.closest("dialog");if(!d?.matches(":modal"))return false;
+    const want=Math.min(52*parseFloat(getComputedStyle(document.documentElement).fontSize),innerWidth-24);return Math.abs(d.getBoundingClientRect().width-want)<=2});
+  assert.ok(windowSized,"The report must use the Studio window rather than the inspector's width");
   if(process.env.OVG_STUDIO_RESIDUAL_SCREENSHOT)await page.screenshot({path:process.env.OVG_STUDIO_RESIDUAL_SCREENSHOT});
   console.log("PASS native Flycam report: reopened named checkpoint errors from disk and compared a legacy receipt");
 });
@@ -434,9 +436,10 @@ await withStudio(async page=>{
   await search.fill(id);await expect(page.locator(".ovg-ws-card")).toHaveCount(1);await search.press("Enter");
   await market.getByRole("button",{name:"Thẻ",exact:true}).click();
   const schema=market.getByRole("button",{name:"Kiểm tra schema",exact:true});
-  page.once("dialog",d=>d.dismiss());await schema.click();
+  const consent=page.getByRole("dialog",{name:"Xác nhận",exact:true});
+  await schema.click();await consent.getByRole("button",{name:"Hủy",exact:true}).click();
   await expect(market.getByRole("table"),"Dismissing consent must leave no schema table").toHaveCount(0);
-  page.once("dialog",d=>d.accept());await schema.click();
+  await schema.click();await consent.getByRole("button",{name:"Đồng ý",exact:true}).click();
   await expect(market.getByRole("table").getByRole("cell",{name:"Đường tỉnh",exact:true})).toBeVisible();
   await expect(market.getByRole("table").getByRole("cell",{name:"Mốc khảo sát",exact:true})).toBeVisible();
   await catalogSearch.fill("xyz-khong-co");
@@ -446,7 +449,7 @@ await withStudio(async page=>{
   await expect(market.getByRole("button",{name:"Thẻ",exact:true})).toHaveAttribute("aria-pressed","true");
   await expect(market.getByRole("table").getByRole("cell",{name:"Mốc khảo sát",exact:true})).toBeVisible();
   await market.getByRole("button",{name:"Danh sách",exact:true}).click();
-  page.once("dialog",d=>d.accept());await market.getByRole("button",{name:"Tổng quan dự án",exact:true}).click();
+  await market.getByRole("button",{name:"Tổng quan dự án",exact:true}).click();await consent.getByRole("button",{name:"Đồng ý",exact:true}).click();
   const result=market.getByRole("region",{name:"Tổng quan dự án"});
   await expect(result.getByText("Lớp dữ liệu",{exact:true})).toBeVisible();
   assert.equal(await result.locator("dd").first().innerText(),String(total));

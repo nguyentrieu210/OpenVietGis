@@ -1,7 +1,10 @@
 import React from "react";
-export type IconName="import"|"north"|"check"|"add"|"save"|"reload"|"undo"|"redo"|"hand"|"select"|"plus"|"minus"|"extent"|"layer"|"up"|"down"|"settings"|"table"|"edit"|"point"|"line"|"polygon"|"ruler"|"area"|"query"|"buffer"|"clip"|"export"|"plugin"|"chevron"|"folder"|"database"|"eye"|"close"|"search"|"more"|"globe"|"lock"|"layers"|"info"|"eye-off"|"unlock"|"order";
+export type IconName="import"|"north"|"check"|"add"|"save"|"reload"|"undo"|"redo"|"hand"|"select"|"plus"|"minus"|"extent"|"layer"|"up"|"down"|"settings"|"table"|"edit"|"point"|"line"|"polygon"|"ruler"|"area"|"query"|"buffer"|"clip"|"export"|"plugin"|"chevron"|"folder"|"database"|"eye"|"close"|"search"|"more"|"globe"|"lock"|"layers"|"info"|"eye-off"|"unlock"|"order"|"snap"|"vertex"|"select-polygon";
 const paths:Record<IconName,React.ReactNode>={
 import:<><path d="M2 8h7l2 2h9v10H2zM11 2v11m-4-4 4 4 4-4"/></>,north:<path d="M11 2l7 18-7-5-7 5z"/>,check:<path d="m4 11 5 5 9-11"/>,
+snap:<><path d="M4 3h4v8a3 3 0 0 0 6 0V3h4v8a7 7 0 0 1-14 0z"/><path d="M4 7h4M14 7h4"/></>,
+vertex:<><path d="M3 18 9 6l10 5"/><rect x="1" y="16" width="4" height="4" fill="var(--ovg-ui-surface, white)"/><rect x="17" y="9" width="4" height="4" fill="var(--ovg-ui-surface, white)"/><rect x="7" y="4" width="4" height="4" fill="currentColor"/><path d="M13 15l5 5M13 15h3M13 15v3"/></>,
+"select-polygon":<><path d="m3 6 9-3 7 6-3 9-11-2z" strokeDasharray="2.5 2"/><path d="m11 10 8 5-3.5 1-2 3.5z" fill="currentColor"/></>,
 unlock:<><rect x="5" y="9" width="12" height="11" rx="2"/><path d="M8 9V6a3 3 0 0 1 6 0"/></>,order:<><path d="M5 18V4m-3 3 3-3 3 3M17 4v14m-3-3 3 3 3-3M10 5h3M10 11h3M10 17h3"/></>,
 "eye-off":<><path d="M3 3l16 16M4 7c-2 2-3 4-3 4s4 7 10 7c2 0 4-1 6-2M8 4c1-.4 2-.5 3-.5 6 0 10 7.5 10 7.5s-1 2-3 4"/></>,
 add:<><rect x="3" y="4" width="13" height="13" rx="2"/><path d="M13 7h5M15.5 4.5v5M6 13l3-3 3 3 2-2"/></>,

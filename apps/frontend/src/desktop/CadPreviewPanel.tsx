@@ -37,14 +37,17 @@ export default function CadPreviewPanel({handle,asset,revision,onChanged}:{handl
    for(const p of projected.slice(1))path.lineTo(p[0],p[1]);
    if(s.fill)path.closePath();
   }
-  return {handle:s.handle,path,points,fill:s.fill,color:s.handle===selected?"#c65d0c":"#216a76"};
+  return {handle:s.handle,path,points,fill:s.fill,selected:s.handle===selected};
  }),[data,hidden,selected,delta,view,bounds]);
  useLayoutEffect(()=>{
   const ctx=canvas.current?.getContext("2d");if(!ctx)return;
   ctx.setTransform(1.6,0,0,1.6,0,0);
-  ctx.fillStyle="#f1f5f6";ctx.fillRect(0,0,600,380);
+  // Canvas pixels cannot read CSS variables: resolve the workbench tokens (system colours as fallback) per draw.
+  const css=getComputedStyle(ctx.canvas),tone=(name:string,fallback:string)=>css.getPropertyValue(name).trim()||fallback;
+  const ink=tone("--ovg-ui-primary","CanvasText"),picked=tone("--ovg-ui-warning","Highlight");
+  ctx.fillStyle=tone("--ovg-ui-surface","Canvas");ctx.fillRect(0,0,600,380);
   for(const s of shapes){
-   ctx.strokeStyle=s.color;ctx.fillStyle=s.color;ctx.lineWidth=2;
+   const color=s.selected?picked:ink;ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=2;
    if(s.fill){ctx.globalAlpha=.24;ctx.fill(s.path,"evenodd");ctx.globalAlpha=1;}
    ctx.stroke(s.path);
    for(const p of s.points){ctx.beginPath();ctx.arc(p[0],p[1],4,0,Math.PI*2);ctx.fill();}
@@ -119,13 +122,13 @@ export default function CadPreviewPanel({handle,asset,revision,onChanged}:{handl
   try{await nativeCad.reshape(handle,asset,revision,sha,entity.handle,edit);if(g===generation.current){setData([]);setSha("");setSelected("");await onChanged()}}
   catch(e){if(g===generation.current)setError(String(e))}finally{lock.current=false;if(g===generation.current)setBusy(false)}
  };
- return <details><summary>Chỉnh sửa CAD XY mở rộng</summary><p>Tọa độ CAD gốc{data.length>0&&" · "+dxfUnitsLabel(unitCode)}, chưa gán CRS. Arc/Circle được lấy mẫu để hiển thị; hatch đặc và block có giới hạn. Chỉnh sửa tọa độ gốc, bán kính, góc hoặc block transform theo kiểu entity; tạo phiên bản mới, không ghi từ đường lấy mẫu.</p>
+ return <details><summary>Chỉnh sửa CAD XY mở rộng</summary><p className="studio-hint">Tọa độ CAD gốc{data.length>0&&" · "+dxfUnitsLabel(unitCode)}, chưa gán CRS. Arc/Circle được lấy mẫu để hiển thị; hatch đặc và block có giới hạn. Chỉnh sửa tọa độ gốc, bán kính, góc hoặc block transform theo kiểu entity; tạo phiên bản mới, không ghi từ đường lấy mẫu.</p>
  <button disabled={busy} onClick={()=>void load()}>Đọc DXF</button>
  {data.length>0&&<><div>{layers.map(l=><label key={l} style={{marginRight:8}}><input type="checkbox" checked={!hidden.has(l)} onChange={()=>setHidden(old=>{const n=new Set(old);if(n.has(l))n.delete(l);else n.add(l);return n})}/>{l}</label>)}</div>
- <p>Kéo entity để dịch chuyển nháp. Giữ Space hoặc nút giữa để pan; cuộn để zoom. Bấm lưu mới ghi bản CAD.</p>
+ <p className="studio-hint">Kéo entity để dịch chuyển nháp. Giữ Space hoặc nút giữa để pan; cuộn để zoom. Bấm lưu mới ghi bản CAD.</p>
  <button disabled={busy} onClick={()=>setView({x:0,y:0,zoom:1})}>Fit bản vẽ</button>
  <button disabled={busy} onClick={()=>{setDelta([0,0]);setValues(["0","0"]);setMode("translate")}}>Hủy dịch chuyển nháp</button>
- <canvas ref={canvas} tabIndex={0} width={960} height={608} role="application" aria-label="CAD interactive canvas" style={{width:"100%",background:"#f1f5f6",touchAction:"none",userSelect:"none"}} onKeyDown={e=>{if(e.code==="Space"){space.current=true;e.preventDefault()}}} onKeyUp={e=>{if(e.code==="Space"){space.current=false;e.preventDefault()}}} onBlur={()=>{space.current=false}} onPointerDown={start} onPointerMove={onDrag} onPointerUp={e=>end(e)} onPointerCancel={e=>end(e,true)} onWheel={wheel}/>
+ <canvas ref={canvas} tabIndex={0} width={960} height={608} role="application" aria-label="CAD interactive canvas" className="studio-cad-sketch" style={{width:"100%",touchAction:"none",userSelect:"none"}} onKeyDown={e=>{if(e.code==="Space"){space.current=true;e.preventDefault()}}} onKeyUp={e=>{if(e.code==="Space"){space.current=false;e.preventDefault()}}} onBlur={()=>{space.current=false}} onPointerDown={start} onPointerMove={onDrag} onPointerUp={e=>end(e)} onPointerCancel={e=>end(e,true)} onWheel={wheel}/>
  <p role="status">{renderStatus}</p><p>{data.length} entity {entity&&"· "+entity.handle+" · "+entity.kind+" · "+entity.layer}</p>{entity&&<div><label>Thao tác <select value={mode} disabled={busy} onChange={e=>changeMode(e.target.value as CadEdit["type"])}>{modes.map(m=><option key={m} value={m}>{({translate:"Di chuyển",vertex:"Chỉnh đỉnh",radius:"Bán kính",arc_angles:"Góc cung",block_transform:"Scale / xoay block"})[m]}</option>)}</select></label>{fields[mode].map((label,i)=><label key={label}>{label} <input type="number" step="any" value={values[i]??""} disabled={busy} onChange={e=>{const value=e.target.value;setValues(old=>old.map((v,j)=>i===j?value:v));if(mode==="translate"){const n=Number(value);if(Number.isFinite(n))setDelta(old=>i===0?[n,old[1]]:[old[0],n])}}}/></label>)}<button disabled={busy} onClick={()=>void move()}>Lưu phiên bản CAD mới</button></div>}</>}
  <p role="status">{error}</p></details>
 }

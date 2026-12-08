@@ -84,7 +84,9 @@ export function parseGrid(grid:typeof defaultGrid){
  if(Object.values(grid).some(v=>!v.trim())||!Object.values(g).every(Number.isFinite)||!Number.isInteger(g.width)||!Number.isInteger(g.height)||g.width<=0||g.height<=0||g.width*g.height>16000000||g.gsd<=0||g.min_coverage<=0||g.min_coverage>1)throw Error("Lưới xử lý không hợp lệ");
  return g;
 }
-export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPreview,onDraftDirty,onDraftLifecycle}:{handle:string;onDraftDirty?:(value:boolean)=>void;onDraftLifecycle?:(api:StudioDocumentLifecycle|null)=>void;hasDataset:boolean;blocked:boolean;onBusy:(v:boolean)=>void;onPreview:(r:PhotoRenderReceipt)=>void}){
+/** What the Flycam step bar shows, from the pipeline's real receipts and host capabilities. */
+export type PhotoStepState={sparse:boolean|null;dense:boolean|null;denseReason?:string|null;aligned:number;located:number;products:number;stage:string};
+export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPreview,onDraftDirty,onDraftLifecycle,onSteps}:{onSteps?:(s:PhotoStepState)=>void;handle:string;onDraftDirty?:(value:boolean)=>void;onDraftLifecycle?:(api:StudioDocumentLifecycle|null)=>void;hasDataset:boolean;blocked:boolean;onBusy:(v:boolean)=>void;onPreview:(r:PhotoRenderReceipt)=>void}){
  const [cancelling,setCancelling]=useState(false);
  const [quality,setQuality]=useState<PhotoQuality>("quick");
  const [quickGsd,setQuickGsd]=useState("0.05");
@@ -146,8 +148,9 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  const matchingRuns=runs.filter(r=>r.sparse_id===currentSparse?.job_id&&r.model_sha256===currentSparse.model_sha256);
  const denseRun=matchingRuns.find(r=>r.job_id===denseSource);
  const currentProduct=products.find(r=>r.job_id===productId);
+ useEffect(()=>{onSteps?.({sparse:caps?!!caps.photo_sparse:null,dense:caps?!!caps.photo_dense:null,denseReason:caps?.photo_dense_reason,aligned:sparse.length,located:alignments.length,products:products.length,stage})},[onSteps,caps,sparse.length,alignments.length,products.length,stage]);
  return <div className="studio-photo-steps">
- <section id={stagePrefix+"-align"} className="studio-photo-align">
+ <section id={stagePrefix+"-align"} data-photo-step="align" className="studio-photo-align">
  <h3>2. Căn chỉnh ảnh (Align Photos)</h3>
  {caps?.photo_sparse&&caps.photo_sparse_import&&<p className="studio-photo-muted">Windows · COLMAP CPU · Đọc ảnh chỉ đọc, không nhân bản JPEG · Không yêu cầu NVIDIA CUDA.</p>}
  {caps?.photo_quality_presets&&<section className="studio-photo-quality"><label>Chất lượng căn chỉnh<select aria-label="Chất lượng căn chỉnh" value={quality} disabled={busy} onChange={e=>{setReadiness(null);setQuality(e.target.value as PhotoQuality);}}>{QUALITY_OPTIONS.map(p=><option key={p.id} value={p.id}>{p.label} — {p.side.toLocaleString("vi-VN")} px · {p.points.toLocaleString("vi-VN")} điểm/ảnh</option>)}</select></label><p className="studio-photo-muted">{selectedQuality.description}</p><p>Cạnh tối đa {selectedQuality.side.toLocaleString("vi-VN")} px · {selectedQuality.points.toLocaleString("vi-VN")} điểm/ảnh · RAM trống tối thiểu {selectedQuality.ram} GiB{currentReadiness?.threads?" · "+currentReadiness.threads+" luồng CPU":""}.</p><p className="studio-photo-muted">Tự chọn cặp ảnh lân cận theo GPS khi có đủ tọa độ; nếu thiếu GPS, dùng cách ghép đã chọn bên dưới. Tốc độ thực tế phụ thuộc bộ ảnh và phần cứng.</p></section>}
@@ -160,7 +163,7 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
   </>:<p role="status">{resourceError||"Đang đọc tài nguyên máy…"}</p>}
  </div>}
  <label><input type="checkbox" checked={ordered} disabled={busy} onChange={e=>setOrdered(e.target.checked)}/> Ảnh theo thứ tự chuyến bay</label>
- <div className="studio-photo-primary"><Button disabled={busy||draftDirty||!canAlign} onClick={()=>void run("Căn chỉnh ảnh",async id=>{const r=await desktop.photoSparse(handle,id,ordered,caps?.photo_quality_presets?quality:undefined);if(alive.current){setSparseId(r.job_id);setNotice("Đã căn chỉnh "+r.registered+"/"+r.total+" ảnh. Tiếp tục kiểm tra GCP.");}},id=>desktop.photoSparseStatus(handle,id))}>Bắt đầu căn chỉnh ảnh</Button></div>
+ <div className="studio-photo-primary"><Button variant={sparse.length?"default":"primary"} disabled={busy||draftDirty||!canAlign} onClick={()=>void run("Căn chỉnh ảnh",async id=>{const r=await desktop.photoSparse(handle,id,ordered,caps?.photo_quality_presets?quality:undefined);if(alive.current){setSparseId(r.job_id);setNotice("Đã căn chỉnh "+r.registered+"/"+r.total+" ảnh. Tiếp tục kiểm tra GCP.");}},id=>desktop.photoSparseStatus(handle,id))}>Bắt đầu căn chỉnh ảnh</Button></div>
  {!busy&&alignReason&&<p role="status" className="studio-photo-blocker">{alignReason}</p>}
  {!busy&&!alignReason&&canAlign&&<p role="status" className="studio-photo-success">Đủ điều kiện khởi chạy. Bấm bắt đầu căn chỉnh ảnh.</p>}
  {stage&&<div role="status" className="studio-photo-progress">
@@ -176,8 +179,7 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  </div>}
  {sparse.length>0&&<label>Mô hình thưa <select value={sparseId} disabled={busy||draftDirty} onChange={e=>setSparseId(e.target.value)}>{sparse.map((r,i)=><option key={r.job_id} value={r.job_id}>Mô hình {i+1} · {r.registered}/{r.total} ảnh</option>)}</select></label>}
  </section>
- <nav className="studio-photo-ribbon" aria-label="Đi tới bước xử lý"><button onClick={()=>document.getElementById(stagePrefix+"-gcp")?.scrollIntoView({block:"nearest"})}>3. Điểm khống chế</button><button onClick={()=>document.getElementById(stagePrefix+"-dense")?.scrollIntoView({block:"nearest"})}>4. Bề mặt</button><button onClick={()=>document.getElementById(stagePrefix+"-products")?.scrollIntoView({block:"nearest"})}>5. Sản phẩm</button></nav>
- <section id={stagePrefix+"-gcp"}><h3>3. Định vị và tạo bình đồ nhanh</h3>
+ <section id={stagePrefix+"-gcp"} data-photo-step="locate"><h3>3. Định vị và tạo bình đồ nhanh</h3>
  {caps?.photo_quick_ortho&&<div className="studio-photo-quick"><strong>Orthomosaic (CPU)</strong><p>Chất lượng xuất độc lập với chất lượng căn chỉnh. Dùng lại camera đã căn chỉnh, định vị GPS/UTM và DEM thưa. Ảnh gốc được đọc từng ảnh, chiếu theo thông số ống kính; không chạy lại COLMAP và không phóng to TIFF xem nhanh.</p><label>Chất lượng bình đồ<select aria-label="Chất lượng bình đồ" value={quickGsd} disabled={busy} onChange={e=>setQuickGsd(e.target.value)}><option value="0">Xem nhanh — từ ảnh căn chỉnh, ≥25 cm/px</option><option value="0.10">Trung bình — từ ảnh gốc, ≥10 cm/px</option><option value="0.05">Cao — từ ảnh gốc, ≥5 cm/px (khuyên dùng)</option><option value="0.03">Rất cao — từ ảnh gốc, ≥3 cm/px</option></select></label>
  <p className="studio-photo-muted">{quickGsd==="0"?"Dùng ảnh đã khử méo độ phân giải thấp.":"Đọc ảnh gốc với mô hình ống kính; giải mã ở độ phân giải đủ cho GSD. Tối đa 16 triệu pixel, GSD tự tăng nếu vùng rộng hoặc ảnh không đủ chi tiết. Cần RAM trống "+(quickGsd==="0.03"?"1,5":"1")+" GiB."} Đây vẫn là bình đồ từ DEM thưa, chưa được kiểm tra độc lập bằng GCP.</p>
  <div className="studio-photo-primary"><Button disabled={busy||!currentSparse||draftDirty} onClick={()=>void run(QUICK_STAGE,async id=>{const r=await desktop.photoQuickOrtho(handle,id,currentSparse!.job_id,Number(quickGsd),quickGsd!=="0");if(alive.current){onPreview(r);setNotice("Đã tạo bình đồ "+(r.quick?.source_mode==="original_calibrated"?"từ ảnh gốc":"xem nhanh")+" · "+(r.quick?.gsd??0).toFixed(3)+" m/px · EPSG:"+r.result.epsg+". Xem trên bản đồ hoặc xuất GeoTIFF ở mục kết quả.");}},id=>desktop.photoQuickStatus(handle,id))}>Tạo bình đồ từ GPS</Button></div>
@@ -193,7 +195,7 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  {currentSparse&&<PhotoProcessingReport key={currentSparse.job_id} handle={handle} sparse={currentSparse} alignment={currentAlignment} busy={busy} run={run}
   product={currentProduct}/>}
  </details></section>
- <section id={stagePrefix+"-dense"}><h3>4. Đám mây điểm, DSM và bình đồ ảnh</h3><p>Linux với CUDA provider được cấu hình và xác nhận. Nhập lưới theo CRS của nguồn tham chiếu đã chọn.</p>{!caps?.photo_dense&&<p>{caps?.photo_dense_reason?"GPU dense chưa khả dụng: "+explain(caps.photo_dense_reason):"GPU dense chưa khả dụng trên host này."}</p>}
+ <section id={stagePrefix+"-dense"} data-photo-step="surface"><h3>4. Đám mây điểm, DSM và bình đồ ảnh</h3><p>Linux với CUDA provider được cấu hình và xác nhận. Nhập lưới theo CRS của nguồn tham chiếu đã chọn.</p>{!caps?.photo_dense&&<p>{caps?.photo_dense_reason?"GPU dense chưa khả dụng: "+explain(caps.photo_dense_reason):"GPU dense chưa khả dụng trên host này."}</p>}
  <div className="studio-photo-grid">{(["origin_x","origin_y","gsd","width","height","min_coverage"] as const).map(k=><label key={k}>{{origin_x:"Gốc X",origin_y:"Gốc Y",gsd:"GSD (m)",width:"Rộng (px)",height:"Cao (px)",min_coverage:"Độ phủ tối thiểu"}[k]}<input type="number" step="any" value={grid[k]} disabled={busy} onChange={e=>setGrid(v=>({...v,[k]:e.target.value}))}/></label>)}</div>
  {matchingRuns.length>0&&<label>Nguồn tham chiếu <select value={denseRun?.job_id??""} disabled={busy} onChange={e=>setDenseSource(e.target.value)}>
   <option value="" disabled={!currentAlignment}>{currentAlignment?"Căn chỉnh GCP đang chọn · EPSG:"+currentAlignment.epsg:"Căn chỉnh GCP (chưa có)"}</option>
@@ -201,7 +203,7 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  </select></label>}
  <Button disabled={busy||!(denseRun||currentAlignment)||!caps?.photo_dense} onClick={()=>void run(DENSE_STAGE,async id=>{const r=await desktop.photoDense(handle,id,denseRun?null:currentAlignment!.job_id,denseRun?.job_id??null,parseGrid(grid));if(alive.current){setProductId(r.job_id);onPreview(r)}},id=>desktop.photoDenseStatus(handle,id))}>Tạo sản phẩm</Button>
  </section>
- <section id={stagePrefix+"-products"}><h3>5. Xem và xuất sản phẩm</h3><label>Sản phẩm <select value={productId} onChange={e=>{setProductId(e.target.value);setView("none")}} disabled={busy}>{products.map((r,i)=><option key={r.job_id} value={r.job_id}>Sản phẩm {i+1} · EPSG:{r.epsg} · {r.points.toLocaleString("vi-VN")} điểm{r.optimized_id?" · Tối ưu camera":""}</option>)}</select></label>
+ <section id={stagePrefix+"-products"} data-photo-step="products"><h3>5. Xem và xuất sản phẩm</h3><label>Sản phẩm <select value={productId} onChange={e=>{setProductId(e.target.value);setView("none")}} disabled={busy}>{products.map((r,i)=><option key={r.job_id} value={r.job_id}>Sản phẩm {i+1} · EPSG:{r.epsg} · {r.points.toLocaleString("vi-VN")} điểm{r.optimized_id?" · Tối ưu camera":""}</option>)}</select></label>
  {currentProduct&&<p>Tham chiếu: {productSource(currentProduct)}</p>}
  <Button disabled={!productId} aria-pressed={view==="cloud"} onClick={()=>{setView("cloud");viewer.current?.showModal()}}>Đám mây điểm</Button><Button disabled={!productId} aria-pressed={view==="terrain"} onClick={()=>{setView("terrain");viewer.current?.showModal()}}>Địa hình 3D</Button>
  <dialog ref={viewer} className="studio-survey-dialog studio-product-dialog" aria-label="Xem sản phẩm Flycam" onClose={()=>setView("none")}>

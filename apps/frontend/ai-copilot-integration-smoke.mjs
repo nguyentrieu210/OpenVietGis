@@ -57,9 +57,10 @@ try{
  });
  await page.route("https://tile.openstreetmap.org/**",r=>r.fulfill({status:200,contentType:"image/png",body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGPYce0sEDFAKABBrglttPhhlgAAAABJRU5ErkJggg==","base64")}));
  await page.route("https://mt0.google.com/**",r=>r.fulfill({status:200,contentType:"image/png",headers:{"access-control-allow-origin":origin},body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGPYce0sEDFAKABBrglttPhhlgAAAABJRU5ErkJggg==","base64")}));
- const open=async()=>{await page.goto(url,{waitUntil:"domcontentloaded"});await page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(page.getByRole("group",{name:"Không gian làm việc"})).waitFor({timeout:25000})};
+ const open=async()=>{await page.goto(url,{waitUntil:"domcontentloaded"});await page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(page.getByRole("group",{name:"Không gian làm việc"})).first().waitFor({timeout:25000})};
  const docked=new URL(url).searchParams.get("dockview")!=="0";
- const button=page.getByRole("button",{name:"AI Copilot",exact:true});
+ // Wave 20: AI Copilot opens from the rail's system utilities, not the project header.
+ const button=page.getByRole("group",{name:"Tiện ích toàn hệ thống"}).getByRole("button",{name:"AI",exact:true});
  const connect=page.getByRole("button",{name:"Kết nối AI",exact:true});
  const unavailableMetadata=page.waitForResponse(response=>
   new URL(response.url()).pathname==="/.well-known/oauth-protected-resource/mcp"&&response.status()===404,
@@ -79,7 +80,13 @@ try{
  assert.equal(await connect.count(),0);
  if(!docked)assert.equal(await button.count(),0);
  assert.equal(sessionCalls,0);
- available=true;restricted=true;await open();await page.waitForTimeout(1800);assert.equal(metadataChecks,1);assert.equal(await button.count(),0);
+ available=true;restricted=true;await open();await page.waitForTimeout(1800);assert.equal(metadataChecks,1);
+ // A restricted project keeps the rail entry visible but disabled; the Copilot never mounts or probes MCP.
+ assert.equal(await button.isDisabled(),true);
+ // Keyboard users reach the reason: the entry stays focusable and described, and Enter is ignored.
+ await button.focus();assert.equal(await button.evaluate(b=>b===document.activeElement),true);
+ assert.match(await button.evaluate(b=>document.getElementById(b.getAttribute("aria-describedby")??"")?.textContent??""),/\S/);
+ await page.keyboard.press("Enter");await page.waitForTimeout(300);assert.equal(await page.locator(".ovg-ai-dock-host").count(),0);
  restricted=false;await open();await button.waitFor({timeout:25000});
  const minimizeChat=page.getByRole("button",{name:"Thu nhỏ chat",exact:true});
  if(await minimizeChat.isVisible())await minimizeChat.click();

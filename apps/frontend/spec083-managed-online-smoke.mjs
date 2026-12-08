@@ -61,6 +61,8 @@ async function withStudio(check){
   await expect.poll(async()=>{if(app.exitCode!==null)return false;connection=await attachCDP(folder,u=>/^(https?:\/\/tauri\.localhost|tauri:\/\/localhost)/.test(u));return !!connection},{timeout:40000}).toBe(true);
   const {page}=connection;await connection.browser.contexts()[0].setOffline(true); // only renderer; native HTTPS remains independent
   page.on("dialog",d=>void d.accept().catch(()=>{}));
+  // Managed confirmations use the in-app dialog (ui-dialog); accept each one, as the native handler above does.
+  await page.addLocatorHandler(page.getByRole("dialog",{name:"Xác nhận",exact:true}),d=>d.getByRole("button",{name:"Đồng ý",exact:true}).click());
   await page.locator(".studio-home").waitFor({timeout:20000});
   await page.getByRole('textbox',{name:'Dòng lệnh GIS'}).focus();
   const input=page.getByRole("textbox",{name:"Dòng lệnh GIS"});await input.fill("HELP.DIAGNOSTICS");

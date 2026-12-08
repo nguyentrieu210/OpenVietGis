@@ -145,6 +145,12 @@ try{
   await expect(layerFilter).toBeFocused();
   await expect(second).toBeVisible();
  }
+ if(!sessionScopeOnly){
+  // Redo once reused the Reload glyph; identical icons make different commands indistinguishable.
+  const sharedGlyphs=await page.evaluate(()=>{const by=new Map();for(const b of document.querySelectorAll(".qgis-toolrow .qgis-icon-button")){const svg=b.querySelector("svg")?.innerHTML??"";by.set(svg,[...(by.get(svg)??[]),b.getAttribute("aria-label")])}return [...by.values()].filter(v=>v.length>1)});
+  assert.deepEqual(sharedGlyphs,[],"each toolbar command needs its own glyph");
+  console.log("PASS toolbar commands have distinct glyphs");
+ }
  async function focusCommandLine(){
   const canvas=page.locator(".qgis-map-region canvas.maplibregl-canvas").first();
   await canvas.focus();
@@ -166,7 +172,7 @@ try{
  await page.locator('[data-layer-id="layer2"]').waitFor();
  await page.waitForTimeout(800);
  if(!await table.isVisible()){await focusCommandLine();await command.fill("ATTR");await command.press("Enter");await table.waitFor();}
- await table.getByLabel("Layer bảng thuộc tính").selectOption("layer2");
+ await table.getByLabel("Lớp của bảng thuộc tính").selectOption("layer2");
  const remoteRow=table.locator("tbody tr").first();await remoteRow.waitFor();
  assert.equal(await remoteRow.getByRole("checkbox").isEnabled(),false);
  await remoteRow.click();await page.waitForFunction(()=>!document.querySelector("section.qgis-table tbody input")?.disabled);
@@ -180,7 +186,7 @@ try{
  await focusCommandLine();await command.fill("TILES");await command.press("Enter");
  await page.locator(".qgis-footer-message").filter({hasText:"đã tải · Tiles"}).waitFor();
  await focusCommandLine();await command.fill("ATTR");await command.press("Enter");await table.waitFor();
- await table.getByLabel("Layer bảng thuộc tính").selectOption("layer2");
+ await table.getByLabel("Lớp của bảng thuộc tính").selectOption("layer2");
  await expect(remoteRow.getByRole("checkbox")).toBeChecked();
  await table.getByRole("button",{name:"Đóng bảng thuộc tính",exact:true}).click();
  await focusCommandLine();await command.fill("TILES");await command.press("Enter");
@@ -232,7 +238,7 @@ try{
  }else if(process.env.OVG_PROVIDER_SELECTION_ONLY==="1"){
   await verifyTileSelection();
  }else if(catalogOnly){
-  const tree=page.getByRole("tree",{name:"Cây layer"});
+  const tree=page.getByRole("tree",{name:"Cây lớp"});
   assert.ok(await tree.getByRole("treeitem").count()<100);
   await first.press("End");
   const last=tree.getByRole("button",{name:"Survey layer 177",exact:true});
@@ -247,7 +253,7 @@ try{
   const command=page.getByRole("textbox",{name:"Dòng lệnh GIS"});
   await command.fill("ATTR");await command.press("Enter");
   const table=page.locator("section.qgis-table");
-  await table.getByLabel("Layer bảng thuộc tính").selectOption("layer1");
+  await table.getByLabel("Lớp của bảng thuộc tính").selectOption("layer1");
   await table.getByRole("textbox",{name:"Lọc bảng thuộc tính"}).fill(paired.properties.name);
   const row=table.locator("tbody tr").filter({has:page.getByRole("cell",{name:paired.id,exact:true})});
   await expect(row).toHaveCount(1);
@@ -329,7 +335,7 @@ try{
   if(!await table.isVisible()){
     await focusCommandLine();await command.fill("ATTR");await command.press("Enter");
   }
-  await table.getByLabel("Layer bảng thuộc tính").selectOption("layer1");
+  await table.getByLabel("Lớp của bảng thuộc tính").selectOption("layer1");
   await row.press("Enter");
   await expect(row).toHaveClass(/selected/);
   await expect(table.getByRole("button",{name:"Sửa thuộc tính",exact:true})).toBeDisabled();
@@ -550,8 +556,8 @@ try{
   const browserPanel=page.locator(".qgis-browser"),browserHandle=page.getByRole("separator",{name:"Chiều cao Trình duyệt"});
   const h0=(await browserPanel.boundingBox()).height;await drag(browserHandle,0,40);
   const h1=(await browserPanel.boundingBox()).height;assert.ok(h1>=h0+30,"browser height must grow");
-  await first.dblclick();const props=page.getByRole("dialog",{name:/Thuộc tính layer/});await props.waitFor();
-  const dialogH=page.getByRole("separator",{name:"Chiều cao cửa sổ thuộc tính"}),dialogW=page.getByRole("separator",{name:"Chiều rộng cửa sổ thuộc tính"});
+  await first.dblclick();const props=page.getByRole("dialog",{name:/Thuộc tính lớp/});await props.waitFor();
+  const dialogH=props.getByRole("separator",{name:"Chiều cao cửa sổ"}),dialogW=props.getByRole("separator",{name:"Chiều rộng cửa sổ"});
   const box0=await props.boundingBox();await drag(dialogW,-45,0);await drag(dialogH,0,-40);
   const box1=await props.boundingBox();assert.ok(box1.width<box0.width-40&&box1.height<box0.height-40,"dialog resize both axes");
   await props.getByRole("tab",{name:"Nhãn",exact:true}).click();
@@ -584,9 +590,9 @@ try{
   await quick.locator("select").selectOption({index:1});
   await quick.getByText("Nền nhãn",{exact:true}).click();
   await quick.getByRole("button",{name:"Thiết lập nhãn…"}).click();
-  const styling=page.getByRole("complementary",{name:"Layer Styling"});await styling.waitFor();
-  const sw0=(await styling.boundingBox()).width;await drag(styling.getByRole("separator",{name:"Chiều rộng Layer Styling"}),-45,0);assert.ok((await styling.boundingBox()).width>=sw0+35);
-  await styling.getByRole("button",{name:"Đóng Layer Styling"}).click();
+  const styling=page.getByRole("complementary",{name:"Bảng kiểu lớp"});await styling.waitFor();
+  const sw0=(await styling.boundingBox()).width;await drag(styling.getByRole("separator",{name:"Chiều rộng bảng kiểu lớp"}),-45,0);assert.ok((await styling.boundingBox()).width>=sw0+35);
+  await styling.getByRole("button",{name:"Đóng bảng kiểu lớp"}).click();
   await page.getByRole("button",{name:"Thứ tự vẽ",exact:true}).click();
   const order=page.locator(".ovg-render-order");await order.getByRole("button",{name:"Đưa lên Second layer",exact:true}).click();
   assert.ok((await order.locator("div").first().innerText()).includes("Second layer"));
@@ -608,7 +614,7 @@ try{
   assert.deepEqual(errors,[]);
   console.log("PASS SPEC 070: compact batch, lock states, label editor, dock and modal resizing, render order, basemap collapse, filters and persistence");
  }else if(process.env.OVG_COLUMNS_ONLY==="1"){
-  const openTable=async()=>{await first.click();await focusCommandLine();const command=page.getByRole("textbox",{name:"Dòng lệnh GIS"});await command.fill("ATTR");await command.press("Enter");const t=page.locator("section.qgis-table");await t.waitFor();await t.getByLabel("Layer bảng thuộc tính").selectOption("layer1");await t.locator("tbody tr").first().waitFor();return t};
+  const openTable=async()=>{await first.click();await focusCommandLine();const command=page.getByRole("textbox",{name:"Dòng lệnh GIS"});await command.fill("ATTR");await command.press("Enter");const t=page.locator("section.qgis-table");await t.waitFor();await t.getByLabel("Lớp của bảng thuộc tính").selectOption("layer1");await t.locator("tbody tr").first().waitFor();return t};
   const table=await openTable();await table.getByRole("button",{name:"Cột",exact:true}).click();
   const width=table.getByLabel("Độ rộng cột height_m");await width.fill("240");await width.press("Enter");
   assert.equal(await table.getByRole("columnheader",{name:"height_m",exact:true}).evaluate(e=>e.style.width),"240px");
@@ -668,15 +674,22 @@ try{
   const compactHeader=page.locator('.ovg-project-header[data-header-layout="compact"]');
   await expect(compactHeader).toBeVisible();
   const headerSearch=compactHeader.getByRole("button",{name:"Tìm công cụ",exact:true});
-  const headerActions=["Kết nối phần mềm","Công việc","Nhắc việc","Chat","AI Copilot","Browser / Layers","Bảng","Toolbox","Tập trung bản đồ","Chợ ứng dụng"];
+  const headerActions=["Kết nối phần mềm","Công việc","Nhắc việc","Chat","Chợ ứng dụng"];
   for(const name of headerActions)await expect(compactHeader.getByRole("button",{name,exact:true})).toBeVisible();
+  // Wave 20: AI Copilot is a rail system utility, never a second header entry.
+  await expect(compactHeader.getByRole("button",{name:/^AI( Copilot)?$/})).toHaveCount(0);
+  await expect(page.getByRole("group",{name:"Tiện ích toàn hệ thống"}).getByRole("button",{name:"AI",exact:true})).toBeVisible();
+  // Wave 20: no dock toggles in the global header; they are registered toolbar commands, view chrome is one menu.
+  for(const name of ["Trình duyệt / Lớp","Bảng","Hộp công cụ","Tập trung bản đồ"])await expect(compactHeader.getByRole("button",{name,exact:true})).toHaveCount(0);
+  for(const name of ["Lớp & dữ liệu","Bảng thuộc tính (F6)"])await expect(page.getByRole("button",{name,exact:true})).toBeVisible();
+  await expect(compactHeader.locator(".ovg-view-menu>summary")).toBeVisible();
   await expect(headerSearch).toBeVisible();
   const headerGeometry=async()=>compactHeader.evaluate(el=>{const rect=el.getBoundingClientRect(),top=el.querySelector('#ovg-workspace-topbar'),picker=el.querySelector('.ovg-workspace-picker'),search=el.querySelector('.ovg-workbench-search-button');const nodes=[...top.querySelectorAll('.ovg-header-icon-action')].filter(n=>n.getClientRects().length);return {height:rect.height,width:rect.width,pickerY:picker.getBoundingClientRect().y,searchY:search.getBoundingClientRect().y,overflow:nodes.filter(n=>{const r=n.getBoundingClientRect();return r.left<rect.left-1||r.right>rect.right+1}).length,rows:[...new Set(nodes.map(n=>Math.round(n.getBoundingClientRect().y)))],topWidth:top.getBoundingClientRect().width};});
   const headerDesktop=await headerGeometry();console.log("COMPACT_HEADER",JSON.stringify(headerDesktop));
   assert.equal(headerDesktop.overflow,0);assert.ok(Math.abs(headerDesktop.pickerY-headerDesktop.searchY)<12,"desktop header should use one row");
   assert.ok(headerDesktop.height<=48,"desktop header must leave space for map");
   if(process.env.OVG_COMPACT_HEADER_SCREENSHOT)await compactHeader.screenshot({path:process.env.OVG_COMPACT_HEADER_SCREENSHOT,type:"jpeg",quality:84});
-  const attrs=compactHeader.getByRole("button",{name:"Bảng",exact:true});
+  const attrs=page.getByRole("button",{name:"Bảng thuộc tính (F6)",exact:true});
   const beforeTable=await attrs.getAttribute("aria-pressed");await attrs.click();await expect(attrs).toHaveAttribute("aria-pressed",beforeTable==="true"?"false":"true");await attrs.click();await expect(attrs).toHaveAttribute("aria-pressed",beforeTable);
   console.log("PASS compact header controls and one-row desktop layout");
   // Workbench chrome must resolve the same semantic tokens across every
@@ -790,8 +803,8 @@ try{
   await page.locator(".core-sketch").waitFor();
   await page.keyboard.press("Escape");await page.locator(".core-sketch").waitFor({state:"detached"});
   await focusCommandLine();await command.fill("NEWLAYER");await command.press("Enter");
-  const createLayer=page.getByRole("dialog",{name:"Tạo layer rỗng",exact:true});await createLayer.waitFor();
-  await createLayer.getByLabel("Tên layer").fill("Không lưu");await page.keyboard.press("Escape");
+  const createLayer=page.getByRole("dialog",{name:"Tạo lớp rỗng",exact:true});await createLayer.waitFor();
+  await createLayer.getByLabel("Tên lớp").fill("Không lưu");await page.keyboard.press("Escape");
   await createLayer.waitFor({state:"detached"});
   console.log("PASS old measurement command with arguments and layer creation form");
 
@@ -814,14 +827,14 @@ try{
   await status.focus();await status.press("Enter");
   const perf=page.getByRole("dialog",{name:"Hiệu năng GIS · phiên hiện tại"});await perf.waitFor();
   await page.waitForFunction(()=>document.activeElement?.closest('[aria-label="Hiệu năng GIS · phiên hiện tại"]')!==null);
+  // GIS performance is a modeless diagnostics window (surface contract, Wave 10): it takes focus when it
+  // opens but does not trap it, so the menu and map stay reachable; Escape from inside closes it.
+  assert.equal(await perf.getAttribute("aria-modal"),"false");
   await menuTrigger.evaluate(e=>e.focus());
-  assert.ok(await perf.evaluate(e=>e.contains(document.activeElement)));
+  assert.ok(await menuTrigger.evaluate(e=>document.activeElement===e),"a modeless window must not pull focus back");
   const tabbable=perf.locator('button:not([disabled]):visible,a[href]:visible,input:not([disabled]):not([type=hidden]):visible,select:not([disabled]):visible,textarea:not([disabled]):visible,[tabindex]:not([tabindex="-1"]):visible');
-  const firstControl=tabbable.first(),lastControl=tabbable.last();
-  assert.ok(await firstControl.count()>0);assert.ok(await lastControl.count()>0);
-  await firstControl.focus();await page.keyboard.press("Shift+Tab");assert.ok(await lastControl.evaluate(e=>document.activeElement===e));
-  await page.keyboard.press("Tab");assert.ok(await firstControl.evaluate(e=>document.activeElement===e));
-  await page.keyboard.press("Escape");await perf.waitFor({state:"detached"});
+  const firstControl=tabbable.first();assert.ok(await firstControl.count()>0);
+  await firstControl.focus();await page.keyboard.press("Escape");await perf.waitFor({state:"detached"});
   await page.waitForFunction(()=>document.activeElement?.getAttribute("aria-label")==="Xem hiệu năng GIS");
   const sizes=[];
   for(const width of [1280,1440,1920,768,390,1280]){
@@ -852,7 +865,7 @@ try{
   await topo.getByText("Chưa thể kết luận sạch lỗi").waitFor();
   await topo.getByText(/0\/1 đối tượng có hình học đã quét · 1 bỏ qua/).waitFor();
   await topo.getByRole("button",{name:"Đóng công cụ",exact:true}).click();
-  const props=page.getByRole("dialog",{name:/Thuộc tính layer/});
+  const props=page.getByRole("dialog",{name:/Thuộc tính lớp/});
   async function editRules(){
    await invoke("LAYER");await props.waitFor();
    await props.getByRole("tab",{name:"Ký hiệu",exact:true}).click();
@@ -907,7 +920,7 @@ try{
 
  await first.click();await first.press("ArrowDown");assert.equal(await second.evaluate(e=>e===document.activeElement),true);
  await second.press("Shift+ArrowUp");assert.equal(await page.locator('[data-layer-id][aria-selected="true"]').count(),2);
- await first.press("Shift+F10");const menu=page.getByRole("menu").filter({hasText:"Zoom tới layer"});await menu.waitFor();
+ await first.press("Shift+F10");const menu=page.getByRole("menu").filter({hasText:"Phóng tới lớp"});await menu.waitFor();
  assert.equal(await menu.getByRole("menuitem").first().evaluate(e=>e===document.activeElement),true);
  await page.keyboard.press("ArrowDown");assert.equal(await menu.getByRole("menuitem").nth(1).evaluate(e=>e===document.activeElement),true);
  await page.keyboard.press("Escape");await menu.waitFor({state:"detached"});assert.equal(await first.evaluate(e=>e===document.activeElement),true);
@@ -929,7 +942,7 @@ try{
  await locator.getByRole("button",{name:"Đóng",exact:true}).click();
  console.log("PASS synthetic Chromium: scoped layer locator and explicit XY validation");
  await focusCommandLine();await command.fill("LAYER");await command.press("Enter");
- const properties=page.getByRole("dialog",{name:/Thuộc tính layer/});await properties.waitFor();
+ const properties=page.getByRole("dialog",{name:/Thuộc tính lớp/});await properties.waitFor();
  await properties.getByRole("tab",{name:"Nhãn",exact:true}).click();
  await properties.getByLabel("Kiểu nhãn",{exact:true}).selectOption("expression");
  const expression=properties.getByLabel("Biểu thức nhãn",{exact:true});
@@ -940,7 +953,7 @@ try{
  console.log("PASS synthetic Chromium: expression validation and cancel");
  await focusCommandLine();await command.fill("ATTR");await command.press("Enter");
  const table=page.locator("section.qgis-table");await table.waitFor();
- await table.getByLabel("Layer bảng thuộc tính").selectOption("layer1");
+ await table.getByLabel("Lớp của bảng thuộc tính").selectOption("layer1");
  const dataRow=table.locator("tbody tr").first();await dataRow.click();
  assert.ok(await dataRow.getByRole("checkbox").isChecked());
  await dataRow.getByRole("checkbox").uncheck();assert.equal(await dataRow.evaluate(e=>e.classList.contains("selected")),false);
@@ -949,7 +962,7 @@ try{
  assert.equal(await table.getByRole("columnheader",{name:"height_m",exact:true}).count(),0);
  await table.getByRole("button",{name:"Đóng bảng thuộc tính",exact:true}).click();
  await focusCommandLine();await command.fill("ATTR");await command.press("Enter");await table.waitFor();
- await table.getByLabel("Layer bảng thuộc tính").selectOption("layer1");
+ await table.getByLabel("Lớp của bảng thuộc tính").selectOption("layer1");
  assert.equal(await table.getByRole("columnheader",{name:"height_m",exact:true}).count(),0);
  console.log("PASS synthetic Chromium: table selection and persisted column preference");
  await table.getByRole("button",{name:"Cột",exact:true}).click();
@@ -1076,7 +1089,8 @@ try{
  console.log("PASS synthetic Chromium: incomplete whole-layer CSV blocked, server GeoJSON checksum verified");
 
  await focusCommandLine();await command.fill("MODELER");await command.press("Enter");
- const modeler=page.getByRole("dialog",{name:"Processing Modeler"});await modeler.waitFor();
+ // The Dockview group region is named by the panel title and holds its tab; the content landmark has its own name.
+ const modeler=page.getByRole("region",{name:"Trình thiết kế mô hình",exact:true});await modeler.waitFor();
  await modeler.getByRole("button",{name:/Buffer · Vùng đệm/}).waitFor();
  assert.equal(await modeler.getByRole("button",{name:/Dissolve · Gộp vùng/}).count(),0);
  await modeler.getByRole("button",{name:/Buffer · Vùng đệm/}).click();

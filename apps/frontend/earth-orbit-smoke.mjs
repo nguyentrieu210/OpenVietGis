@@ -31,15 +31,14 @@ try{
   return route.fulfill({json:body});
  });
  await page.goto(process.env.OVG_TEST_URL||"http://127.0.0.1:4187/rewrite/?live=1",{waitUntil:"domcontentloaded"});
- const work=page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(page.getByRole("group",{name:"Không gian làm việc"})),modes=page.getByRole("group",{name:"Chế độ bản đồ"});
+ const work=page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(page.getByRole("group",{name:"Không gian làm việc"})).first(),modes=page.getByRole("group",{name:"Chế độ bản đồ"});
  await work.waitFor();await modes.waitFor();
  assert.equal(await work.getByRole("button",{name:/^(GIS|CAD)$/}).count(),2);
  assert.equal(await page.locator(".qgis-map-region .ovg-map-mode").count(),1);
  await page.locator("#ovg-3d-height option").filter({hasText:"Buildings · height_m"}).waitFor({state:"attached"});
- const tableToggle=page.locator(".ovg-adaptive-panel-actions").getByRole("button",{name:"Bảng",exact:true});
- await (await tableToggle.isVisible()?tableToggle:page.getByRole("button",{name:"Bảng thuộc tính",exact:true})).click();
+ await page.getByRole("button",{name:"Bảng thuộc tính (F6)",exact:true}).click();
  await page.locator(".live-table-row").first().click();
- const tree=page.getByLabel("Cây layer",{exact:true});await tree.waitFor();
+ const tree=page.getByLabel("Cây lớp",{exact:true});await tree.waitFor();
  await modes.getByRole("button",{name:"Địa cầu",exact:true}).click();
  const globe=page.locator(".qgis-map-region [data-ovg3d-engine=cesium]");await globe.waitFor();
  const sceneMode=await page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).isVisible()?"3D":"GIS";

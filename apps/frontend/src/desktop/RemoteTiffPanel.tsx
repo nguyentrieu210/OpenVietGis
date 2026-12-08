@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {remoteTiff,type RemoteTiffInfo} from "../platform/desktop";
+import {uiConfirm} from "../ui-dialog";
 export default function RemoteTiffPanel({handle}:{handle:string}){
  const [enabled,setEnabled]=useState(false),[url,setUrl]=useState(""),[source,setSource]=useState<{url:string;meta:RemoteTiffInfo}>(),[level,setLevel]=useState(0),[col,setCol]=useState("0"),[row,setRow]=useState("0"),[busy,setBusy]=useState(false),[message,setMessage]=useState(""),[image,setImage]=useState("");
  const current=useRef<string|null>(null),alive=useRef(true);
@@ -11,7 +12,7 @@ export default function RemoteTiffPanel({handle}:{handle:string}){
   finally{current.current=null;if(alive.current)setBusy(false)}
  };
  const inspect=()=>run(async(id)=>{
-  if(!window.confirm("Kết nối HTTPS trực tiếp tới nguồn công khai này? Không gửi dữ liệu dự án."))return;
+  if(!(await uiConfirm("Kết nối HTTPS trực tiếp tới nguồn công khai này? Không gửi dữ liệu dự án.")))return;
   setSource(undefined);setImage("");
   const input=url.trim();const meta=await remoteTiff.inspect(handle,input,id);
   if(alive.current){setSource({url:input,meta});setLevel(0);setCol("0");setRow("0");setMessage("Nguồn đã được kiểm tra.")}

@@ -67,7 +67,8 @@ try{
 
  page.on("dialog",d=>d.accept());
  await command("MODELER");
- const model=page.getByRole("dialog",{name:"Processing Modeler",exact:true});
+ // The Dockview group region is named by the panel title and holds its tab; the content landmark has its own name.
+ const model=page.getByRole("region",{name:"Trình thiết kế mô hình",exact:true});
  await model.waitFor();
  await model.getByRole("button",{name:/Buffer · Vùng đệm/}).click();
  await model.getByRole("button",{name:/Dissolve · Gộp vùng/}).click();

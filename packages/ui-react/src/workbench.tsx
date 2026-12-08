@@ -6,12 +6,14 @@ import {Button} from './arco';
 import {Select} from './primitives';
 import {WorkbenchPanelBoundary} from './panel-boundary';
 import {Popover} from './overlays';
+import {areaWorkspace} from './workbench/project-panels';
 registerModules([EdgeGroupModule]);
 import {createPortal} from 'react-dom';
 import type {KeyboardEvent as ReactKeyboardEvent} from 'react';
 
 type PanelPlacement='left'|'right'|'above'|'below'|'within';
-export type PanelSpec={id:string;title:string;render:FunctionComponent<IDockviewPanelProps>;persistent?:boolean;placement?:PanelPlacement;fallbackPlacement?:PanelPlacement;resizeHeight?:boolean;referencePanel?:string;dockGroup?:string;outerDock?:'left'|'right';initialWidth?:number;initialHeight?:number;readOnlyPopout?:boolean;document?:boolean;hideHeaderWhenAlone?:boolean;onRequestClose?:()=>void;closeDisabled?:boolean};
+export type PanelActivation={id:string;openIfMissing?:boolean;maximize?:boolean};
+export type PanelSpec={id:string;title:string;layoutRole?:string;render:FunctionComponent<IDockviewPanelProps>;persistent?:boolean;placement?:PanelPlacement;fallbackPlacement?:PanelPlacement;resizeHeight?:boolean;referencePanel?:string;dockGroup?:string;outerDock?:'left'|'right';initialWidth?:number;initialHeight?:number;readOnlyPopout?:boolean;document?:boolean;hideHeaderWhenAlone?:boolean;onRequestClose?:()=>void;closeDisabled?:boolean};
 const workbenchTheme={name:'ovg',className:'dockview-theme-ovg'};
 const RegistryContext=createContext<ReadonlyMap<string,PanelSpec>>(new Map());
 type WorkbenchLocale='en'|'vi';
@@ -103,7 +105,7 @@ export function readLayout(storage:StorageLike,key:string,specs:readonly PanelSp
 // A saved presentation can predate open documents and editors. Dockview only
 // reuses panels listed in the incoming layout. Add current views as inactive
 // tabs before restoring, so its normal restore never disposes a live renderer.
-export function restoreVisibleLayout(api:DockviewApi,saved:SerializedDockview,visible:readonly string[]){
+export function restoreVisibleLayout(api:DockviewApi,saved:SerializedDockview,visible:readonly string[],specs?:readonly PanelSpec[]){
  const current=api.toJSON();
  const missing=visible.filter(id=>current.panels[id]&&!saved.panels[id]);
  if(!missing.length){api.fromJSON(saved,{reuseExistingPanels:true});return}
@@ -119,6 +121,18 @@ export function restoreVisibleLayout(api:DockviewApi,saved:SerializedDockview,vi
  if(!target)throw Error('Cannot locate the active map group');
  for(const id of missing){layout.panels[id]=current.panels[id]!;target.views.push(id)}
  api.fromJSON(layout,{reuseExistingPanels:true});
+ // Stage missing live views as tabs only during restore, then put them in their
+ // canonical dock. Their existing renderer survives the entire transaction.
+ if(specs){
+  const placed=new Set(Object.keys(saved.panels));
+  for(const spec of specs){
+   if(!missing.includes(spec.id))continue;
+   const panel=api.getPanel(spec.id);
+   if(panel)placeRegisteredPanel(api,panel,panelPosition(spec,id=>placed.has(id)&&!!api.getPanel(id),specs),spec);
+   placed.add(spec.id);
+  }
+ }
+
 }
 type DockGridNode=SerializedDockview['grid']['root'];
 type DockPanel=NonNullable<ReturnType<DockviewApi['getPanel']>>;
@@ -193,6 +207,61 @@ export function constrainWorkbench(api:DockviewApi,width:number,height:number,sp
  if(height<500&&map.group.height>0&&map.group.height<240&&bottom.length){const target=side[0]??map.group;for(const source of bottom.slice().reverse()){for(const panel of [...source.panels])panel.api.moveTo({group:target,position:'center'});normalized=true;if(map.group.height>=240)break}}
  if(normalized)map.api.setActive();
 }
+/** Below this body width a side dock cannot share the row with a usable map. */
+export const NARROW_WORKBENCH_WIDTH=600;
+type NarrowedDocks=Map<string,{side:'left'|'right';width:number;group:string}>;
+/** An expanded phone drawer: wide enough to read, leaving a strip of map to tap back to. */
+export const narrowDrawerWidth=(hostWidth:number)=>Math.max(160,Math.min(320,hostWidth-56));
+/** The layout a host may save. While a phone-width Workbench shows derived edge drawers,
+ * this is the wide layout it came from, so explicit saves never store the phone form. */
+const wideLayouts=new WeakMap<DockviewApi,SerializedDockview>();
+export const persistableLayout=(api:DockviewApi):SerializedDockview=>wideLayouts.get(api)??api.toJSON();
+/** Phone-width hosts: move side tool groups into collapsed edge strips (the same
+ * Dockview edge groups as "auto-hide") so the map keeps the row. Records the
+ * original side and width per panel so the wide layout can be restored.
+ * With `only`, moves just the groups holding those panels and opens their drawer. */
+export function collapseSideDocks(api:DockviewApi,specs:readonly PanelSpec[],narrowed:NarrowedDocks,drawer=320,only?:ReadonlySet<string>,wideWidth?:(panelId:string)=>number|undefined){
+ const map=api.getPanel('map');if(!map||map.api.isMaximized())return;
+ const pinned=new Set(specs.filter(s=>s.document||s.persistent).map(s=>s.id));
+ const m=map.group.element.getBoundingClientRect();
+ // Classify against the current geometry first; each move re-lays out the grid.
+ const moves=api.groups.flatMap(g=>{
+  if(g===map.group||g.api.location.type!=='grid'||!g.api.isVisible||g.panels.some(p=>pinned.has(p.id)))return [];
+  if(only&&!g.panels.some(p=>only.has(p.id)))return [];
+  const r=g.element.getBoundingClientRect();
+  const side=r.right<=m.left+1?'left' as const:r.left>=m.right-1?'right' as const:null;
+  const prior=g.panels.map(p=>wideWidth?.(p.id)).find(w=>w!==undefined&&w>0);
+  return side?[{g,side,width:prior??g.width}]:[];
+ });
+ for(const {g,side,width} of moves){
+  for(const p of g.panels)narrowed.set(p.id,{side,width,group:g.id});
+  api.revealEdgeGroupWithData(side,{groupId:g.id},{autoHide:false});
+  const edge=api.getEdgeGroup(side);if(!edge)continue;
+  // Size first: a collapsed edge keeps this as its expanded size.
+  edge.setSize({width:drawer});
+  if(only)edge.expand();else edge.collapse();
+ }
+}
+/** Undo collapseSideDocks. Panels the user re-docked or closed meanwhile are left alone.
+ * Each original group comes back as its own group (stacked on its side), not merged into tabs. */
+export function restoreSideDocks(api:DockviewApi,narrowed:NarrowedDocks){
+ type Group=NonNullable<ReturnType<DockviewApi['getPanel']>>['group'];
+ const map=api.getPanel('map');const targets=new Map<string,Group>(),sides=new Map<'left'|'right',Group>(),sizes:[Group,number][]=[];
+ for(const [id,{side,width,group}] of narrowed){
+  const p=api.getPanel(id);
+  if(!map||!p||p.group.api.location.type!=='edge')continue;
+  const target=targets.get(group);
+  if(target){p.api.moveTo({group:target,position:'center',skipSetActive:true});continue}
+  const column=sides.get(side);
+  p.api.moveTo(column?{group:column,position:'bottom',skipSetActive:true}:{group:map.group,position:side,skipSetActive:true});
+  targets.set(group,p.group);
+  if(!column){sides.set(side,p.group);if(width>0)sizes.push([p.group,width])}
+ }
+ // Inserting another column redistributes the earlier one. Restore widths after all columns exist.
+ const size=()=>{for(const [g,width] of sizes)if(api.getGroup(g.id)===g&&g.api.location.type==='grid')g.api.setSize({width})};
+ size();requestAnimationFrame(size);
+ narrowed.clear();
+}
 /** Preserve the user's outer column widths when a new absolute root group is
  * inserted. Dockview otherwise distributes space over all root siblings. The
  * center document, not Browser/Layers, supplies the space for the new dock. */
@@ -217,15 +286,32 @@ function panelSize(initialWidth?:number,initialHeight?:number){
   ...(initialHeight!==undefined?{initialHeight}:{})
  };
 }
+// Every panel creation path uses the same renderer, sizing and registration contract.
+function addRegisteredPanel(api:DockviewApi,spec:PanelSpec,position?:{referencePanel?:string;direction:PanelPlacement},initialWidth=spec.initialWidth,initialHeight=spec.initialHeight){
+ return api.addPanel({id:spec.id,component:spec.id,title:spec.title,renderer:'always',...(position?{position}:{}),...(position?.direction==='within'?{}:panelSize(initialWidth,initialHeight)),minimumWidth:120,minimumHeight:80});
+}
+// Reposition an already-mounted panel; never replace its renderer to change layout.
+function placeRegisteredPanel(api:DockviewApi,panel:DockPanel,pos:{referencePanel?:string;direction:PanelPlacement},spec:PanelSpec){
+ const positions={left:'left',right:'right',above:'top',below:'bottom',within:'center'} as const;
+ const reference=pos.referencePanel?api.getPanel(pos.referencePanel):undefined;
+ if(!pos.referencePanel&&(pos.direction==='left'||pos.direction==='right')){
+  const group=api.addGroup({direction:pos.direction});
+  panel.api.moveTo({group,position:'center',skipSetActive:true});
+ }else{
+  if(!reference||panel.id===reference.id)return;
+  if(pos.direction!=='within'||panel.group!==reference.group)panel.api.moveTo({group:reference.group,position:positions[pos.direction],skipSetActive:true});
+ }
+ if(pos.direction!=='within'&&(spec.initialWidth||spec.initialHeight))panel.group.api.setSize({...spec.initialWidth?{width:spec.initialWidth}:{},...spec.initialHeight?{height:spec.initialHeight}:{}});
+}
 export function initPreset(api:DockviewApi,specs:readonly PanelSpec[],preset:Preset,visiblePanels?:readonly string[]){
  api.clear();
- const add=(id:string,position?:{referencePanel?:string;direction:PanelPlacement},initialWidth?:number,initialHeight?:number)=>{const s=specs.find(x=>x.id===id);if(s)api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',...(position?{position}:{}),...(position?.direction==='within'?{}:panelSize(initialWidth,initialHeight)),minimumWidth:120,minimumHeight:80})};
+ const add=(id:string,position?:{referencePanel?:string;direction:PanelPlacement},initialWidth?:number,initialHeight?:number)=>{const s=specs.find(x=>x.id===id);if(s)addRegisteredPanel(api,s,position,initialWidth,initialHeight)};
  add('map');
  if(visiblePanels){for(const s of specs)if(s.id!=='map'&&visiblePanels.includes(s.id))add(s.id,panelPosition(s,id=>!!api.getPanel(id),specs),s.initialWidth,s.initialHeight)}
  else if(preset==='studio'){add('layers',{referencePanel:'map',direction:'left'},260);add('inspector',{referencePanel:'layers',direction:'within'},300);add('attributes',{referencePanel:'map',direction:'below'},undefined,220)}
  else {if(preset!=='map'){add('layers',{referencePanel:'map',direction:'left'},240);add('inspector',{referencePanel:'map',direction:'right'},260)}
  if(preset==='analysis')add('attributes',{referencePanel:'map',direction:'below'},undefined,220);}
- for(const s of specs)if(s.persistent&&!api.getPanel(s.id))add(s.id,{referencePanel:'map',direction:'within'});
+ for(const s of specs)if(s.persistent&&!api.getPanel(s.id))add(s.id,panelPosition(s,id=>!!api.getPanel(id),specs),s.initialWidth,s.initialHeight);
  api.getPanel('map')?.api.setActive();
 }
 export function resetPresetInPlace(api:DockviewApi,specs:readonly PanelSpec[],preset:Preset,visiblePanels?:readonly string[],fixed=false){
@@ -234,18 +320,18 @@ export function resetPresetInPlace(api:DockviewApi,specs:readonly PanelSpec[],pr
  else if(preset==='studio'){wanted.add('layers');wanted.add('inspector');wanted.add('attributes')}
  else if(preset!=='map'){wanted.add('layers');wanted.add('inspector');if(preset==='analysis')wanted.add('attributes')}
  for(const s of specs)if(s.persistent)wanted.add(s.id);
- const map=api.getPanel('map');if(!map)throw Error('Required map panel missing');if(map.api.isMaximized())map.api.exitMaximized();
+ const map=api.getPanel('map');if(!map)throw Error('Required map panel missing');if(api.hasMaximizedGroup())api.exitMaximizedGroup();
  // Close only optional presentation panels that are outside the target preset.
  for(const panel of [...api.panels]){const spec=specs.find(s=>s.id===panel.id);if(panel.id!=='map'&&!wanted.has(panel.id)&&!spec?.persistent)api.removePanel(panel)}
- const ensure=(id:string)=>{let panel=api.getPanel(id);const spec=specs.find(s=>s.id===id);if(!panel&&spec){api.addPanel({id:spec.id,component:spec.id,title:spec.title,renderer:'always',position:{referencePanel:spec.referencePanel&&api.getPanel(spec.referencePanel)?spec.referencePanel:'map',direction:spec.placement??'within'},...panelSize(spec.initialWidth,spec.initialHeight),minimumWidth:120,minimumHeight:80});panel=api.getPanel(id)}return panel};
+ const ensure=(id:string)=>{let panel=api.getPanel(id);const spec=specs.find(s=>s.id===id);if(!panel&&spec){addRegisteredPanel(api,spec,panelPosition(spec,id=>!!api.getPanel(id),specs));panel=api.getPanel(id)}return panel};
  const move=(id:string,reference:string|undefined,position:'left'|'right'|'top'|'bottom'|'center',width?:number,height?:number)=>{const panel=ensure(id);if(!panel)return;const ref=reference?api.getPanel(reference):undefined;if(!reference&&(position==='left'||position==='right')){const group=api.addGroup({direction:position});panel.api.moveTo({group,position:'center',skipSetActive:true});}else{if(!ref||panel.id===ref.id)return;panel.api.moveTo({group:ref.group,position,skipSetActive:true});}if(width||height)panel.group.api.setSize({...width?{width}:{},...height?{height}:{}})};
  if(visiblePanels){
   const placed=new Set(['map']);
-  const positions={left:'left',right:'right',above:'top',below:'bottom',within:'center'} as const;
   for(const spec of specs){
    if(spec.id==='map'||!wanted.has(spec.id))continue;
    const pos=panelPosition(spec,id=>fixed?placed.has(id):wanted.has(id),specs,id=>placed.has(id));
-   move(spec.id,pos.referencePanel,positions[pos.direction],pos.direction==='within'?undefined:spec.initialWidth,pos.direction==='within'?undefined:spec.initialHeight);
+   const panel=ensure(spec.id);
+   if(panel)placeRegisteredPanel(api,panel,pos,spec);
    placed.add(spec.id);
   }
  }
@@ -255,20 +341,38 @@ export function resetPresetInPlace(api:DockviewApi,specs:readonly PanelSpec[],pr
  map.api.setActive();
 }
 
-export function Workbench({scope,panels,preset='qgis',children,...options}:{scope:Scope;panels:readonly PanelSpec[];preset?:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;onSettledLayout?:(api:DockviewApi)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;fixedAxis?:'width'|'height';activatePanel?:{id:string};visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void;compact?:boolean;controlsHost?:HTMLElement|null;persistLayout?:boolean;fixedDockOrder?:boolean}){
- const key=layoutKey(scope),legacyKey=legacyLayoutKey(scope);
- // Changing the scoped presentation identity remounts the isolated engine; never share old layout.
- return <ScopedWorkbench key={key} storageKey={key} legacyStorageKey={legacyKey} panels={panels} preset={preset} {...options}>{children}</ScopedWorkbench>
+/** Restore a scoped presentation without changing the document/session identity.
+ * Saved layouts win; a missing or invalid preference falls back to the registered preset.
+ * The caller supplies only the panels its current host is allowed to retain. */
+export function applyWorkspaceLayout(api:DockviewApi,storage:StorageLike,key:string,specs:readonly PanelSpec[],preset:Preset,visible:readonly string[]){
+ const saved=readLayout(storage,key,specs);
+ if(saved)try{
+  restoreVisibleLayout(api,saved,visible,specs);
+  const allowed=new Set(visible);
+  for(const spec of specs)if(spec.persistent)allowed.add(spec.id);
+  for(const panel of [...api.panels])if(!allowed.has(panel.id))removeDockPanelStable(api,panel);
+  for(const spec of specs)if(allowed.has(spec.id)&&!api.getPanel(spec.id))addRegisteredPanel(api,spec,panelPosition(spec,id=>!!api.getPanel(id),specs));
+  return 'restored' as const;
+ }catch{/* recover presentation in place */}
+ resetPresetInPlace(api,specs,preset,visible);
+ api.fromJSON(api.toJSON(),{reuseExistingPanels:true});
+ return saved?'recovered' as const:'default' as const;
 }
-function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onReady,onPersistence,onSettledLayout,canReset,locked=false,managed=false,fixedAxis,activatePanel,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy,compact=false,controlsHost,persistLayout=true,fixedDockOrder=false}:{storageKey:string;legacyStorageKey:string;panels:readonly PanelSpec[];preset:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;onSettledLayout?:(api:DockviewApi)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;fixedAxis?:'width'|'height';activatePanel?:{id:string};visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void;compact?:boolean;controlsHost?:HTMLElement|null;persistLayout?:boolean;fixedDockOrder?:boolean}){
+export function Workbench({scope,panels,preset='qgis',children,layoutArea,...options}:{scope:Scope;panels:readonly PanelSpec[];layoutArea?:string;preset?:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;onSettledLayout?:(api:DockviewApi)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;fixedAxis?:'width'|'height';activatePanel?:PanelActivation;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void;compact?:boolean;controlsHost?:HTMLElement|null;persistLayout?:boolean;fixedDockOrder?:boolean}){
+ const key=layoutKey(scope),legacyKey=legacyLayoutKey(scope),layoutStorageKey=layoutKey({...scope,workspace:areaWorkspace(scope.workspace,layoutArea)});
+ // Changing the scoped presentation identity remounts the isolated engine; never share old layout.
+ return <ScopedWorkbench key={key} storageKey={key} legacyStorageKey={legacyKey} layoutStorageKey={layoutStorageKey} panels={panels} preset={preset} {...options}>{children}</ScopedWorkbench>
+}
+function ScopedWorkbench({storageKey,legacyStorageKey,layoutStorageKey,panels,preset,children,onReady,onPersistence,onSettledLayout,canReset,locked=false,managed=false,fixedAxis,activatePanel,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy,compact=false,controlsHost,persistLayout=true,fixedDockOrder=false}:{storageKey:string;legacyStorageKey:string;layoutStorageKey:string;panels:readonly PanelSpec[];preset:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;onSettledLayout?:(api:DockviewApi)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;fixedAxis?:'width'|'height';activatePanel?:PanelActivation;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void;compact?:boolean;controlsHost?:HTMLElement|null;persistLayout?:boolean;fixedDockOrder?:boolean}){
  validateRegistry(panels);
  const bodyRef=useRef<HTMLDivElement>(null);
+ const activeLayoutKey=useRef(layoutStorageKey);
  const sizing=useRef(false),dragging=useRef(false),dragAxis=useRef<'width'|'height'>('width');
  const [api,setApi]=useState<DockviewApi|null>(null),[selected,setSelected]=useState('map');const disposables=useRef<{dispose:()=>void}[]>([]),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
  const [windowBusy,setWindowBusy]=useState(false),[windowNotice,setWindowNotice]=useState('');
  const [userLocked,setUserLocked]=useState(()=>{try{const current=localStorage.getItem(storageKey+':locked'),legacy=current===null?localStorage.getItem(legacyStorageKey+':locked'):null;const value=current??legacy;if(current===null&&legacy!==null){localStorage.setItem(storageKey+':locked',legacy);localStorage.removeItem(legacyStorageKey+':locked')}return value==='1'}catch{return false}});
  const windowFlight=useRef(false);
- const live=useRef({panels,onReady,onPersistence,onWindowBusy,onSettledLayout});live.current={panels,onReady,onPersistence,onWindowBusy,onSettledLayout};
+ const live=useRef({panels,layoutStorageKey,onReady,onPersistence,onWindowBusy,onSettledLayout});live.current={panels,layoutStorageKey,onReady,onPersistence,onWindowBusy,onSettledLayout};
  const reportWindow=(busy:boolean)=>{windowFlight.current=busy;setWindowBusy(busy);live.current.onWindowBusy?.(busy)};
  const effectiveLock=locked||windowBusy||(!fixedAxis&&userLocked);
  const liveLock=useRef(effectiveLock);liveLock.current=effectiveLock;
@@ -292,10 +396,47 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  const registryIds=panels.map(s=>s.id).sort().join('|');
  const registry=useMemo(()=>Object.fromEntries(registryIds.split('|').map(id=>[id,RegisteredPanel])),[registryIds]);
  const specs=new Map(panels.map(s=>[s.id,s]));
- const persist=(a:DockviewApi)=>{if(windowFlight.current||a.getPopouts().length||hidden.current.size)return;live.current.onSettledLayout?.(a);if(!persistLayout||fixedState.current)return;try{const saved=saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
+ // A narrow-host layout is derived from the saved wide one; never persist it.
+ // `seen`: panels present while narrow; only panels not yet seen (newly opened tools) become drawers,
+ // so a user's own docking on a phone is never overridden and a closed-then-reopened tool is new again.
+ const narrowed=useRef<NarrowedDocks>(new Map()),narrowMode=useRef(false),seen=useRef(new Set<string>());
+ // A settled wide snapshot keeps pre-shrink widths even when Dockview has already laid out its host.
+ const lastWide=useRef<{layout:SerializedDockview;widths:Map<string,number>}|null>(null);
+ // A layout loaded from JSON or reset replaces the one the narrow state was derived from.
+ const forgetNarrow=(a:DockviewApi)=>{lastWide.current=null;narrowMode.current=false;narrowed.current.clear();seen.current.clear();wideLayouts.delete(a)};
+ const persist=(a:DockviewApi)=>{if(windowFlight.current||a.getPopouts().length||hidden.current.size||narrowMode.current||(bodyRef.current&&bodyRef.current.clientWidth<NARROW_WORKBENCH_WIDTH))return;live.current.onSettledLayout?.(a);if(!persistLayout||fixedState.current||a.hasMaximizedGroup()||activeLayoutKey.current!==live.current.layoutStorageKey)return;try{const saved=saveLayout(localStorage,activeLayoutKey.current,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
  // Constraints and persistence run after the gesture/host resize settles, never
  // while Dockview is applying a pointer delta. A constraint cannot schedule itself.
- const settle=(a:DockviewApi)=>{clearTimeout(timer.current);timer.current=setTimeout(()=>{const host=bodyRef.current;if(!host||dragging.current||sizing.current||!host.clientWidth||!host.clientHeight)return;sizing.current=true;try{constrainWorkbench(a,host.clientWidth,host.clientHeight,live.current.panels,!!fixedState.current||fixedDockOrder)}finally{sizing.current=false}persist(a)},180)};
+ const settle=(a:DockviewApi)=>{clearTimeout(timer.current);timer.current=setTimeout(()=>{const host=bodyRef.current;if(!host||dragging.current||sizing.current||!host.clientWidth||!host.clientHeight)return;sizing.current=true;try{
+  // Only on crossing the threshold, so a dock the user re-pins on a phone stays put.
+  // A lock blocks narrowing, never the way back to the user's wide layout.
+  if(!fixedState.current&&!fixedDockOrder){
+   const narrow=host.clientWidth<NARROW_WORKBENCH_WIDTH,drawer=narrowDrawerWidth(host.clientWidth),free=!liveLock.current;
+   if(narrow&&!wideLayouts.has(a))wideLayouts.set(a,lastWide.current?.layout??a.toJSON());
+   if(!narrow){
+    wideLayouts.delete(a);
+    if(narrowMode.current){
+     narrowMode.current=false;
+     seen.current.clear();
+     restoreSideDocks(a,narrowed.current);
+    }
+   }
+   else if(free&&!narrowMode.current){narrowMode.current=true;collapseSideDocks(a,live.current.panels,narrowed.current,drawer,undefined,id=>lastWide.current?.widths.get(id));seen.current=new Set(a.panels.map(p=>p.id))}
+   // A tool opened on a phone (added, or a hidden managed group shown) becomes an open drawer
+   // instead of squeezing the map.
+   else if(free){
+    const map=a.getPanel('map')?.group;
+    const opened=new Set(a.groups.filter(g=>g!==map&&g.api.location.type==='grid'&&g.api.isVisible).flatMap(g=>g.panels.map(p=>p.id)).filter(id=>!seen.current.has(id)));
+    if(opened.size)collapseSideDocks(a,live.current.panels,narrowed.current,drawer,opened);
+    for(const p of a.panels)seen.current.add(p.id);
+   }
+  }
+  constrainWorkbench(a,host.clientWidth,host.clientHeight,live.current.panels,!!fixedState.current||fixedDockOrder);
+  if(host.clientWidth>=NARROW_WORKBENCH_WIDTH&&!narrowMode.current&&!a.hasMaximizedGroup()&&!a.getPopouts().length&&!hidden.current.size){
+   const map=a.getPanel('map')?.group,widths=new Map<string,number>();for(const g of a.groups)if(g!==map&&g.api.location.type==='grid'&&g.api.isVisible)for(const p of g.panels)widths.set(p.id,g.width);
+   lastWide.current={layout:a.toJSON(),widths};
+  }
+ }finally{sizing.current=false}persist(a)},180)};
  // The map can occupy the whole group without a redundant tab strip. Restore
  // the native header as soon as another document joins that group.
  const syncMapHeader=(a:DockviewApi)=>{
@@ -307,28 +448,30 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
   if(group.header.hidden!==hide)group.header.hidden=hide;
  };
  const ready=({api:a}:DockviewReadyEvent)=>{for(const d of disposables.current)d.dispose();disposables.current=[];
-  let restored=false;if(!fixedAxis)try{let layout=readLayout(localStorage,storageKey,panels),migrated=false;if(!layout&&legacyStorageKey!==storageKey){layout=readLayout(localStorage,legacyStorageKey,panels);migrated=!!layout}if(layout){a.fromJSON(layout);restored=true;if(migrated&&saveLayout(localStorage,storageKey,a.toJSON(),panels))localStorage.removeItem(legacyStorageKey)}}catch{/* fallback */}
+  let restored=false;if(!fixedAxis)try{let layout=readLayout(localStorage,activeLayoutKey.current,panels),migrated=false;if(!layout&&activeLayoutKey.current===storageKey&&legacyStorageKey!==storageKey){layout=readLayout(localStorage,legacyStorageKey,panels);migrated=!!layout}if(layout){a.fromJSON(layout);restored=true;if(migrated&&saveLayout(localStorage,storageKey,a.toJSON(),panels))localStorage.removeItem(legacyStorageKey)}}catch{/* fallback */}
   if(!restored)initPreset(a,panels,preset,visiblePanels);
   syncMapHeader(a);
   disposables.current.push(a.onDidLayoutChange(()=>{syncMapHeader(a);if(!sizing.current&&!dragging.current)settle(a)}));
-  disposables.current.push(a.onDidRemovePopoutGroup(()=>{if(!a.getPopouts().length){reportWindow(false);setWindowNotice('');clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}}));
+  disposables.current.push(a.onDidLayoutFromJSON(()=>{forgetNarrow(a);settle(a)}));
+  // A closed tool is new again when reopened; checked after the event so a move between groups is not a close.
+  disposables.current.push(a.onDidRemovePanel(p=>{const id=p.id;queueMicrotask(()=>{if(!a.getPanel(id))seen.current.delete(id)})}));  disposables.current.push(a.onDidRemovePopoutGroup(()=>{if(!a.getPopouts().length){reportWindow(false);setWindowNotice('');clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}}));
   setApi(a);live.current.onReady?.(a);persist(a);
  };
  // The Dockview React child applies its component options before this host effect.
  // Registry revocation is not a user layout action and must also work while locked.
  useEffect(()=>{
   if(!api)return;
-  const available=new Map(panels.map(s=>[s.id,s]));
+  const available=new Map(panels.map(s=>[s.id,s]));let changed=false;
   for(const id of api.panels.map(p=>p.id)){
    const p=api.getPanel(id);if(!p)continue;
    const spec=available.get(id);
    if(!spec||(managed&&visiblePanels&&!spec.persistent&&!visiblePanels.includes(id))){
-    if(fixedDockOrder)preserveOuterWidths(api,panels,()=>removeDockPanelStable(api,p));else api.removePanel(p);
+    changed=true;if(fixedDockOrder)preserveOuterWidths(api,panels,()=>removeDockPanelStable(api,p));else api.removePanel(p);
    }else if(p.api.title!==spec.title)p.api.setTitle(spec.title);
   }
   for(const s of panels){
    if(api.getPanel(s.id)||(!s.persistent&&!(managed&&visiblePanels?.includes(s.id))))continue;
-   {const position=panelPosition(s,id=>!!api.getPanel(id),panels);const add=()=>api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position,...(position.direction==='within'?{}:panelSize(s.initialWidth,s.initialHeight)),minimumWidth:120,minimumHeight:80});if(fixedDockOrder&&s.outerDock&&!position.referencePanel)preserveOuterWidths(api,panels,add);else add()};
+   changed=true;{const position=panelPosition(s,id=>!!api.getPanel(id),panels);const add=()=>addRegisteredPanel(api,s,position);if(fixedDockOrder&&s.outerDock&&!position.referencePanel)preserveOuterWidths(api,panels,add);else add()};
   }
   if(fixedAxis){
    if(priorAxis.current!==fixedAxis)resetPresetInPlace(api,panels,preset,visiblePanels,true);
@@ -336,13 +479,17 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
    for(const group of api.groups)group.header.hidden=true;
    restoreSizes(api,fixedAxis);
    settle(api);
-  }else syncMapHeader(api);
+  }else{
+   syncMapHeader(api);
+   // Registry adds/removes emit no layout-change event; settle so a tool opened on a phone becomes a drawer.
+   if(changed)settle(api);
+  }
   let pruned=false;for(const id of hidden.current)if(!api.getGroup(id)){hidden.current.delete(id);pruned=true}if(pruned){setHiddenGroups([...hidden.current]);clearTimeout(timer.current);timer.current=setTimeout(()=>persist(api),120)}
  },[api,panels,managed,visiblePanels,fixedAxis,fixedDockOrder]);
  useEffect(()=>()=>{clearTimeout(timer.current);for(const d of disposables.current)d.dispose();disposables.current=[]},[]);
  // Dockview's renderer overlays must be laid out when the host shrinks as well as grows.
  useEffect(()=>{const host=bodyRef.current;if(!api||!host)return;let frame=0,lastWidth=-1,lastHeight=-1;
-  const resize=()=>{if(frame)return;frame=requestAnimationFrame(()=>{frame=0;const w=host.clientWidth,h=host.clientHeight;if(!w||!h||(w===lastWidth&&h===lastHeight))return;lastWidth=w;lastHeight=h;api.layout(w,h);settle(api)})};
+  const resize=()=>{if(frame)return;frame=requestAnimationFrame(()=>{frame=0;const w=host.clientWidth,h=host.clientHeight;if(!w||!h||(w===lastWidth&&h===lastHeight))return;if(!fixedState.current&&!fixedDockOrder&&lastWidth>=NARROW_WORKBENCH_WIDTH&&w<NARROW_WORKBENCH_WIDTH&&!wideLayouts.has(api))wideLayouts.set(api,lastWide.current?.layout??api.toJSON());lastWidth=w;lastHeight=h;api.layout(w,h);settle(api)})};
   const start=(e:PointerEvent)=>{if(e.button!==0||!(e.target instanceof Element)||!e.target.closest('.dv-sash'))return;if(liveLock.current){e.preventDefault();e.stopImmediatePropagation();return}dragging.current=true;dragAxis.current=e.target.closest('.dv-split-view-container')?.classList.contains('dv-horizontal')?'width':'height';clearTimeout(timer.current)};
   const finish=()=>{
    if(!dragging.current)return;
@@ -377,18 +524,59 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  const collapseGroup=()=>{const p=find();if(!api||effectiveLock||!p||p.group.api.location.type!=='grid'||p.group.panels.some(x=>specs.get(x.id)?.persistent))return;const id=p.group.id;hidden.current.add(id);p.group.api.setVisible(false);setHiddenGroups([...hidden.current])};
  const revealGroup=(id:string)=>{if(!api||effectiveLock)return;api.getGroup(id)?.api.setVisible(true);hidden.current.delete(id);setHiddenGroups([...hidden.current])};
  const revealAll=()=>{if(!api)return;for(const id of hidden.current)api.getGroup(id)?.api.setVisible(true);hidden.current.clear();setHiddenGroups([])};
- const activate=(panel:NonNullable<ReturnType<typeof find>>)=>{
-  if(hidden.current.has(panel.group.id))revealGroup(panel.group.id);
+ // One path for host commands and layout controls; managed content is authorized by its host.
+ const requestPanel=(request:PanelActivation)=>{
+  if(!api)return;
+  const spec=specs.get(request.id);
+  if(!spec||(managed&&visiblePanels&&!spec.persistent&&!visiblePanels.includes(spec.id)))return;
+  let panel=api.getPanel(spec.id);
+  if(!panel){
+   if(!request.openIfMissing||managed||liveLock.current)return;
+   const position=panelPosition(spec,id=>!!api.getPanel(id),panels);
+   panel=addRegisteredPanel(api,spec,position);
+  }
+  if(hidden.current.has(panel.group.id)){
+   if(liveLock.current)return;
+   revealGroup(panel.group.id);
+  }
   const location=panel.group.api.location;
-  if(location.type==='edge')api?.getEdgeGroup(location.position)?.expand();
+  if(location.type==='edge'&&liveLock.current)return;
+  if(request.maximize===false&&api.hasMaximizedGroup())api.exitMaximizedGroup();
+  if(location.type==='edge')api.getEdgeGroup(location.position)?.expand();
   panel.api.setActive();
+  if(request.maximize===true&&location.type==='grid'&&!panel.api.isMaximized())api.maximizeGroup(panel);
  };
+ const requestRef=useRef(requestPanel);requestRef.current=requestPanel;
+ // A work area is a presentation scope, not a document identity. Switch the
+ // saved layout in-place so the map, edit draft, job and native view survive.
+ useEffect(()=>{
+  if(!api||!persistLayout||fixedAxis||effectiveLock||activeLayoutKey.current===layoutStorageKey)return;
+  if(api.getPopouts().length||hidden.current.size){setWindowNotice(locale==='vi'?'Hiện các nhóm đang ẩn và gắn lại cửa sổ trước khi đổi bố cục.':'Reveal hidden groups and rejoin windows before switching layouts.');return}
+  const oldKey=activeLayoutKey.current;
+  const allowed=managed&&visiblePanels?visiblePanels:api.panels.filter(p=>specs.has(p.id)).map(p=>p.id);
+  if(!api.hasMaximizedGroup())try{saveLayout(localStorage,oldKey,persistableLayout(api),panels)}catch{/* optional presentation storage */}
+  if(api.hasMaximizedGroup())api.exitMaximizedGroup();
+  activeLayoutKey.current=layoutStorageKey;
+  try{
+   const result=applyWorkspaceLayout(api,localStorage,layoutStorageKey,panels,preset,allowed);
+   setWindowNotice(result==='recovered'?(locale==='vi'?'Đã khôi phục bố cục an toàn.':'Recovered a safe layout.'):'');
+   persist(api);
+   if(activatePanel)requestRef.current(activatePanel);
+  }catch{
+   activeLayoutKey.current=oldKey;
+   setWindowNotice(locale==='vi'?'Không thể đổi bố cục.':'Unable to switch layouts.');
+  }
+ },[api,layoutStorageKey,effectiveLock,hiddenGroups,windowBusy,panels,managed,visiblePanels]);
  useEffect(()=>{
   if(!api||!activatePanel)return;
-  const panel=api.getPanel(activatePanel.id);
-  if(panel)activate(panel);
- },[api,activatePanel]);
- const open=()=>{if(!api||effectiveLock)return;const existing=find(),s=panels.find(p=>p.id===activeSelection);if(existing){activate(existing);return}if(s&&!managed){const position=panelPosition(s,id=>!!api.getPanel(id),panels);api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position,...(position.direction==='within'?{}:panelSize(s.initialWidth,s.initialHeight)),minimumWidth:120,minimumHeight:80})}};
+  requestRef.current(activatePanel);
+  if(managed){
+   let active=true;
+   const added=api.onDidAddPanel(p=>{if(p.id===activatePanel.id)queueMicrotask(()=>{if(active&&api.getPanel(p.id)===p)requestRef.current(activatePanel)})});
+   return ()=>{active=false;added.dispose()};
+  }
+ },[api,activatePanel,managed]);
+ const open=()=>{if(!effectiveLock)requestPanel({id:activeSelection,openIfMissing:true})};
  const move=(direction:'left'|'right'|'bottom'|'center')=>{const p=find(),map=api?.getPanel('map');if(!effectiveLock&&p&&map&&p.id!==map.id){if(hidden.current.has(p.group.id))revealGroup(p.group.id);p.api.moveTo({group:map.group,position:direction})}};
  const float=()=>{const p=find();if(!effectiveLock&&p&&api&&p.id!=='map'){if(hidden.current.has(p.group.id))revealGroup(p.group.id);api.addFloatingGroup(p,{width:300,height:220,x:24,y:24})}};
  const edgeFor=(p:NonNullable<ReturnType<typeof find>>):EdgeGroupPosition=>{const spec=specs.get(p.id);return spec?.placement==='left'?'left':spec?.placement==='below'?'bottom':spec?.placement==='right'?'right':'right'};
@@ -412,10 +600,10 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  const layoutControls=<><Select aria-label={t.panel} value={activeSelection} onChange={e=>setSelected(e.target.value)}>{options.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</Select>
  <Button disabled={effectiveLock} onClick={open}>{t.open}</Button>{!fixedDockOrder&&<><Button disabled={effectiveLock} onClick={()=>move('left')}>{t.left}</Button><Button disabled={effectiveLock} onClick={()=>move('right')}>{t.right}</Button><Button disabled={effectiveLock} onClick={()=>move('bottom')}>{t.bottom}</Button><Button disabled={effectiveLock} onClick={()=>move('center')}>{t.tab}</Button><Button disabled={effectiveLock} onClick={float}>{t.float}</Button><Button disabled={effectiveLock||!find()||find()?.id==='map'||!!find()?.group.panels.some(x=>specs.get(x.id)?.persistent)} onClick={autoHide}>{t.autoHide}</Button>{find()?.group.api.location.type==='edge'&&<Button disabled={effectiveLock} onClick={pinEdge}>{t.pin}</Button>}</>}
  <Button disabled={effectiveLock} onClick={()=>{const p=find();if(p)p.api.isMaximized()?p.api.exitMaximized():p.api.maximize()}}>{t.maximize}</Button>
- <Button disabled={locked||windowBusy} aria-pressed={userLocked} onClick={toggleUserLock}>{locale==='vi'?(userLocked?'Mở khóa bố cục':'Khóa bố cục'):(userLocked?'Unlock layout':'Lock layout')}</Button><Button disabled={effectiveLock||!canReset} onClick={()=>{if(!effectiveLock&&api&&canReset?.()===true){revealAll();resetPresetInPlace(api,panels,preset,visiblePanels,fixedDockOrder)}}}>{t.reset}</Button>{!fixedDockOrder&&<><Button disabled={effectiveLock} onClick={collapseGroup}>{locale==='vi'?'Ẩn nhóm':'Hide group'}</Button>{hiddenGroups.length>0&&<Button disabled={effectiveLock} onClick={revealAll}>{locale==='vi'?'Hiện nhóm đã ẩn':'Show hidden groups'}</Button>}{browserPopoutUrl&&<Button disabled={effectiveLock||!selectedSpec?.readOnlyPopout} onClick={()=>void popout()}>{locale==='vi'?'Tách cửa sổ':'Detach window'}</Button>}{windowBusy&&<Button onClick={rejoin}>{locale==='vi'?'Gắn lại cửa sổ':'Rejoin window'}</Button>}</>}</>;
+ <Button disabled={locked||windowBusy} aria-pressed={userLocked} onClick={toggleUserLock}>{locale==='vi'?(userLocked?'Mở khóa bố cục':'Khóa bố cục'):(userLocked?'Unlock layout':'Lock layout')}</Button><Button disabled={effectiveLock||!canReset} onClick={()=>{if(!effectiveLock&&api&&canReset?.()===true){revealAll();forgetNarrow(api);resetPresetInPlace(api,panels,preset,visiblePanels,fixedDockOrder);settle(api)}}}>{t.reset}</Button>{!fixedDockOrder&&<><Button disabled={effectiveLock} onClick={collapseGroup}>{locale==='vi'?'Ẩn nhóm':'Hide group'}</Button>{hiddenGroups.length>0&&<Button disabled={effectiveLock} onClick={revealAll}>{locale==='vi'?'Hiện nhóm đã ẩn':'Show hidden groups'}</Button>}{browserPopoutUrl&&<Button disabled={effectiveLock||!selectedSpec?.readOnlyPopout} onClick={()=>void popout()}>{locale==='vi'?'Tách cửa sổ':'Detach window'}</Button>}{windowBusy&&<Button onClick={rejoin}>{locale==='vi'?'Gắn lại cửa sổ':'Rejoin window'}</Button>}</>}</>;
  const keyHandler=(e:ReactKeyboardEvent)=>{if(e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement||!e.altKey||!e.shiftKey||effectiveLock||fixedDockOrder)return;const actions:Record<string,()=>void>={ArrowLeft:()=>move("left"),ArrowRight:()=>move("right"),ArrowDown:()=>move("bottom"),ArrowUp:()=>move("center")};const action=actions[e.key];if(action){e.preventDefault();e.stopPropagation();action()}};
- const toolbar=<div className="ovg-workbench-tools" role="toolbar" aria-label={locale==='vi'?'Bố cục không gian làm việc':'Workspace layout'} onKeyDown={keyHandler}>{managed&&!compact?<details className="ovg-workbench-window-menu"><summary>{locale==='vi'?'Cửa sổ':'Window'}</summary><div>{layoutControls}</div></details>:layoutControls}{windowNotice&&<small role='status'>{windowNotice}</small>}{children}</div>;
- const compactMenu=<details className="ovg-workbench-compact"><summary>{locale==='vi'?'Bố cục bảng':'Panel layout'}</summary>{toolbar}</details>;
+ const toolbar=<div className="ovg-workbench-tools" role="toolbar" aria-label={locale==='vi'?'Bố cục không gian làm việc':'Workspace layout'} onKeyDown={keyHandler}>{managed&&!compact?<details data-surface="popover" className="ovg-workbench-window-menu"><summary>{locale==='vi'?'Cửa sổ':'Window'}</summary><div>{layoutControls}</div></details>:layoutControls}{windowNotice&&<small role='status'>{windowNotice}</small>}{children}</div>;
+ const compactMenu=<details data-surface="popover" className="ovg-workbench-compact"><summary>{locale==='vi'?'Bố cục bảng':'Panel layout'}</summary>{toolbar}</details>;
  const controls=compact?(controlsHost?createPortal(managed?<Popover label={locale==='vi'?'Bố cục':'Layout'} title={locale==='vi'?'Cấu hình bố cục':'Layout configuration'}>{toolbar}</Popover>:compactMenu,controlsHost):compactMenu):toolbar;
  // Dockview updateOptions() performs a full layout, including restoring stale
  // split proportions. Never change option identity merely because a map renders.

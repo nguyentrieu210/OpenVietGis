@@ -21,7 +21,7 @@ export function FeatureInfo({row,formScope=""}:{row:StudioRow;formScope?:string}
   <div className="fi-heading"><b>Thuộc tính</b><small>{visible.length}/{fields.length} trường</small></div>
   <div className="fi-filter"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Tìm trường hoặc giá trị…" aria-label="Tìm thuộc tính"/><label><input type="checkbox" checked={hideEmpty} onChange={e=>setHideEmpty(e.target.checked)}/> Ẩn trống</label></div>
   {[...new Set(visible.map(f=>f.group))].map(group=><section key={group}>{group&&<h4>{group}</h4>}<dl className="fi-fields">{visible.filter(f=>f.group===group).map(f=><div key={f.key}><dt title={f.key}>{f.name}</dt><dd title={text(f.value)}>{text(f.value)}</dd></div>)}</dl></section>)}
-  {!visible.length&&<p>Không có thuộc tính phù hợp.</p>}
-  <details><summary>Thao tác đối tượng</summary><p>Chỉ thao tác trên dữ liệu đang được phép đọc; không chạy lệnh, script hoặc gửi dữ liệu ra ngoài.</p><button type="button" onClick={()=>void copy("id")}>Sao chép FID</button> <button type="button" onClick={()=>void copy("attributes")}>Sao chép thuộc tính JSON</button>{actionStatus&&<p role="status">{actionStatus}</p>}</details>
+  {!visible.length&&<p className="ovg-state">{fields.length?"Không có thuộc tính phù hợp.":"Lớp chưa khai báo trường thuộc tính."}</p>}
+  <details><summary>Thao tác đối tượng</summary><div><button type="button" onClick={()=>void copy("id")}>Sao chép FID</button> <button type="button" onClick={()=>void copy("attributes")}>Sao chép thuộc tính JSON</button></div>{actionStatus&&<p role="status">{actionStatus}</p>}<small className="ovg-hint">Chỉ sao chép dữ liệu đang được phép đọc; không chạy lệnh hoặc gửi dữ liệu ra ngoài.</small></details>
  </section>
 }

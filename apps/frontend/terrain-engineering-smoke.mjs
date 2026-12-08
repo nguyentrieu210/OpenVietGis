@@ -44,7 +44,7 @@ try{
  });
  await page.goto(process.env.OVG_TEST_URL||"http://127.0.0.1:4218/rewrite/?live=1",{waitUntil:"domcontentloaded"});
  const modes=page.getByRole("group",{name:"Chế độ bản đồ"});await modes.waitFor({timeout:30000});
- await page.getByLabel("Cây layer",{exact:true}).getByText("Contours",{exact:true}).waitFor();
+ await page.getByLabel("Cây lớp",{exact:true}).getByText("Contours",{exact:true}).waitFor();
  const open=async()=>{await page.locator(".ovg-map-3d-options").evaluate(e=>e.open=true);await page.getByRole("button",{name:"Địa hình kỹ thuật · DEM / TIN",exact:true}).click();await page.getByRole("dialog",{name:"Địa hình kỹ thuật"}).waitFor()};
  await open();
  await page.getByLabel("DEM đã nhập").selectOption(dem);

@@ -34,7 +34,7 @@ try{
   return route.fulfill({json:body});
  });
  await page.goto(process.env.OVG_TEST_URL||"http://127.0.0.1:4187/rewrite/?live=1",{waitUntil:"domcontentloaded"});
- const workspaceModes=tab=>tab.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(tab.getByRole("group",{name:"Không gian làm việc"}));
+ const workspaceModes=tab=>tab.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(tab.getByRole("group",{name:"Không gian làm việc"})).first();
  const modes=workspaceModes(page);
  await modes.waitFor({timeout:30000});
  await page.locator("#ovg-3d-height option").filter({hasText:"Buildings · height_m"}).waitFor({state:"attached",timeout:20000}).catch(async e=>{console.error("PAGE:",(await page.locator("body").innerText()).slice(0,3000),"ERRORS:",errors);throw e});
@@ -102,7 +102,10 @@ try{
   if(await gis.isDisabled()){
    assert.equal(await gis.getAttribute("aria-disabled"),"true");
    await gis.locator("..").hover();
-   await page.getByText("Hoàn tất thao tác đang thực hiện trước khi chuyển phân hệ.",{exact:true}).waitFor();
+   // Hover shows the reason tooltip; the same reason is the entry's accessible description for keyboard users.
+   const lockReason="Hoàn tất thao tác đang thực hiện trước khi chuyển phân hệ.";
+   await page.getByText(lockReason,{exact:true}).filter({visible:true}).waitFor();
+   assert.equal(await gis.evaluate(b=>document.getElementById(b.getAttribute("aria-describedby")??"")?.textContent),lockReason);
   }else{
    await gis.click();
    await page.getByText("Hãy lưu hoặc hủy chỉnh sửa trước khi chuyển chế độ.").waitFor();
@@ -123,9 +126,12 @@ try{
  await page.getByRole("heading",{name:"Kho bản vẽ CAD của dự án"}).waitFor();
  restricted=true;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
  await page.locator('[data-ovg-alternate-active]').waitFor({state:"detached"});
- await page.getByText("Tài khoản bị giới hạn phạm vi GIS hoặc chưa xác minh được quyền.",{exact:true}).waitFor();
+ const accessReason="Tài khoản bị giới hạn phạm vi GIS hoặc chưa xác minh được quyền.";
+ // The visible notice; each unavailable rail entry also carries this reason as its accessible description.
+ await page.getByText(accessReason,{exact:true}).filter({visible:true}).waitFor();
  assert.equal(await modes.getByRole("button",{name:/^CAD/}).getAttribute("aria-disabled"),"true");
- await peer.getByText("Tài khoản bị giới hạn phạm vi GIS hoặc chưa xác minh được quyền.",{exact:true}).waitFor();
+ assert.equal(await modes.getByRole("button",{name:/^CAD/}).evaluate(b=>document.getElementById(b.getAttribute("aria-describedby")??"")?.textContent),accessReason);
+ await peer.getByText(accessReason,{exact:true}).filter({visible:true}).waitFor();
  assert.equal(await workspaceModes(peer).getByRole("button",{name:/^CAD/}).getAttribute("aria-disabled"),"true");
  console.log("PASS project access revocation invalidates another open tab");
  restricted=false;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await peer.evaluate(()=>window.dispatchEvent(new Event("focus")));

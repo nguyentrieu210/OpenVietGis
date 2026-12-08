@@ -1,4 +1,4 @@
-import type {ProcessingAlgorithm,ProcessingJob,SpatialLayer} from "@openvietgis/client-sdk";
+import type {ProcessingAlgorithm,ProcessingJob,SpatialCrsRegistry,SpatialLayer} from "@openvietgis/client-sdk";
 export type Algorithm=ProcessingAlgorithm["id"];
 export type ProcessingSourcePin={source_id:string;content_revision:string;schema_revision:string};
 export type ProcessingRequest={algorithm_id:Algorithm;input_layer_id:string;overlay_layer_id:string|null;parameters:Record<string,unknown>;output_name:string;operation_id:string;expected_input?:ProcessingSourcePin;expected_overlay?:ProcessingSourcePin};
@@ -64,6 +64,12 @@ export const REPROJECT_CRSS=[4326,3857,...NATIVE_VN2000_CRSS] as const;
 export const extendedNativeCrs=(code:number|undefined)=>code!==4756&&code!==5899&&NATIVE_VN2000_CRSS.some(c=>c===code);
 export function reprojectTargets(native:number|undefined):number[]{
  if(native===4326)return [4326,3857,4756,5899];if(native===3857)return [4326,3857];if(native===4756||native===5899)return [4326,...NATIVE_VN2000_CRSS.filter(c=>c!==native)];if(NATIVE_VN2000_CRSS.some(c=>c===native))return [4326,...NATIVE_VN2000_CRSS.filter(c=>c!==native)];return [];
+}
+/** Reproject target label: the registry's CRS name and, when the server lists an approved direct edge, its method and tolerance. */
+export function crsTargetLabel(code:number,source:number|undefined,registry?:SpatialCrsRegistry){
+ const name=registry?.profiles.find(p=>p.code===code)?.name,edge=registry?.transformations.find(t=>t.source_code===source&&t.target_code===code);
+ const note=edge?" · "+edge.method+" ±"+edge.tolerance+(edge.tolerance_unit==="metre"?" m":"°"):code===4326&&source!==3857&&source!==4326?" · cần kiểm chứng datum":code!==4326&&code!==3857&&code!==4756&&code!==5899?" · phép chiếu gốc":"";
+ return "EPSG:"+code+(name?" "+name:"")+note;
 }
 export const overlayAlgorithm=(id:Algorithm)=>id==="clip"||id==="difference"||id==="intersection"||id==="union"||id==="spatial_join"||!!analysisTool(id)?.overlay;
 export const processingLayer=(l:SpatialLayer)=>l.lifecycle==="active"&&l.source.lifecycle==="active"&&l.source.validation_state==="ready"&&!!l.source.stored_crs?.code&&l.source.feature_count!=null&&l.capabilities.some(c=>c.name==="feature_read"&&c.available&&c.actor_authorized);

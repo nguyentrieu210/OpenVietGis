@@ -34,6 +34,7 @@ export function AppMarket({installed, activations, choice, busy, canManage, open
         {compatible && <Button variant="primary" onClick={() => open(m.extension_key)}>Mở</Button>}
         {compatible && choice === m.extension_key && <Button onClick={() => open("")}>Ngừng sử dụng</Button>}
         <Button variant={activation ? "default" : "primary"} disabled={busy || !canManage}
+          title={canManage ? undefined : "Cần quyền quản trị dự án để cài hoặc gỡ"}
           onClick={() => toggle(m, !activation)}>{activation ? "Gỡ khỏi dự án" : "Cài vào dự án"}</Button>
       </Actions>
     </>;

@@ -13,6 +13,10 @@ export function visibleModal(exclude?:HTMLElement|null){
  }
  return null;
 }
+// Where focus came from last: a field with autoFocus is focused during React's commit, before the dialog's
+// layout effect can record the opener, so the opener is the element that focus left.
+let focusOrigin:HTMLElement|null=null;
+if(typeof document!=="undefined")document.addEventListener("focusin",e=>{if(e.relatedTarget instanceof HTMLElement)focusOrigin=e.relatedTarget},true);
 const focusable='button:not([disabled]),a[href],input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 export function useHostedDialog(ref:React.RefObject<HTMLElement|null>,close:()=>void,enabled=true,escapeBlocked?:()=>boolean){
  const latest=useRef(close);latest.current=close;const blocked=useRef(escapeBlocked);blocked.current=escapeBlocked;
@@ -21,6 +25,7 @@ export function useHostedDialog(ref:React.RefObject<HTMLElement|null>,close:()=>
   const el=ref.current;if(!enabled||!el)return;
   const pending=pendingRestore.current;
   let previous=document.activeElement instanceof HTMLElement?document.activeElement:null;
+  if(previous&&el.contains(previous))previous=focusOrigin&&!el.contains(focusOrigin)?focusOrigin:null;
   if(pending){
    cancelAnimationFrame(pending.frame);
    // Strict Mode reattaches the same modal before the scheduled restoration.
@@ -52,6 +57,30 @@ export function useHostedDialog(ref:React.RefObject<HTMLElement|null>,close:()=>
    });
    pendingRestore.current={frame,dialog:el,opener:previous};
   };
+ },[ref,enabled]);
+}
+
+/** Modeless window lifecycle (surface kind "modeless"): no trap and no backdrop, so the map stays usable.
+ * Focus moves into the window when it opens and returns to the opener when it closes, if focus was still in
+ * the window. Escape closes it only while focus is inside it, and never while an inner popup (an expanded
+ * select/menu) or a nested dialog owns the key. */
+export function useModelessSurface(ref:React.RefObject<HTMLElement|null>,close:()=>void,enabled=true,escapeBlocked?:()=>boolean){
+ const latest=useRef(close);latest.current=close;const blocked=useRef(escapeBlocked);blocked.current=escapeBlocked;
+ useLayoutEffect(()=>{
+  const el=ref.current;if(!enabled||!el)return;
+  const active=document.activeElement,opener=active instanceof HTMLElement&&active!==document.body&&!el.contains(active)?active:null;
+  const target=()=>el.querySelector<HTMLElement>('[autofocus]')??el.querySelector<HTMLElement>('[role=dialog]')??el;
+  const raf=requestAnimationFrame(()=>{if(!el.contains(document.activeElement)&&!visibleModal())target().focus({preventScroll:true})});
+  const key=(e:KeyboardEvent)=>{
+   if(e.key!=='Escape'||e.defaultPrevented||e.isComposing||blocked.current?.())return;
+   const t=e.target instanceof Element?e.target:null,inner=t?.closest('[role=dialog]');
+   if(inner&&inner!==(el.querySelector('[role=dialog]')??el))return;
+   if(t?.closest('[aria-expanded="true"],details[data-surface=popover][open]'))return; // an inner popup takes Escape first
+   e.preventDefault();e.stopPropagation();latest.current();
+  };
+  el.addEventListener('keydown',key);
+  return()=>{cancelAnimationFrame(raf);el.removeEventListener('keydown',key);const inside=el.contains(document.activeElement);
+   requestAnimationFrame(()=>{const current=document.activeElement;if(opener?.isConnected&&(inside||!current||current===document.body)&&!opener.closest('[inert],[hidden]'))opener.focus({preventScroll:true})})};
  },[ref,enabled]);
 }
 

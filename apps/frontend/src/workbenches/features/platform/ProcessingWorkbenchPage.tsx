@@ -5,6 +5,7 @@ import {
   createProcessingJob,
   listProcessingAlgorithms,
   listProcessingJobs,
+  listSpatialCrsProfiles,
   listSpatialLayers,
   loadCsrfToken,
   retryProcessingJob
@@ -15,7 +16,7 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { apiClient } from "../../../platform/web";
 import { ProjectToolbar } from "./ProjectToolbar";
 import {NativeVn2000Editor} from "../../../NativeVn2000Editor";
-import {extendedNativeCrs,reprojectTargets,processingLayer,processingRequest,readPendingProcessing,supportedAlgorithm,verifyProcessingReceipt,overlayAlgorithm,analysisTool,analysisFamiliesOk,type Algorithm,type ProcessingRequest} from "./processing-request";
+import {extendedNativeCrs,reprojectTargets,crsTargetLabel,processingLayer,processingRequest,readPendingProcessing,supportedAlgorithm,verifyProcessingReceipt,overlayAlgorithm,analysisTool,analysisFamiliesOk,type Algorithm,type ProcessingRequest} from "./processing-request";
 
 import {appendBatch,readBatch,receivedBatch,nextBatchRow,MAX_BATCH,type BatchRow} from "./processing-batch";
 
@@ -103,6 +104,8 @@ export function ProcessingWorkbenchPanel({organizationId, projectId, algorithm: 
     queryFn: () => listProcessingAlgorithms(apiClient, organizationId, projectId),
     enabled: Boolean(organizationId && projectId)
   });
+  // Server CRS registry: names and approved transformation edges label the Reproject targets; the static list stays the fallback.
+  const crsQuery = useQuery({queryKey:["r008",organizationId,projectId,"crs"],queryFn:()=>listSpatialCrsProfiles(apiClient,organizationId,projectId),enabled:Boolean(organizationId&&projectId),staleTime:3600_000});
   const jobsQuery = useQuery({
     queryKey: ["r008", organizationId, projectId, "jobs"],
     queryFn: () => listProcessingJobs(apiClient, organizationId, projectId),
@@ -233,7 +236,7 @@ export function ProcessingWorkbenchPanel({organizationId, projectId, algorithm: 
                 </select>
               </label>
             )}
-            {algo==="reproject"&&<label>CRS đích<select value={targetSrid} onChange={e=>setTargetSrid(Number(e.target.value))}><option value={0} disabled>Chọn CRS đích</option>{reprojectTargets(input?.source.stored_crs?.code).map(code=><option key={code} value={code}>EPSG:{code}{code===4326&&input?.source.stored_crs?.code!==3857&&input?.source.stored_crs?.code!==4326?" · cần kiểm chứng datum":code!==4326&&code!==3857&&code!==4756&&code!==5899?" · phép chiếu gốc":""}</option>)}</select></label>}
+            {algo==="reproject"&&<label>CRS đích<select value={targetSrid} onChange={e=>setTargetSrid(Number(e.target.value))}><option value={0} disabled>Chọn CRS đích</option>{reprojectTargets(input?.source.stored_crs?.code).map(code=><option key={code} value={code}>{crsTargetLabel(code,input?.source.stored_crs?.code,crsQuery.data)}</option>)}</select></label>}
             {algo==="spatial_join"&&<>
               <label>Quan hệ<select value={predicate} onChange={e=>setPredicate(e.target.value)}>{["intersects","within","contains","touches","overlaps","crosses","equals"].map(v=><option key={v}>{v}</option>)}</select></label>
               <label>Kiểu nối<select value={joinType} onChange={e=>setJoinType(e.target.value)}><option value="left">Giữ mọi đối tượng đầu vào</option><option value="inner">Chỉ đối tượng khớp</option></select></label>

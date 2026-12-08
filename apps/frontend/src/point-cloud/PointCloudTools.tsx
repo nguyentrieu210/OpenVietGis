@@ -11,8 +11,8 @@ function ProfileChart({rows,length}:{rows:readonly ProfileRow[];length:number}){
  const span=hi>lo?hi-lo:1,step=Math.max(1,Math.ceil(rows.length/6000)),paths=new Map<number,string>();
  // Thin square marks grouped per class keep the SVG at one path per ASPRS class.
  for(let i=0;i<rows.length;i+=step){const r=rows[i]!,x=L+r.station/length*(W-2*L),y=4+(1-(r.height-lo)/span)*(H-B-8);paths.set(r.classification,(paths.get(r.classification)??"")+"M"+x.toFixed(1)+" "+y.toFixed(1)+"h2v2h-2z")}
- return <svg viewBox={`0 0 ${W} ${H}`} style={{width:"100%",maxWidth:W,background:"var(--ovg-surface, #fff)"}} role="img" aria-label={`Mặt cắt ${rows.length} điểm, dài ${metres(length)}, cao độ ${lo.toFixed(2)} đến ${hi.toFixed(2)} m`}>
-  <line x1={L} x2={W-L} y1={H-B} y2={H-B} stroke="#8a8a8a" strokeWidth={1}/>
+ return <svg viewBox={`0 0 ${W} ${H}`} style={{width:"100%",maxWidth:W,background:"var(--ovg-ui-surface)"}} role="img" aria-label={`Mặt cắt ${rows.length} điểm, dài ${metres(length)}, cao độ ${lo.toFixed(2)} đến ${hi.toFixed(2)} m`}>
+  <line x1={L} x2={W-L} y1={H-B} y2={H-B} style={{stroke:"var(--ovg-ui-line-strong)"}} strokeWidth={1}/>
   {[...paths].map(([code,d])=><path key={code} d={d} fill={asprsClass(code).color}/>)}
   <text x={L} y={H-4} fontSize={10} fill="currentColor">0 m</text><text x={W-L} y={H-4} fontSize={10} fill="currentColor" textAnchor="end">{metres(length)}</text>
   <text x={W-L} y={12} fontSize={10} fill="currentColor" textAnchor="end">{hi.toFixed(2)} m</text><text x={W-L} y={H-B-4} fontSize={10} fill="currentColor" textAnchor="end">{lo.toFixed(2)} m</text>
