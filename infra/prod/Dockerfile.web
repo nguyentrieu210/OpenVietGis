@@ -13,6 +13,7 @@ RUN pnpm validate:runtime && pnpm install --frozen-lockfile
 COPY packages ./packages
 COPY apps/frontend ./apps/frontend
 COPY modules ./modules
+ARG VITE_OVG_ERP_ORIGIN
 RUN pnpm --filter @openvietgis/frontend build
 # Vite copies public files with source modes; the nginx worker must read them.
 RUN chmod -R a+rX /app/apps/frontend/dist
