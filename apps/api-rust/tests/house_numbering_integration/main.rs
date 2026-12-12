@@ -11,6 +11,7 @@ mod batch_numbering;
 mod building_assignment;
 mod catalog_recovery;
 mod cluster_correction;
+mod ecosystem_staging;
 mod documents_exports;
 mod edge_acceptance;
 mod extension_portability;

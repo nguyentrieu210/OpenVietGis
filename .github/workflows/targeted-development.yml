@@ -55,7 +55,10 @@ jobs:
           elif [[ -n "$(git diff --name-only "$BEFORE" "$CANDIDATE" -- \
             crates/ovg-storage/src/house_numbering/field.rs \
             modules/house_numbering/migrations/sql/0012_assignment_outbox.up.sql \
-            apps/api-rust/tests/house_numbering_integration/assignment_outbox.rs)" ]]; then
+            apps/api-rust/tests/house_numbering_integration/assignment_outbox.rs \
+            apps/api-rust/tests/house_numbering_integration/ecosystem_staging.rs \
+            tests/house-numbering/ecosystem-gis-stage.sh \
+            tests/house-numbering/ecosystem-gis-relay-enroll.sh)" ]]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -171,6 +174,35 @@ jobs:
           path: ${{ runner.temp }}/gis-survey-relay/
           if-no-files-found: error
           retention-days: 7
+      - name: Exercise the GIS ecosystem producer and guarded relay enrollment
+        env:
+          OVG_GIS_STAGING_ENV: qa
+        run: |
+          scratch="$(mktemp -d "$RUNNER_TEMP/gis-ecosystem.XXXXXX")"
+          umask 077
+          export OVG_GIS_STAGING_WITNESS="$scratch/witness.json"
+          export OVG_GIS_STAGING_HOOK="$scratch/hook.sh"
+          export OVG_GIS_RELAY_PASSWORD_FILE="$scratch/relay-password"
+          openssl rand -hex 24 > "$OVG_GIS_RELAY_PASSWORD_FILE"
+          cat > "$OVG_GIS_STAGING_HOOK" <<'BASH'
+          set -euo pipefail
+          phase="$1"
+          witness="$2"
+          jq -e --arg phase "$phase" '.phase == $phase and .version == 1' "$witness" >/dev/null
+          case "$phase" in
+            project-ready)
+              bash tests/house-numbering/ecosystem-gis-relay-enroll.sh "$witness"
+              ;;
+            survey-assigned)
+              jq -e '.assigned_revision == 1 and (.assigned_event_id | type == "string")' "$witness" >/dev/null
+              ;;
+            survey-completed)
+              jq -e '.completed_revision == 2 and .completed_event_id != .assigned_event_id' "$witness" >/dev/null
+              ;;
+            *) exit 1 ;;
+          esac
+          BASH
+          bash tests/house-numbering/ecosystem-gis-stage.sh
   web:
     needs: scope
     if: needs.scope.outputs.web == 'true'
