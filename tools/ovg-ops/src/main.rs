@@ -36,6 +36,7 @@ mod seed_identity;
 mod self_host;
 mod smoke_chat;
 mod spec066;
+mod survey_relay;
 mod testdb;
 mod timing;
 mod v8i;
@@ -108,6 +109,11 @@ const COMMANDS: &[(&str, &str, Handler)] = &[
         release_gate::run,
     ),
     ("ci-focus", "tools/ci_focus.py", ci_focus::run),
+    (
+        "survey-assignment-relay",
+        "deliver scoped House Numbering assignment events to Framework",
+        survey_relay::run,
+    ),
     (
         "navigation-smoke",
         "infra/navigation/smoke.py",

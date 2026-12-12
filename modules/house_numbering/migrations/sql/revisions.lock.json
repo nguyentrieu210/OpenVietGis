@@ -48,6 +48,10 @@
     "hn_0012_assignment_outbox": {
       "up_sha256": "2a30b2643d2131c502f2c46bfd2e10bf179f401c7a4354a6e3ce480c9b3ba174",
       "down_sha256": "0a510afa7a1dbc4c4309020fabdb13a5aeb893317fa619ca89b8a5978d5f49aa"
+    },
+    "hn_0013_assignment_relay": {
+      "up_sha256": "cc22c1983dd91d689a88709d20214ff961f7924962802c815fe88dd71fad8d85",
+      "down_sha256": "2829cdb12c7c3c1fe0c417b2c5c37262c052bc7ffd8ba62f84c945274b525fe9"
     }
   }
 }
