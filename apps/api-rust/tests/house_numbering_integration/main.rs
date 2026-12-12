@@ -12,6 +12,7 @@ mod building_assignment;
 mod catalog_recovery;
 mod cluster_correction;
 mod documents_exports;
+mod ecosystem_staging;
 mod edge_acceptance;
 mod extension_portability;
 mod import_reconcile;

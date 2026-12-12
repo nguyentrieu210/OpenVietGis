@@ -1,0 +1,28 @@
+# Copy to /etc/systemd/system only on an approved GIS relay host.
+# See docs/integration/house-numbering-assignment-relay.md.
+[Unit]
+Description=OpenVietGIS House Numbering assignment relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=openvietgis-survey-relay
+Group=openvietgis-survey-relay
+EnvironmentFile=/etc/openvietgis/survey-assignment-relay.env
+Environment=OPENVIETGIS_ENVIRONMENT=production
+Environment=OVG_SURVEY_RELAY_SIGNING_KEY_FILE=%d/relay-signing-key
+LoadCredential=relay-signing-key:/etc/openvietgis/survey-assignment-relay.hmac
+UnsetEnvironment=OVG_SURVEY_RELAY_COMPLETION_CANDIDATE
+ExecStart=/opt/openvietgis/bin/ovg-ops survey-assignment-relay
+TimeoutStartSec=10min
+TimeoutStopSec=15s
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

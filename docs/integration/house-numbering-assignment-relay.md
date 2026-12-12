@@ -42,6 +42,26 @@ Dùng `received`, `retry_scheduled` và `lease_lost` của CLI cùng `received_a
 
 Khi dừng tích hợp, tắt lịch chạy và đặt `enabled=false` cho nguồn đó. Thao tác này ngăn nhận thêm lượt gửi. Một lượt đã bắt đầu có thể đang trên đường tới Framework. Giữ hàng đợi và trạng thái giao khi quay về bản ứng dụng cũ. Down migration sẽ từ chối xóa cấu hình hoặc lịch sử đã có. Cần giữ bản sao lưu được duyệt và đối soát các biên nhận trước khi thay đổi schema lưu trữ.
 
+## Vận hành theo lịch trên Linux
+
+Mẫu [service](../../infra/prod/openvietgis-survey-assignment-relay.service.example) và [timer](../../infra/prod/openvietgis-survey-assignment-relay.timer.example) dành cho một nguồn `survey_assigned` trên systemd có `LoadCredential=`. Timer chạy lần đầu sau 30 giây và kích hoạt lại 30 giây sau khi phiên trước kết thúc. Service chạy mỗi lần một lô. `UnsetEnvironment=` loại cờ gửi hoàn thành khỏi tiến trình kể cả khi cờ có trong tệp môi trường. Môi trường QA dùng quy trình riêng. [systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html) · [systemd.timer](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html)
+
+Trên máy đã được duyệt, tạo tài khoản hệ điều hành riêng `openvietgis-survey-relay` không đăng nhập. Dùng binary `ovg-ops` có SHA và checksum đã nghiệm thu tại `/opt/openvietgis/bin/ovg-ops`. Sao chép hai mẫu vào `/etc/systemd/system/` và bỏ hậu tố `.example`. Nếu cùng một máy vận hành nhiều nguồn, dùng tài khoản hệ điều hành và cặp unit riêng cho mỗi login PostgreSQL.
+
+Tạo `/etc/openvietgis/survey-assignment-relay.env` và `/etc/openvietgis/survey-assignment-relay.hmac`, cả hai do `root` sở hữu và có quyền `0600`. Tệp môi trường chỉ chứa DSN login relay, origin HTTPS Framework, mã nguồn và biến tùy chọn CA/batch ở trên. Tệp `.hmac` chứa khóa ký. Giữ `OVG_SURVEY_RELAY_SIGNING_KEY_FILE` do unit cấp qua `LoadCredential=`. Cài CA riêng ở đường dẫn chỉ đọc cho tài khoản tác vụ nếu nguồn nhận yêu cầu. Kiểm tra nguồn Framework và binding PostgreSQL trước khi chạy.
+
+```bash
+sudo systemd-analyze verify /etc/systemd/system/openvietgis-survey-assignment-relay.{service,timer}
+sudo systemctl daemon-reload
+sudo systemctl start openvietgis-survey-assignment-relay.service
+sudo journalctl -u openvietgis-survey-assignment-relay.service -n 30 --no-pager
+sudo systemctl enable --now openvietgis-survey-assignment-relay.timer
+systemctl list-timers openvietgis-survey-assignment-relay.timer
+```
+
+Nhật ký đếm lượt nhận, gửi lại và hết hạn giữ sự kiện. Đối chiếu `received`, `retry_scheduled`, `lease_lost` và nguyên nhân tổng quát của lỗi trong nhật ký. Lô trống là trạng thái bình thường. Khi cần kiểm tra tồn đọng, người vận hành được cấp quyền chỉ truy vấn tổng đếm và nhóm mã HTTP từ bảng trạng thái. Giữ DSN, chữ ký, thông tin người dùng, tọa độ và nội dung khảo sát ngoài nhật ký và phiếu hỗ trợ.
+
+Để dừng lịch, chạy `sudo systemctl disable --now openvietgis-survey-assignment-relay.timer`. Chờ lô đang chạy kết thúc nếu điều kiện cho phép. Khi cần dừng ngay, tắt binding bằng `enabled=false` và chạy `sudo systemctl stop openvietgis-survey-assignment-relay.service`. Revoke chặn lượt lấy mới. Request HTTPS đã bắt đầu có thể đã ghi biên nhận và được đối chiếu theo cùng event UUID. Giữ outbox và bảng trạng thái. Khi phục hồi, kiểm tra SHA binary, nguồn nhận và biên nhận hiện có trước khi bật lại binding với cùng định danh. Việc phục hồi scheduler độc lập với down migration.
 ## Kiểm thử và phạm vi
 
 Job `survey-assignment` của **CI Core - focused development** tạo phân công thật trên GIS/PostGIS riêng, chạy Framework native với một cơ sở dữ liệu riêng, rồi gửi qua HTTPS loopback. Job kiểm chứng từ chối nguồn khác, từ chối khóa sai, lưu lịch gửi lại, hai tác vụ chạy đồng thời, giữ một biên nhận khi mất xác nhận, và ngừng gửi khi thu hồi đăng ký. Rauthy và môi trường Live giữ các cổng nghiệm thu riêng. Phạm vi relay này áp dụng cho `survey_assigned`.
