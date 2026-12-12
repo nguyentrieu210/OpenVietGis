@@ -194,26 +194,12 @@ impl EditScope<'_> {
     /// Active unrestricted project editors (or owners/admins), by display name.
     pub(super) async fn eligible(&mut self) -> Result<Vec<(Uuid, String)>, EditError> {
         let (organization, project) = self.org_project();
-        sqlx::query_as(
-            "SELECT DISTINCT u.id, u.display_name FROM org.organization_memberships m
-             JOIN identity.users u ON u.id=m.user_id AND u.status='active'
-             JOIN workspace.projects pr ON pr.organization_id=m.organization_id AND pr.id=$2
-             WHERE m.organization_id=$1 AND m.status='active' AND (
-               m.role IN ('owner','admin') OR (
-                 NOT EXISTS(SELECT 1 FROM gis_access.scoped_members sm
-                   WHERE sm.organization_id=$1 AND sm.project_id=$2 AND sm.user_id=u.id)
-                 AND EXISTS(SELECT 1 FROM org.resource_grants g WHERE g.organization_id=$1
-                   AND g.membership_id=m.id AND g.subject_kind='membership'
-                   AND g.revoked_at IS NULL AND g.role IN ('manager','editor','contributor')
-                   AND (g.scope_kind='organization'
-                     OR (g.scope_kind='workspace' AND g.workspace_id=pr.workspace_id)
-                     OR (g.scope_kind='project' AND g.project_id=pr.id)))
-               )
-             ) ORDER BY u.display_name, u.id",
+        crate::catalog::eligible_project_editors(
+            &mut **self.tx.tx_mut(),
+            organization,
+            project,
+            None,
         )
-        .bind(organization)
-        .bind(project)
-        .fetch_all(&mut **self.tx.tx_mut())
         .await
         .map_err(db_error)
     }

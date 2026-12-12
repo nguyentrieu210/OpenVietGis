@@ -19,6 +19,7 @@ jobs:
       rust: ${{ steps.scope.outputs.rust }}
       web: ${{ steps.scope.outputs.web }}
       mcp: ${{ steps.scope.outputs.mcp }}
+      survey_assignment: ${{ steps.survey-scope.outputs.changed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,6 +38,20 @@ jobs:
         run: |
           cargo test --locked -p ovg-ops ci_focus
           cargo run --locked -q -p ovg-ops -- ci-focus
+      - name: Detect House Numbering assignment changes
+        id: survey-scope
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha }}
+          CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [[ -z "$BEFORE" ]] || [[ -n "$(git diff --name-only "$BEFORE" "$CANDIDATE" -- \
+            crates/ovg-storage/src/house_numbering/field.rs \
+            modules/house_numbering/migrations/sql/0012_assignment_outbox.up.sql \
+            apps/api-rust/tests/house_numbering_integration/assignment_outbox.rs)" ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
   rust:
     needs: scope
     if: needs.scope.outputs.rust == 'true'
@@ -79,6 +94,39 @@ jobs:
           workspaces: apps/mcp-rust
       - name: Native MCP targeted tests
         run: cargo test --locked --manifest-path apps/mcp-rust/Cargo.toml
+  survey-assignment:
+    needs: scope
+    if: needs.scope.outputs.survey_assignment == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      COMPOSE_PROJECT_NAME: openvietgis-survey-assignment-ci
+      OPENVIETGIS_TEST_DATABASE_URL: postgresql+psycopg://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_test
+      OVG085_TEST_ISOLATED: "1"
+      OVG085_TEST_RUNTIME_URL: postgres://openvietgis_runtime:openvietgis-runtime-dev@127.0.0.1:54330/openvietgis_test
+      OVG_HN_TEST_ADMIN_URL: postgres://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.89.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ovg-focused-survey-assignment
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gdal-bin libgdal-dev
+      - run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
+      - name: Apply native schema and exercise assignment routes on real PostGIS
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          cargo build --locked -p ovg-storage --bin ovg-migrate
+          cargo run --locked -q -p ovg-ops -- run-with-test-database \
+            cargo test --locked -p openvietgis-api-rust --test house_numbering_integration -- \
+            --ignored --exact assignment_outbox::survey_assignment_outbox_records_only_committed_eligible_changes
   web:
     needs: scope
     if: needs.scope.outputs.web == 'true'
@@ -111,21 +159,23 @@ jobs:
           pnpm --filter @openvietgis/frontend exec node spec083-cad-snap-smoke.mjs
   development-summary:
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft)
-    needs: [scope, rust, mcp, web]
+    needs: [scope, rust, mcp, web, survey-assignment]
     runs-on: ubuntu-24.04
     env:
       SCOPE: ${{ needs.scope.result }}
       RUST: ${{ needs.rust.result }}
       MCP: ${{ needs.mcp.result }}
       WEB: ${{ needs.web.result }}
+      SURVEY_ASSIGNMENT: ${{ needs.survey-assignment.result }}
       RUST_REQUIRED: ${{ needs.scope.outputs.rust }}
       MCP_REQUIRED: ${{ needs.scope.outputs.mcp }}
       WEB_REQUIRED: ${{ needs.scope.outputs.web }}
+      SURVEY_ASSIGNMENT_REQUIRED: ${{ needs.scope.outputs.survey_assignment }}
     steps:
       - name: Report diagnostic result only
         run: |
           test "$SCOPE" = success
-          for result in "$RUST_REQUIRED:$RUST" "$MCP_REQUIRED:$MCP" "$WEB_REQUIRED:$WEB"; do
+          for result in "$RUST_REQUIRED:$RUST" "$MCP_REQUIRED:$MCP" "$WEB_REQUIRED:$WEB" "$SURVEY_ASSIGNMENT_REQUIRED:$SURVEY_ASSIGNMENT"; do
             case "$result" in true:success|false:skipped) ;; *) exit 1 ;; esac
           done
           echo 'Focused checks only. Not full CI, not release approval.' >> "$GITHUB_STEP_SUMMARY"

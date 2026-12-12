@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::buildings::get_building;
 use super::{append_audit, db_error, wire, wire_py, AuditActor};
-use crate::catalog::ProjectRead;
+use crate::catalog::{eligible_project_editors, ProjectRead};
 
 /// Raised where Python calls `prepare("manage")` mid-operation; HTTP renders the
 /// Core `{"detail": "missing permission: project.manage"}` 403.
@@ -55,6 +55,28 @@ pub struct AssignmentInput {
     pub target_count: Option<i32>,
 }
 
+async fn require_eligible_assignee(
+    edit: &mut ProjectRead<'_>,
+    assignee: Uuid,
+) -> Result<(), AppError> {
+    let organization = edit.organization_id();
+    let project = edit.project_id();
+    let eligible = eligible_project_editors(
+        &mut **edit.transaction(),
+        organization,
+        project,
+        Some(assignee),
+    )
+    .await
+    .map_err(db_error)?;
+    if eligible.is_empty() {
+        return Err(validation(
+            "Assignee must be an active unrestricted project editor",
+        ));
+    }
+    Ok(())
+}
+
 pub async fn create_assignment(
     edit: &mut ProjectRead<'_>,
     actor: AuditActor<'_>,
@@ -63,6 +85,7 @@ pub async fn create_assignment(
     if input.ends_on.is_some_and(|ends| ends < input.starts_on) {
         return Err(validation("assignment end date precedes start date"));
     }
+    require_eligible_assignee(edit, input.assignee_actor_id).await?;
     let now = Timestamp::now();
     let id = Uuid::new_v4();
     let row = sqlx::query(
@@ -131,6 +154,7 @@ pub async fn reassign_assignment(
     .await
     .map_err(db_error)?
     .ok_or_else(|| AppError::conflict("STALE_ASSIGNMENT", "assignment is stale or missing"))?;
+    require_eligible_assignee(edit, assignee_actor_id).await?;
     let result = wire_py(&row)?;
     append_audit(
         edit,

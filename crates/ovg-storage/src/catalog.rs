@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::PgRow;
-use sqlx::Row;
+use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::{DbPool, TenantTransaction};
@@ -43,6 +43,37 @@ pub struct ProjectRead<'a> {
     edit_authorized: bool,
     manage_authorized: bool,
     service_display_name: Option<String>,
+}
+
+/// Active project editors eligible for assignment by a human. Call in an
+/// already authorized project transaction. `None` returns the full picker list.
+pub(crate) async fn eligible_project_editors(
+    connection: &mut PgConnection,
+    organization_id: Uuid,
+    project_id: Uuid,
+    assignee: Option<Uuid>,
+) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT DISTINCT u.id, u.display_name FROM org.organization_memberships m
+         JOIN identity.users u ON u.id=m.user_id AND u.status='active'
+         JOIN workspace.projects pr ON pr.organization_id=m.organization_id AND pr.id=$2
+         WHERE m.organization_id=$1 AND m.status='active' AND ($3::uuid IS NULL OR u.id=$3)
+         AND (m.role IN ('owner','admin') OR (
+           NOT EXISTS(SELECT 1 FROM gis_access.scoped_members sm
+             WHERE sm.organization_id=$1 AND sm.project_id=$2 AND sm.user_id=u.id)
+           AND EXISTS(SELECT 1 FROM org.resource_grants g WHERE g.organization_id=$1
+             AND g.membership_id=m.id AND g.subject_kind='membership'
+             AND g.revoked_at IS NULL AND g.role IN ('manager','editor','contributor')
+             AND (g.scope_kind='organization'
+               OR (g.scope_kind='workspace' AND g.workspace_id=pr.workspace_id)
+               OR (g.scope_kind='project' AND g.project_id=pr.id)))
+         )) ORDER BY u.display_name, u.id",
+    )
+    .bind(organization_id)
+    .bind(project_id)
+    .bind(assignee)
+    .fetch_all(connection)
+    .await
 }
 
 /// Proof that an unscoped actor can currently read one active layer.

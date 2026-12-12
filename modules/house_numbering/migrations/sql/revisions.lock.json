@@ -44,6 +44,10 @@
     "hn_0011_survey_signoffs": {
       "up_sha256": "2bad2d8a6fc6bf81c2eeafd829786d34f7df4412b8cbf93e6e1410099fbce2f5",
       "down_sha256": "a94f5b96f483220cc656f1451e553cd6f5f66547b17de1c58ecfb37adc4ed8a6"
+    },
+    "hn_0012_assignment_outbox": {
+      "up_sha256": "0608c9c4fb017e789fd471681ba3e004e2e6eb4192c12783c525759fd9a6dbfc",
+      "down_sha256": "b69b093f26aeecca860a618b520be18c9000b6c8403997dd629603bd9c333d86"
     }
   }
 }
