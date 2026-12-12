@@ -101,3 +101,10 @@
    as the command search beside it. */
 .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header.top .ovg-layout-controls-host .arco-btn{height:28px;padding:0 10px;border:1px solid var(--ovg-ui-line);border-radius:4px;background:transparent;color:var(--color-text-2);font-size:12px;font-weight:400}
 .ovg-adaptive-frame:is(.qgis-studio,.ovg-studio) .ovg-adaptive-main>header.top .ovg-layout-controls-host .arco-btn:is(:hover,[aria-expanded=true]){background:var(--color-fill-2);color:rgb(var(--primary-6))}
+
+.ovg-project-header button.ovg-project-home {
+  appearance:none; background:transparent; border:0; padding:0; margin:0;
+  text-align:start; font:inherit; cursor:pointer; min-height:28px;
+}
+.ovg-project-header button.ovg-project-home:hover .brand-wordmark b {text-decoration:underline}
+.ovg-project-header button.ovg-project-home:focus-visible {outline:2px solid currentColor;outline-offset:2px}
