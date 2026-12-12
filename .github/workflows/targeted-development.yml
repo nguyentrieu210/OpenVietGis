@@ -135,6 +135,15 @@ jobs:
           cargo run --locked -q -p ovg-ops -- run-with-test-database \
             cargo test --locked -p openvietgis-api-rust --test house_numbering_integration -- \
             --ignored --exact assignment_outbox::survey_assignment_outbox_records_only_committed_eligible_changes
+          relay_org="$(docker compose -f infra/dev/compose.yaml exec -T postgres-test \
+            psql -XqAt -U openvietgis -d openvietgis_test \
+            -c 'SELECT DISTINCT organization_id FROM house_numbering.assignment_outbox')"
+          [[ "$relay_org" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
+          printf 'OVG_SURVEY_RELAY_FIXTURE_ORG=%s\n' "$relay_org" >> "$GITHUB_ENV"
+      - name: Exercise the gated manager completion routes on PostGIS
+        run: |
+          cargo test --locked -p openvietgis-api-rust --test house_numbering_integration -- \
+            --ignored --exact assignment_completion::survey_completion_is_explicit_scoped_revision_bound_and_idempotent
       - uses: actions/checkout@v4
         if: needs.scope.outputs.survey_relay == 'true'
         with:

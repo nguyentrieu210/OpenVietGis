@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::catalog::ProjectRead;
 
 mod assignment;
+mod assignment_completion;
 mod buildings;
 mod field;
 mod files;
@@ -23,6 +24,7 @@ mod records;
 mod route_import;
 
 pub use assignment::*;
+pub use assignment_completion::*;
 pub use buildings::*;
 pub use field::*;
 pub use files::*;

@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 #[path = "../../../../crates/ovg-storage/tests/common/mod.rs"]
-mod common;
+pub(super) mod common;
 
 use crate::numbering_fixture::{expect, setup};
 use crate::support::{self, Env, Who};

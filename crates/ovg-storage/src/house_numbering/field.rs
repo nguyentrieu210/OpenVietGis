@@ -55,7 +55,7 @@ pub struct AssignmentInput {
     pub target_count: Option<i32>,
 }
 
-async fn require_eligible_assignee(
+pub(super) async fn require_eligible_assignee(
     edit: &mut ProjectRead<'_>,
     assignee: Uuid,
 ) -> Result<(), AppError> {
@@ -73,22 +73,33 @@ async fn require_eligible_assignee(
     Ok(())
 }
 
-async fn record_assignment_event(
+pub(super) enum AssignmentEvent {
+    Assigned,
+    Completed,
+}
+
+pub(super) async fn record_assignment_event(
     edit: &mut ProjectRead<'_>,
     assignment_id: Uuid,
     revision: i64,
     occurred_at: Timestamp,
+    event: AssignmentEvent,
 ) -> Result<(), AppError> {
+    let kind = match event {
+        AssignmentEvent::Assigned => "survey_assigned",
+        AssignmentEvent::Completed => "survey_completed",
+    };
     sqlx::query(
         "INSERT INTO house_numbering.assignment_outbox (
-            organization_id, project_id, assignment_id, assignment_revision, occurred_at
-         ) VALUES ($1, $2, $3, $4, $5)",
+            organization_id, project_id, assignment_id, assignment_revision, occurred_at, kind
+         ) VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(edit.organization_id())
     .bind(edit.project_id())
     .bind(assignment_id)
     .bind(revision)
     .bind(occurred_at)
+    .bind(kind)
     .execute(&mut **edit.transaction())
     .await
     .map_err(db_error)?;
@@ -131,7 +142,7 @@ pub async fn create_assignment(
     .await
     .map_err(db_error)?;
     let result = wire_py(&row)?;
-    record_assignment_event(edit, id, 1, now).await?;
+    record_assignment_event(edit, id, 1, now, AssignmentEvent::Assigned).await?;
     append_audit(
         edit,
         actor,
@@ -187,7 +198,14 @@ pub async fn reassign_assignment(
         .map_err(db_error)?
     {
         let revision = row.try_get("revision").map_err(db_error)?;
-        record_assignment_event(edit, assignment_id, revision, now).await?;
+        record_assignment_event(
+            edit,
+            assignment_id,
+            revision,
+            now,
+            AssignmentEvent::Assigned,
+        )
+        .await?;
     }
     append_audit(
         edit,
