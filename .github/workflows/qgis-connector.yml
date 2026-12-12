@@ -62,7 +62,17 @@ jobs:
             tools/tests/test_managed_sync_cancellation.py \
             tools/tests/test_qgis_desktop_recovery.py
       - name: Verify Rust QGIS package guardrails
-        run: cargo test --locked -p qgis-plugin-packager
+        run: cargo test --locked -p qgis-plugin-packager -p ovg-qgis-snapshots
+      - name: Check Rust snapshot decisions in a packaged Linux connector
+        run: |
+          cargo build --locked -p ovg-qgis-snapshots -p qgis-plugin-packager
+          target/debug/qgis-plugin-packager --native --output dist/connector-linux.zip
+          mkdir -p "$RUNNER_TEMP/native-qa/integrations/qgis_plugin"
+          unzip -q dist/connector-linux.zip -d "$RUNNER_TEMP/native-qa/integrations/qgis_plugin"
+          cp -r tools .github "$RUNNER_TEMP/native-qa/"
+          cd "$RUNNER_TEMP/native-qa"
+          python -c "from integrations.qgis_plugin.openvietgis_connector import snapshot_native as s; assert s.AVAILABLE"
+          python -m pytest -q tools/tests
       - name: Verify Rust publisher key rotation tool
         run: cargo test --locked -p plugin-key-rotation
       - name: Package installable experimental QGIS plugin

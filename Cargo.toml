@@ -14,6 +14,7 @@ members = [
     "crates/ovg-module-sdk",
     "crates/ovg-formats",
     "tools/qgis-packager-rust",
+    "integrations/qgis_plugin/native",
     "tools/ovg-ops",
     "tools/ovg-pyjson",
     "packages/plugin-sdk/webhook-rust",

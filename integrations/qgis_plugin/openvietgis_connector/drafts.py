@@ -8,6 +8,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from . import snapshot_native
+
 
 def draft_path(root: Path, origin: str, organization: str, project: str, layer: str) -> Path:
     key = hashlib.sha256(json.dumps([origin, organization, project, layer]).encode()).hexdigest()
@@ -41,6 +43,8 @@ def merge_snapshots(
     baseline: dict[str, Any], local: dict[str, Any], remote: dict[str, Any]
 ) -> tuple[dict[str, Any], list[str]]:
     """Three-way merge by stable ID; never silently overwrite concurrent edits."""
+    if snapshot_native.AVAILABLE:
+        return snapshot_native.merge(baseline, local, remote)
     missing = object()
     merged = {}
     conflicts = []

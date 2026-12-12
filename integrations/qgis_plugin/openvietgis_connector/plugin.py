@@ -21,7 +21,6 @@ Security boundaries:
 from __future__ import annotations
 
 import base64
-import contextlib
 import ctypes
 import hashlib
 import json
@@ -29,8 +28,6 @@ import os
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 import webbrowser
 from pathlib import Path
 from typing import Any
@@ -56,11 +53,9 @@ from qgis.PyQt.QtCore import (
     QDateTime,
     QSettings,
     Qt,
-    QThread,
     QTime,
     QTimer,
     QVariant,
-    pyqtSignal,
 )
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
@@ -86,13 +81,11 @@ from qgis.PyQt.QtWidgets import (
 
 from .browser_login import BrowserLogin
 from .client import (
-    USER_AGENT,
     ApiError,
     OpenVietGisConfig,
     OpenVietGisError,
     QgisLayerInfo,
     SyncPreviewResult,
-    build_integration_events_url,
     decode_pairing_code,
     download_layer_geopackage,
     fetch_qgis_profile,
@@ -102,19 +95,17 @@ from .client import (
 from .drafts import draft_path, merge_snapshots, read_draft, rebind_pending, write_draft
 from .managed_client import (
     ManagedSessionInfo,
-    build_managed_events_url,
     diff_managed_snapshots,
     fetch_managed_delta,
     get_managed_commit_receipt,
-    iter_managed_events,
     list_desktop_commands,
     load_managed_layers,
-    managed_reconnect_delay,
     native_geometry_wkt,
     respond_desktop_command,
     send_pending_commit,
     validate_managed_operations,
 )
+from .realtime import _ManagedRealtimeWorker, _RealtimeEventWorker
 from .snapshot_cache import clear_snapshots
 from .workspace import (
     SyncPreview as WorkspaceSyncPreview,
@@ -175,162 +166,6 @@ def _dpapi_unprotect(stored: str) -> str:
                 kernel32.LocalFree(out_blob.pbData)
         return ""
     return ""
-
-
-class _RealtimeEventWorker(QThread):
-    """Background SSE listener receiving PostgreSQL NOTIFY spatial_change events."""
-
-    spatial_changed = pyqtSignal()
-    status_changed = pyqtSignal(str)
-
-    def __init__(self, config: OpenVietGisConfig, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._config = config
-        self._stop_requested = False
-        self._active_response: Any = None
-
-    def stop(self) -> None:
-        self._stop_requested = True
-        resp = self._active_response
-        self._active_response = None
-        if resp is not None:
-            with contextlib.suppress(OSError, ValueError):
-                resp.close()
-
-    def run(self) -> None:
-        url = build_integration_events_url(self._config)
-        while not self._stop_requested:
-            req = urllib.request.Request(
-                url,
-                headers={
-                    "Authorization": f"Bearer {self._config.bearer_token}",
-                    "Accept": "text/event-stream",
-                    "Cache-Control": "no-cache",
-                    "User-Agent": USER_AGENT,
-                },
-                method="GET",
-            )
-            try:
-                resp = urllib.request.urlopen(req, timeout=65.0)
-                self._active_response = resp
-                self.status_changed.emit("🟢 Realtime: Đã kết nối (chờ thay đổi từ Web/nhóm)")
-                current_event = ""
-                while not self._stop_requested:
-                    raw_line = resp.readline()
-                    if not raw_line:
-                        break
-                    line = raw_line.decode("utf-8", errors="ignore").strip()
-                    if line.startswith("event:"):
-                        current_event = line.split(":", 1)[1].strip()
-                    elif line.startswith("data:") and current_event == "spatial_change":
-                        self.spatial_changed.emit()
-                        current_event = ""
-                    elif not line:
-                        current_event = ""
-            except urllib.error.HTTPError as exc:
-                if exc.code in (401, 403):
-                    self.status_changed.emit("🔴 Realtime: Hết phiên hoặc không đủ quyền.")
-                    break
-                self.status_changed.emit("🟡 Realtime: Đang kết nối lại...")
-            except (urllib.error.URLError, OSError, TimeoutError):
-                if not self._stop_requested:
-                    self.status_changed.emit("🟡 Realtime: Mất kết nối, đang thử lại...")
-            finally:
-                resp = self._active_response
-                self._active_response = None
-                if resp is not None:
-                    with contextlib.suppress(OSError, ValueError):
-                        resp.close()
-            if not self._stop_requested:
-                for _ in range(30):
-                    if self._stop_requested:
-                        break
-                    time.sleep(0.1)
-
-
-class _ManagedRealtimeWorker(QThread):
-    """R029 SSE listener: delta wakeups, session revocation, and AI desktop commands."""
-
-    spatial_changed = pyqtSignal()
-    session_revoked = pyqtSignal()
-    desktop_command = pyqtSignal()
-    status_changed = pyqtSignal(str)
-
-    def __init__(
-        self,
-        config: OpenVietGisConfig,
-        session_id: str,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self._config = config
-        self._session_id = session_id
-        self._stop_requested = False
-        self._active_response: Any = None
-
-    def stop(self) -> None:
-        self._stop_requested = True
-        resp = self._active_response
-        self._active_response = None
-        if resp is not None:
-            with contextlib.suppress(OSError, ValueError):
-                resp.close()
-
-    def run(self) -> None:
-        url = build_managed_events_url(self._config, self._session_id)
-        failures = 0
-        while not self._stop_requested:
-            req = urllib.request.Request(
-                url,
-                headers={
-                    "Authorization": f"Bearer {self._config.bearer_token}",
-                    "Accept": "text/event-stream",
-                    "Cache-Control": "no-cache",
-                    "User-Agent": USER_AGENT,
-                },
-                method="GET",
-            )
-            try:
-                resp = urllib.request.urlopen(req, timeout=65.0)
-                self._active_response = resp
-                self.status_changed.emit("🟢 Đã kết nối · Đang nhận cập nhật từ Web")
-                # Catch changes missed while disconnected; polling remains a fallback.
-                self.spatial_changed.emit()
-                self.desktop_command.emit()
-                connected_at = time.monotonic()
-                for event in iter_managed_events(resp, lambda: self._stop_requested):
-                    if self._stop_requested:
-                        return
-                    failures = 0
-                    if event == "spatial_change":
-                        self.spatial_changed.emit()
-                    elif event == "session_revoked":
-                        self.session_revoked.emit()
-                        return
-                    elif event == "desktop_command":
-                        self.desktop_command.emit()
-                if time.monotonic() - connected_at >= 30:
-                    failures = 0
-            except urllib.error.HTTPError as exc:
-                if exc.code in (401, 403, 410):
-                    self.session_revoked.emit()
-                    break
-                self.status_changed.emit("🟡 Đang kết nối lại...")
-            except (urllib.error.URLError, OSError, TimeoutError, ApiError, ValueError):
-                if not self._stop_requested:
-                    self.status_changed.emit("🟡 Mất kết nối · Đang thử lại...")
-            finally:
-                resp = self._active_response
-                self._active_response = None
-                if resp is not None:
-                    with contextlib.suppress(OSError, ValueError):
-                        resp.close()
-            if not self._stop_requested:
-                failures += 1
-                for _ in range(int(managed_reconnect_delay(failures) * 10)):
-                    if self._stop_requested:
-                        break
-                    time.sleep(0.1)
 
 
 class OpenVietGisConnectorDialog(QDialog):

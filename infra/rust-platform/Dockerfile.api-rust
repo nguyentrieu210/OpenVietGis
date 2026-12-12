@@ -6,6 +6,7 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY apps/api-rust apps/api-rust
 COPY crates crates
 COPY tools/qgis-packager-rust tools/qgis-packager-rust
+COPY integrations/qgis_plugin/native integrations/qgis_plugin/native
 COPY tools/qgis-parity tools/qgis-parity
 COPY tools/ovg-ops tools/ovg-ops
 COPY tools/ovg-pyjson tools/ovg-pyjson

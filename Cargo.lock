@@ -2063,6 +2063,10 @@ name = "ovg-pyjson"
 version = "0.2.0"
 
 [[package]]
+name = "ovg-qgis-snapshots"
+version = "0.2.0"
+
+[[package]]
 name = "ovg-spatial"
 version = "0.2.0"
 dependencies = [
