@@ -7,7 +7,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = REPO_ROOT / "integrations/qgis_plugin/openvietgis_connector/plugin.py"
-WEB = REPO_ROOT / "apps/frontend/src/QgisBindingManager.tsx"
+PACKAGE_CI = REPO_ROOT / ".github/workflows/qgis-connector.yml"
 
 
 def test_simple_plugin_has_one_primary_open_save_flow() -> None:
@@ -53,9 +53,9 @@ def test_simple_plugin_preserves_edit_recovery_guards() -> None:
 
 
 def test_download_and_version_are_consistent() -> None:
-    web = WEB.read_text(encoding="utf-8")
+    workflow = PACKAGE_CI.read_text(encoding="utf-8")
     meta = (PLUGIN.parent / "metadata.txt").read_text(encoding="utf-8")
     assert 'version=1.0.0' in meta
-    assert 'openvietgis_connector-1.0.0.zip' in web
-    assert '⬇ Tải công cụ QGIS' in web
+    assert '--output dist/openvietgis_connector-1.0.0.zip' in workflow
+    assert 'sha256sum -c openvietgis_connector-1.0.0.zip.sha256' in workflow
     assert 'R029 Managed Realtime (Không .gpkg)' not in PLUGIN.read_text(encoding="utf-8")

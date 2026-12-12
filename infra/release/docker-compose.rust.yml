@@ -103,7 +103,7 @@ services:
     ports:
       - "127.0.0.1:${HTTP_PORT:?set a dedicated unused staging port}:80"
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/index.html"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/v1/ops/health/ready"]
       interval: 15s
       timeout: 5s
       retries: 5

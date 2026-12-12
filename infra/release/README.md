@@ -38,7 +38,8 @@ cargo run --locked -q -p ovg-ops -- image-manifest release-images.json \
 ```
 
 The override requires Compose >=2.24.4 (verified with 2.26.1) and the
-`api`, `web`, `migrate` and `postgres` service layout. The repository's
+`api`, `web`, `migrate` and `postgres` service layout. The `web` role is now an API proxy only.
+Its health probe uses `/api/v1/ops/health/ready`. Client routes require an external host. The repository's
 [self-host fixture](../prod/README.md) uses that layout with local builds.
 The VPS live Compose is managed outside this repository. Keep credentials,
 rendered config and deployment files out of Git. An operator must review the

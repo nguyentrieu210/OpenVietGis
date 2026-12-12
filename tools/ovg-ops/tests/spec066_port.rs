@@ -37,11 +37,11 @@ fn step_runs(steps: &Y) -> Vec<&str> {
 // ------------------------------------------------ test_spec066_build_pipeline.py
 
 #[test]
-fn frontend_dependency_layer_covers_all_workspace_manifests() {
+fn api_proxy_is_independent_of_sdk_dependencies() {
     let docker = read("infra/prod/Dockerfile.web");
-    let (before, after) = docker
-        .split_once("RUN pnpm validate:runtime && pnpm install --frozen-lockfile")
-        .expect("dependency-install layer in Dockerfile.web");
+    assert!(!docker.contains("pnpm"));
+    assert!(!docker.contains("node:"));
+    assert!(docker.contains("COPY infra/prod/nginx.conf /etc/nginx/conf.d/default.conf"));
     let workspace = yaml("pnpm-workspace.yaml");
     let mut manifests = BTreeSet::new();
     for pattern in workspace["packages"].strs() {
@@ -55,7 +55,7 @@ fn frontend_dependency_layer_covers_all_workspace_manifests() {
     assert!(!manifests.is_empty());
     let install_hooks = ["preinstall", "install", "postinstall", "prepare"];
     for path in &manifests {
-        assert!(before.contains(&format!("COPY {path} ./{path}")), "{path}");
+        assert!(!docker.contains(path), "{path}");
         // An unexpected install hook may require application source.
         for script in npm_script_names(path) {
             assert!(
@@ -64,17 +64,13 @@ fn frontend_dependency_layer_covers_all_workspace_manifests() {
             );
         }
     }
-    assert!(after.contains("COPY apps/frontend ./apps/frontend"));
-    assert!(after.contains("COPY packages ./packages"));
-    assert!(after.contains("COPY modules ./modules"));
-    assert!(after.contains("pnpm --filter @openvietgis/frontend build"));
 }
 
 #[test]
 fn pr_cancellation_cannot_cancel_main_or_manual_runs() {
     for name in [
         "ci.yml",
-        "e17-web-parity.yml",
+        "targeted-development.yml",
         "rust-platform.yml",
         "rust-mcp.yml",
         "e16-mcp-retained.yml",
@@ -239,28 +235,19 @@ fn full_ci_is_not_path_filtered_for_prs_or_main() {
 }
 
 #[test]
-fn desktop_installers_are_explicit_release_jobs() {
-    for name in ["spec074-cad-sidecar.yml", "spec076-desktop-package.yml"] {
-        let triggers = yaml_top(&workflow(name), "on");
-        assert!(triggers.has("workflow_call"), "{name}");
-        assert!(triggers.has("workflow_dispatch"), "{name}");
-        assert!(!triggers.has("pull_request"), "{name}");
-        assert!(!triggers.has("push"), "{name}");
-    }
-    let release = yaml_top(&workflow("release-desktop.yml"), "on");
-    assert!(release.has("workflow_dispatch"));
-    assert!(!release.has("pull_request"));
-    let platform = yaml_top(&workflow("ci-platform.yml"), "jobs");
-    assert!(platform.has("platform-gate"));
-    for name in [
-        "spec074-wave0.yml",
-        "spec074-wave1.yml",
-        "spec074-wave4-managed.yml",
-        "spec077-ui.yml",
-    ] {
-        let triggers = yaml_top(&workflow(name), "on");
-        assert!(triggers.has("workflow_call"), "{name}");
-        assert!(!triggers.has("pull_request"), "{name}");
+fn release_workflows_do_not_build_retired_clients() {
+    let names = workflow_files();
+    assert!(names.contains(&"release-images.yml".to_string()));
+    for name in names {
+        let body = read(&workflow(&name));
+        for path in [
+            "apps/desktop/",
+            "apps/mobile-flutter/",
+            "apps/frontend/",
+            "@openvietgis/frontend",
+        ] {
+            assert!(!body.contains(path), "{name}: {path}");
+        }
     }
 }
 
@@ -290,18 +277,22 @@ fn native_postgis_qualification_runs_for_rust_source_changes() {
 // ------------------------------------------------ test_spec066_cleanup_state.py
 
 #[test]
-fn single_frontend_workspace_and_release_consumers() {
+fn workspace_keeps_api_contracts_and_excludes_client_hosts() {
     let workspace = yaml("pnpm-workspace.yaml");
-    let packages = workspace["packages"].strs();
-    assert!(!packages.contains(&"apps/web"));
-    assert!(packages.contains(&"apps/frontend"));
-    assert!(!exists("apps/web"));
+    assert_eq!(workspace["packages"].strs(), vec!["packages/client-sdk"]);
     let lock = read("pnpm-lock.yaml");
-    assert!(!lock.contains("\n  apps/web:\n"));
-    assert!(lock.contains("\n  apps/frontend:\n"));
-    let docker = read("infra/prod/Dockerfile.web");
-    assert!(!docker.contains("apps/web/package.json"));
-    assert!(docker.contains("apps/frontend/package.json"));
+    assert!(lock.contains("\n  packages/client-sdk:"));
+    for dir in [
+        "apps/web",
+        "apps/frontend",
+        "apps/desktop",
+        "apps/mobile-flutter",
+        "packages/ui-react",
+        "packages/ui-flutter",
+    ] {
+        assert!(!exists(dir), "{dir}");
+        assert!(!lock.contains(&format!("\n  {dir}:")), "{dir}");
+    }
 }
 
 #[test]

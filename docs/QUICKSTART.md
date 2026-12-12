@@ -1,6 +1,6 @@
 # Rust-native local development (development candidate)
 
-This guide runs the Rust API, React frontend, PostGIS and Rauthy against a local development database. Install Rust 1.89 or later, Node 26, pnpm 12.21.0 and Docker Compose. Native host builds have separate requirements.
+This guide runs the Rust API, PostGIS and Rauthy against a local development database. Install Rust 1.89 or later, Node 26, pnpm 12.21.0 and Docker Compose.
 
 ```bash
 git clone https://github.com/nguyentrieu210/OpenVietGis.git
@@ -9,7 +9,7 @@ npm install --global pnpm@12.21.0
 pnpm install --frozen-lockfile
 ```
 
-Prepare the isolated Rauthy configuration and TLS, then start the identity stack and retrieve the generated client secret. Use the Vite callback at `http://127.0.0.1:5173/api/v1/auth/callback/rauthy`. [Local Rauthy setup](../infra/dev/RAUTHY.md)
+Prepare the isolated Rauthy configuration and TLS, then start the identity stack and retrieve the generated client secret. For an external client proxy use the registered callback at `http://127.0.0.1:5173/api/v1/auth/callback/rauthy`. [Local Rauthy setup](../infra/dev/RAUTHY.md)
 
 Wait for the local PostGIS service before applying migrations.
 
@@ -37,14 +37,15 @@ export OPENVIETGIS_API_PUBLIC_BASE_URL=http://127.0.0.1:5173
 pnpm dev:api
 ```
 
-In a second terminal (`pnpm dev:web` defaults to port `8080`, so pass `-- --port 5173` when using the stock Rauthy bootstrap callback `http://127.0.0.1:5173/api/v1/auth/callback/rauthy`):
+Check the API in a second terminal.
 
 ```bash
-pnpm --filter @openvietgis/frontend dev -- --port 5173
-curl -fsS http://127.0.0.1:8000/api/v1/health/ready
+curl -fsS http://127.0.0.1:8000/api/v1/ops/health/ready
 ```
 
-Open `http://127.0.0.1:5173` with the same literal host used in the callback. The development server proxies `/api` to port 8000. Sign-in opens the hosted Rauthy page and returns through the Vite proxy.
+Browser sign-in requires a separate client at the registered origin. In this example,
+the client forwards `/api/` from port 5173 to port 8000. Keep the Rauthy redirect and
+public URLs aligned. This repository starts no listener on 5173.
 
 `pnpm db:migrate` applies the native SQL history with `ovg-migrate`. The development reset command requires `OVG_ALLOW_DESTRUCTIVE_RESET=<database>@<port>`. [Architecture](architecture.md) · [Release policy](community/RELEASE_POLICY.md)
 

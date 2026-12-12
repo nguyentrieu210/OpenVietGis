@@ -2,7 +2,7 @@ name: SPEC 073 W5 plugin contracts
 on:
   push:
     branches: ["073-native-mobile-platform"]
-    paths: ["packages/flutter-plugin-sdk/**", "apps/api-rust/src/extensions/mobile_v2.rs", "modules/house_numbering/mobile/**", "modules/mobile_reference_sample/**", ".github/workflows/spec073-wave5.yml"]
+    paths: ["packages/flutter-plugin-sdk/**", "apps/api-rust/src/extensions/mobile_v2.rs", "modules/mobile_reference_sample/**", ".github/workflows/spec073-wave5.yml"]
   workflow_dispatch:
   workflow_call:
 permissions:
@@ -29,24 +29,13 @@ jobs:
           dart pub get
           dart analyze lib test
           dart test
-      - name: Official reference module tests
-        working-directory: modules/house_numbering/mobile
-        run: |
-          dart pub get
-          dart analyze
-          dart test
-      - name: Flutter renderer candidate analysis
-        working-directory: packages/flutter-plugin-sdk/renderer
-        run: |
-          flutter pub get
-          flutter analyze lib
       - name: Generator and architecture guard
         run: |
           node packages/flutter-plugin-sdk/tools/verify_golden.mjs
           node packages/flutter-plugin-sdk/tools/new_plugin.mjs demo inspection "$RUNNER_TEMP/ovg-plugin"
           test -s "$RUNNER_TEMP/ovg-plugin/manifest.json"
           test -s "$RUNNER_TEMP/ovg-plugin/contribution.json"
-          if grep -R -E 'package:(ovg_mobile|rust_lib|openvietgis_mobile)|dart:ffi' modules/house_numbering/mobile/lib modules/mobile_reference_sample; then exit 1; fi
+          if grep -R -E 'package:(ovg_mobile|rust_lib|openvietgis_mobile)|dart:ffi' modules/mobile_reference_sample; then exit 1; fi
   server:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

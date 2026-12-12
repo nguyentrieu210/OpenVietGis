@@ -9,8 +9,7 @@ release approval before production use.
 ## Configuration contract
 
 - The fixture builds the Rust API and `ovg-migrate` with the Rust Dockerfile,
-  uses PostGIS 18 / 3.7, and builds the web bundle with Node 26 and the pinned
-  pnpm version. Release acceptance requires independent digest selection,
+  uses PostGIS 18 / 3.7, and builds the Nginx API proxy. Release acceptance requires independent digest selection,
   OS dependency and SBOM review, vulnerability review and deployment approval.
 - Create a fresh dedicated Compose project/volumes for verification. PostgreSQL
   18's volume is mounted at `/var/lib/postgresql`. The initialization script
@@ -34,15 +33,15 @@ release approval before production use.
   and official module migrations, and must finish successfully before the API
   starts. Runtime role verification remains active. The API image runs as UID
   10001; writable artifact storage is separate from source.
-- The frontend is bound only to loopback; a separately configured TLS reverse
-  proxy must serve the public HTTPS origin and forward requests to that
+- The API gateway is bound only to loopback; a separately configured TLS reverse
+  proxy must serve the public HTTPS origin and forward /api/ requests to that
   listener. Production Settings require HTTPS origins, secure cookies, and
   distinct application secrets of at least 32 characters. The production API
   CORS policy admits only the configured web origin. Production Settings also
-  reject missing or non-HTTPS OIDC issuers. The web image serves current
-  Studio at / and /app with SPA fallback for legacy invitation URLs. Hashed
-  asset paths return 404 when absent; Vite .mjs workers have a JavaScript MIME
-  type; SSE buffering is disabled and WebSocket upgrade is forwarded. The
+  reject missing or non-HTTPS OIDC issuers. The web image forwards /api/ with
+  SSE and WebSocket support. It blocks private metrics and returns 404 on all
+  client routes. Serve client routes from a separate application at the configured
+  origin, including invitation targets and browser consent pages. The
   separate CAD relay and remote MCP service are not provisioned or enabled
   by this fixture.
 - Configure Rauthy separately with approved HTTPS issuer/client settings,

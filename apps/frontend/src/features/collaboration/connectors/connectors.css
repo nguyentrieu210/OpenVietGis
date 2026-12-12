@@ -1,9 +1,0 @@
-.ovg-connector { color: var(--color-text-1); padding: 8px; font-size: 13px; overflow-wrap: anywhere; }
-.ovg-connector :is(fieldset, details) { min-inline-size: 0; margin-block: 8px; }
-.ovg-connector fieldset { border: 1px solid var(--color-border-2); padding: 8px; }
-.ovg-connector label { display: grid; grid-template-columns: minmax(5em, 35%) minmax(0, 1fr); gap: 6px; align-items: center; margin-block: 4px; }
-.ovg-connector :is(select,input) { min-width: 0; width: 100%; box-sizing: border-box; font: inherit; color: var(--color-text-1); background: var(--color-bg-2); border: 1px solid var(--color-border-3); }
-.ovg-connector img { max-width: 100%; height: auto; }
-.ovg-connector pre { max-height: 15em; overflow: auto; }
-.ovg-connector button { margin: 2px; }
-.ovg-connector-handoff { max-width: 38rem; margin: 5vh auto; }

@@ -20,7 +20,6 @@ on:
       - "tools/tests/test_managed_delta_contract.py"
       - "tools/tests/test_managed_sync_cancellation.py"
       - "tools/tests/test_qgis_desktop_recovery.py"
-      - "apps/frontend/src/QgisConnectPage.tsx"
       - ".github/workflows/qgis-connector.yml"
   push:
     branches: ["main"]

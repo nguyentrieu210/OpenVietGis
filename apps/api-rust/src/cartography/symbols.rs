@@ -1,4 +1,4 @@
-//! SPEC 093: map symbols shared with the Web client (`apps/frontend/src/symbology/symbols.ts`):
+//! SPEC 093: cartographic symbols for external consumers:
 //! marker shapes, fill hatches, dash patterns and layer blend modes for the print renderer.
 //! Both surfaces (raster canvas and vector PDF page) draw them through `Surface`.
 
@@ -487,44 +487,33 @@ pub(crate) fn hatch_polygon<S: Surface + ?Sized>(
 mod tests {
     use super::*;
 
-    const WEB: &str = include_str!("../../../frontend/src/symbology/symbols.ts");
-
     #[test]
-    fn catalogue_matches_the_web_symbols() {
-        let block = &WEB[WEB.find("export const MARKERS={").unwrap()..];
-        let block = &block[..block.find("\n}").unwrap()];
-        assert_eq!(block.matches(":{label:").count(), MARKERS.len());
-        for (id, parts) in MARKERS {
-            let key = if id.contains('-') {
-                format!("\"{id}\":{{label:")
-            } else {
-                format!(" {id}:{{label:")
-            };
-            assert!(block.contains(&key), "{id} missing in symbols.ts");
-            for (mode, d) in *parts {
-                assert!(WEB.contains(d), "{id} path differs from symbols.ts");
-                assert!(b"fhs".contains(mode));
-                // Every command letter becomes exactly one path operation.
+    fn catalogue_matches_published_symbols() {
+        // Data from the last bundled map client (0c49d37), independent of the Rust renderer.
+        let catalogue: Value = serde_json::from_str(include_str!("symbol-catalogue.json")).unwrap();
+        let markers = catalogue["markers"].as_object().unwrap();
+        assert_eq!(markers.len(), MARKERS.len());
+        for &(id, parts) in MARKERS {
+            let reference = markers[id].as_array().unwrap();
+            assert_eq!(parts.len(), reference.len(), "{id}");
+            for (&(mode, d), expected) in parts.iter().zip(reference) {
+                assert_eq!(expected[0], char::from(mode).to_string(), "{id}");
+                assert_eq!(expected[1], d, "{id}");
+                assert!(b"fhs".contains(&mode));
                 let letters = d.chars().filter(char::is_ascii_alphabetic).count();
                 assert_eq!(marker_path(d, 12.0, 12.0, 24.0).len(), letters, "{id}: {d}");
             }
         }
-        for (id, _) in FILL_PATTERNS {
-            assert!(
-                WEB.contains(&format!("{id}:")) || WEB.contains(&format!("\"{id}\":")),
-                "{id}"
-            );
+        let patterns = catalogue["patterns"].as_array().unwrap();
+        assert_eq!(patterns.len(), FILL_PATTERNS.len());
+        for &(id, _) in FILL_PATTERNS {
+            assert!(patterns.iter().any(|name| name == id), "{id}");
         }
-        for (id, dash) in LINE_DASHES {
-            let list = dash
-                .iter()
-                .map(|n| format!("{n}"))
-                .collect::<Vec<_>>()
-                .join(",");
-            assert!(
-                WEB.contains(&format!("dash:[{list}]")) || dash.is_empty(),
-                "{id}"
-            );
+        let dashes = catalogue["dashes"].as_object().unwrap();
+        assert_eq!(dashes.len(), LINE_DASHES.len());
+        for &(id, dash) in LINE_DASHES {
+            let expected: Vec<f64> = serde_json::from_value(dashes[id].clone()).unwrap();
+            assert_eq!(expected, dash, "{id}");
         }
     }
 

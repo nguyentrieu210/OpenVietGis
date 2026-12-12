@@ -1,5 +1,0 @@
-*{box-sizing:border-box}
-:root{font-synthesis:none;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased}
-body{margin:0;background:var(--color-bg-1);color:var(--color-text-1);font-family:var(--ovg-ui-type-font-family);font-size:var(--ovg-ui-type-body)}
-:focus-visible{outline:2px solid rgb(var(--primary-6));outline-offset:3px}
-.lab-loading{min-height:100dvh;display:grid;place-items:center}

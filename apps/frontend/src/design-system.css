@@ -1,8 +1,0 @@
-/* Opt-in Tailwind utilities. Do not import preflight or reset GIS/vendor widgets. */
-@layer theme, utilities;
-@import "tailwindcss/theme.css" layer(theme) prefix(ovg);
-@import "tailwindcss/utilities.css" layer(utilities) prefix(ovg);
-@import "../../../packages/design-tokens/generated/tailwind.css";
-@import "../../../packages/ui-react/src/preferences/styles.css";
-@import "../../../packages/ui-react/src/styles.css";
-@import "../../../packages/ui-react/src/compat.css";

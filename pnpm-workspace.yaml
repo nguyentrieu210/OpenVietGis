@@ -1,6 +1,2 @@
 packages:
-  - "apps/frontend"
   - "packages/client-sdk"
-  - "packages/spatial-workspace"
-  - "packages/ui-react"
-  - "modules/*/frontend"
