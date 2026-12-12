@@ -29,9 +29,12 @@ relay_sql() {
 }
 
 # These events came from the successful assignment routes in the preceding test.
-org="$(gis -c 'SELECT DISTINCT organization_id FROM house_numbering.assignment_outbox')"
+org="${OVG_SURVEY_RELAY_FIXTURE_ORG:-$(gis -c 'SELECT DISTINCT organization_id FROM house_numbering.assignment_outbox')}"
 [[ "$org" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
-events="$(gis -c 'SELECT count(*) FROM house_numbering.assignment_outbox')"
+events="$(gis -v org="$org" <<'SQL'
+SELECT count(*) FROM house_numbering.assignment_outbox WHERE organization_id=:'org'::uuid;
+SQL
+)"
 test "$events" -gt 1
 tenant="$(gis -c 'SELECT gen_random_uuid()')"
 relay_password="$(openssl rand -hex 24)"

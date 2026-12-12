@@ -1,5 +1,6 @@
 use http::StatusCode;
 use openvietgis_api_rust::{build_router, AppConfig, AppState};
+use ovg_storage::tenancy::TenantTx;
 use serde_json::json;
 use url::Url;
 use uuid::Uuid;
@@ -119,7 +120,7 @@ async fn survey_completion_is_explicit_scoped_revision_bound_and_idempotent() {
                 house_numbering_completion_candidate: true,
                 ..AppConfig::default()
             },
-            Some(seed.pool),
+            Some(seed.pool.clone()),
         )
         .unwrap(),
     );
@@ -190,14 +191,27 @@ async fn survey_completion_is_explicit_scoped_revision_bound_and_idempotent() {
         StatusCode::OK,
     );
 
-    let foreign = crate::extension_portability::fresh_world(&env, Who::Owner).await;
+    // The shared fixture doesn't enable installation-wide self-service creation.
+    // Seed the second tenant through the same authenticated TenantTx as the first.
+    let mut tenant = TenantTx::begin(&seed.pool, owner, seed.a.1, "Survey QA owner")
+        .await
+        .unwrap();
+    let slug = support::unique("completion-foreign");
+    let (foreign, _) = tenant
+        .create_organization("Foreign completion scope", &slug)
+        .await
+        .unwrap();
+    let foreign_project = tenant
+        .create_project(foreign.id, None, "Foreign completion project", &slug)
+        .await
+        .unwrap();
+    tenant.commit().await.unwrap();
+    let foreign_org = format!("/api/v1/organizations/{}", foreign.id);
+    let foreign_project = format!("{foreign_org}/projects/{}", foreign_project.id);
     let other_manifest = expect(
         env.post(
             Who::Owner,
-            &format!(
-                "{}/extensions/official/house_numbering/register",
-                foreign.org
-            ),
+            &format!("{foreign_org}/extensions/official/house_numbering/register"),
             json!({}),
         )
         .await,
@@ -206,7 +220,7 @@ async fn survey_completion_is_explicit_scoped_revision_bound_and_idempotent() {
     expect(
         env.post(
             Who::Owner,
-            &format!("{}/extensions/activations", foreign.project),
+            &format!("{foreign_project}/extensions/activations"),
             json!({"manifest_id":other_manifest["id"]}),
         )
         .await,
@@ -215,10 +229,7 @@ async fn survey_completion_is_explicit_scoped_revision_bound_and_idempotent() {
     expect(
         env.post(
             Who::Owner,
-            &format!(
-                "{}/modules/house-numbering/assignments/{id}/complete",
-                foreign.project
-            ),
+            &format!("{foreign_project}/modules/house-numbering/assignments/{id}/complete"),
             close(1, Uuid::new_v4()),
         )
         .await,
