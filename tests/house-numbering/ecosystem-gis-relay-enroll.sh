@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Called by the staging orchestrator at project-ready, before starting the relay.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'printf "GIS relay QA enrollment failed on line %s.\n" "$LINENO" >&2' ERR
 test "${GITHUB_ACTIONS:-}" = true
 test "${OVG_GIS_STAGING_ENV:-}" = qa
 test "${OVG085_TEST_ISOLATED:-}" = 1
-test -n "${COMPOSE_PROJECT_NAME:?provide this job's isolated compose project}"
+test -n "${COMPOSE_PROJECT_NAME:?provide the isolated Compose project name}"
 witness="${1:?provide the project-ready GIS witness}"
 org="$(jq -er 'select(.version==1 and .phase=="project-ready") | .gis_organization_id' "$witness")"
 binding="${OVG_SURVEY_RELAY_BINDING:-gis-ecosystem-ci}"

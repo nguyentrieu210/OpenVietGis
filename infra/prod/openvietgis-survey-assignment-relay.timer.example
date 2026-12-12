@@ -1,0 +1,12 @@
+# Copy to /etc/systemd/system only on an approved GIS relay host.
+[Unit]
+Description=Run the OpenVietGIS House Numbering assignment relay every 30 seconds
+
+[Timer]
+OnActiveSec=30s
+OnUnitInactiveSec=30s
+AccuracySec=1s
+Unit=openvietgis-survey-assignment-relay.service
+
+[Install]
+WantedBy=timers.target

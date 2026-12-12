@@ -58,7 +58,9 @@ jobs:
             apps/api-rust/tests/house_numbering_integration/assignment_outbox.rs \
             apps/api-rust/tests/house_numbering_integration/ecosystem_staging.rs \
             tests/house-numbering/ecosystem-gis-stage.sh \
-            tests/house-numbering/ecosystem-gis-relay-enroll.sh)" ]]; then
+            tests/house-numbering/ecosystem-gis-relay-enroll.sh \
+            infra/prod/openvietgis-survey-assignment-relay.service.example \
+            infra/prod/openvietgis-survey-assignment-relay.timer.example)" ]]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -127,6 +129,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ovg-focused-survey-assignment
+      - name: Check the GIS ecosystem staging scripts
+        run: |
+          bash -n tests/house-numbering/ecosystem-gis-stage.sh
+          bash -n tests/house-numbering/ecosystem-gis-relay-enroll.sh
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gdal-bin libgdal-dev
       - run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
       - name: Apply native schema and exercise assignment routes on real PostGIS
@@ -203,6 +209,15 @@ jobs:
           esac
           BASH
           bash tests/house-numbering/ecosystem-gis-stage.sh
+      - name: Verify the Linux systemd relay examples without starting units
+        run: |
+          units="$(mktemp -d "$RUNNER_TEMP/gis-relay-units.XXXXXX")"
+          sudo install -D -m 0755 target/debug/ovg-ops /opt/openvietgis/bin/ovg-ops
+          for unit in service timer; do
+            name="openvietgis-survey-assignment-relay.$unit"
+            cp "infra/prod/$name.example" "$units/$name"
+          done
+          systemd-analyze verify "$units/openvietgis-survey-assignment-relay.service" "$units/openvietgis-survey-assignment-relay.timer"
   web:
     needs: scope
     if: needs.scope.outputs.web == 'true'
