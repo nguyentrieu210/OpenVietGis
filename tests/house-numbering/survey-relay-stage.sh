@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Run after the real House Numbering HTTP regression on the job's own PostGIS.
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
+phase='fixture setup'
+trap 'printf "Survey relay fixture failed during %s at line %s.\n" "$phase" "$LINENO" >&2' ERR
 
 test "${GITHUB_ACTIONS:-}" = true
 test "${COMPOSE_PROJECT_NAME:-}" = openvietgis-survey-assignment-ci
@@ -78,7 +80,7 @@ export OVG_SURVEY_RELAY_DATABASE_URL="postgres://gis_survey_relay_ci:$relay_pass
 export OVG_SURVEY_RELAY_FRAMEWORK_ORIGIN=https://127.0.0.1:18448
 export OVG_SURVEY_RELAY_BINDING=gis-ci
 export OVG_SURVEY_RELAY_SIGNING_KEY_FILE="$scratch/signing-key"
-export OVG_SURVEY_RELAY_CA_FILE="$scratch/tls.crt"
+export OVG_SURVEY_RELAY_CA_FILE="$scratch/ca.crt"
 export CARGO_TARGET_DIR="$RUNNER_TEMP/ovf-survey-relay-target"
 
 test "$(relay_sql -c 'SELECT count(id) FROM house_numbering.assignment_outbox')" = "$events"
@@ -99,9 +101,15 @@ OVF_ECOSYSTEM_SOURCES="$(jq -cn --arg t "$tenant" --arg o "$org" \
     --arg s "$(cat "$scratch/signing-key")" \
     '[{id:"gis-ci",tenant_id:$t,source:"gis",source_tenant_id:$o,signing_secret:$s}]')"
 
-openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj '/CN=127.0.0.1' \
-    -addext 'subjectAltName=IP:127.0.0.1' -keyout "$scratch/tls.key" \
-    -out "$scratch/tls.crt" >/dev/null 2>&1
+openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj '/CN=OpenViet relay fixture CA' \
+    -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+    -keyout "$scratch/ca.key" -out "$scratch/ca.crt" >/dev/null 2>&1
+openssl req -new -nodes -newkey rsa:2048 -subj '/CN=127.0.0.1' \
+    -keyout "$scratch/tls.key" -out "$scratch/tls.csr" >/dev/null 2>&1
+printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature,keyEncipherment' \
+    'extendedKeyUsage=serverAuth' 'subjectAltName=IP:127.0.0.1' > "$scratch/tls-ext"
+openssl x509 -req -in "$scratch/tls.csr" -CA "$scratch/ca.crt" -CAkey "$scratch/ca.key" \
+    -CAcreateserial -days 1 -extfile "$scratch/tls-ext" -out "$scratch/tls.crt" >/dev/null 2>&1
 
 (
     cd "$framework"
@@ -135,7 +143,8 @@ proxy_pid=$!
 
 wait_for_receiver() {
     for _ in $(seq 1 45); do
-        if curl --silent --fail --cacert "$scratch/tls.crt"             "$OVG_SURVEY_RELAY_FRAMEWORK_ORIGIN/api/health" >/dev/null; then
+        if curl --silent --fail --cacert "$scratch/ca.crt" \
+            "$OVG_SURVEY_RELAY_FRAMEWORK_ORIGIN/api/health" >/dev/null; then
             return
         fi
         sleep 1
@@ -143,24 +152,30 @@ wait_for_receiver() {
     echo 'The isolated Framework HTTPS fixture did not become ready' >&2
     exit 1
 }
+phase='Framework HTTPS health'
 wait_for_receiver
 
 receipt_count() {
     database ovf_survey_relay -c "SELECT count(*) FROM ovf.platform_record WHERE kind='ecosystem_event'"
 }
 
+phase='rejecting an incorrect binding'
 if OVG_SURVEY_RELAY_BINDING=other-binding "$ops" survey-assignment-relay >/dev/null 2>&1; then
     echo 'The relay accepted a binding outside its database enrollment' >&2
     exit 1
 fi
 
-OVG_SURVEY_RELAY_SIGNING_KEY_FILE="$scratch/wrong-key" "$ops" survey-assignment-relay |
-    jq -e --argjson n "$events" '.received == 0 and .retry_scheduled == $n' >/dev/null
+phase='invalid signature and durable retry'
+signature_summary="$(OVG_SURVEY_RELAY_SIGNING_KEY_FILE="$scratch/wrong-key" "$ops" survey-assignment-relay)"
+printf 'Invalid signature relay summary: %s\n' "$signature_summary"
+jq -e --argjson n "$events" '.received == 0 and .retry_scheduled == $n' <<<"$signature_summary" >/dev/null
 test "$(receipt_count)" = 0
+gis -c 'SELECT last_http_status, count(*) FROM house_numbering.assignment_relay_delivery GROUP BY last_http_status'
 test "$(gis -c "SELECT count(*) FROM house_numbering.assignment_relay_delivery
     WHERE received_at IS NULL AND attempts=1 AND last_http_status=401
       AND next_attempt_at > statement_timestamp()")" = "$events"
 
+phase='concurrent delivery of eligible records'
 # Advance the due time in this disposable database instead of waiting for steady-state backoff.
 gis -c 'UPDATE house_numbering.assignment_relay_delivery SET next_attempt_at=now()'
 "$ops" survey-assignment-relay > "$scratch/worker-a" &
@@ -169,6 +184,7 @@ worker_a=$!
 worker_b=$!
 wait "$worker_a"
 wait "$worker_b"
+cat "$scratch/worker-a" "$scratch/worker-b"
 test "$(receipt_count)" = "$events"
 test "$(gis -c "SELECT count(*) FROM house_numbering.assignment_relay_delivery
     WHERE received_at IS NOT NULL AND attempts=2 AND last_http_status=201")" = "$events"
@@ -177,6 +193,7 @@ test "$(database ovf_survey_relay -c "SELECT count(*) FROM ovf.platform_record
       AND payload->>'source_tenant_id'='$org' AND payload->>'kind'='survey_assigned'
       AND NOT (payload ?| array['project_id','assignee_actor_id','address','geometry'])")" = "$events"
 
+phase='replaying after a simulated lost local receipt'
 # Model a crash after the remote commit and before GIS saved the acknowledgement.
 gis -c 'WITH one AS (
     SELECT event_id FROM house_numbering.assignment_relay_delivery ORDER BY event_id LIMIT 1
@@ -189,6 +206,7 @@ test "$(receipt_count)" = "$events"
 test "$(gis -c "SELECT count(*) FROM house_numbering.assignment_relay_delivery
     WHERE received_at IS NOT NULL AND attempts=3 AND last_http_status=200")" = 1
 
+phase='revoking the database binding'
 # Revoking enrollment hides the queue and prevents the worker from making requests.
 gis -c "UPDATE house_numbering.assignment_relay_bindings SET enabled=false WHERE binding_id='gis-ci'"
 test "$(relay_sql -c 'SELECT count(id) FROM house_numbering.assignment_outbox')" = 0
