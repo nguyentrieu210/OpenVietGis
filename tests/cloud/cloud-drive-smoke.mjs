@@ -108,7 +108,7 @@ try {
   page.on("requestfailed", (r) => { if (new URL(r.url()).host === S3.host) parts.failed++; });
   const started = performance.now();
   await page.goto(`${WEB}/app/organizations/${org}/projects/${project}/transfers`);
-  const tool = page.getByRole("dialog", { name: "Nhập / xuất dữ liệu GIS" });
+  const tool = page.getByRole("region", { exact: true, name: "Nhập / xuất dữ liệu GIS" });
   await expect(tool).toBeVisible({ timeout: 90_000 });
   await tool.getByRole("tab", { name: "Cloud Drive (thử nghiệm)" }).click();
   const panel = tool.getByTestId("cloud-upload-panel");
