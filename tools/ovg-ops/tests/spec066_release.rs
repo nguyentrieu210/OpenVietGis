@@ -455,7 +455,10 @@ fn public_proxy_does_not_expose_private_metrics() {
     assert!(nginx.contains("location = /api/v1/ops/metrics {\n        return 404;"));
     assert!(nginx.contains("proxy_pass http://api:8000/api/;"));
     let docker = repo_file("infra/prod/Dockerfile.web");
-    assert!(docker.contains("HEALTHCHECK") && docker.contains("http://127.0.0.1/index.html"));
+    assert!(
+        docker.contains("HEALTHCHECK")
+            && docker.contains("http://127.0.0.1/api/v1/ops/health/ready")
+    );
 }
 
 // ------------------------------------------------- test_spec066_observability (build evidence)

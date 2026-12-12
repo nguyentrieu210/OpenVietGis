@@ -57,8 +57,7 @@ fn root_validation_manifest_contains_all_mandatory_categories() {
         "validate:scope",
         "validate:arch",
         "validate:docs",
-        // The Keycloak-based browser suite was deleted; a Rauthy one is not written yet.
-        "validate:e2e:offline",
+        "validate:backend",
     ] {
         assert!(scripts.iter().any(|name| name == category), "{category}");
         assert!(validate.contains(category), "{category} not in validate");
@@ -129,43 +128,19 @@ fn backend_ci_is_independent_of_javascript_dependency_install() {
     }
 }
 
-// ------------------------------------------- test_canonical_frontend_gate.py
-
 #[test]
-fn ci_validation_builds_canonical_production_frontend() {
+fn ci_checks_api_gateway_sdk_and_mcp() {
     let script = npm_script("package.json", "validate:ts");
-    assert!(script.contains("pnpm --filter @openvietgis/frontend build"));
-    let docker = read("infra/prod/Dockerfile.web");
-    assert!(docker.contains("pnpm --filter @openvietgis/frontend build"));
-    assert!(docker.contains("/app/apps/frontend/dist"));
-}
-
-#[test]
-fn canonical_frontend_has_build_script() {
-    let package = support::json("apps/frontend/package.json");
-    assert_eq!(
-        package.get("name").and_then(ovg_pyjson::J::as_str),
-        Some("@openvietgis/frontend")
-    );
-    assert!(npm_script("apps/frontend/package.json", "build").contains("vite build"));
-}
-
-#[test]
-fn ci_runs_built_workspace_and_mcp_regression() {
+    for step in ["lint", "typecheck", "test"] {
+        assert!(script.contains(&format!("pnpm -r {step}")));
+    }
     let ci = read(".github/workflows/ci.yml");
-    assert!(ci.contains("pnpm validate:canonical-smoke"));
-    // The MCP regression step moved with the MCP runtime; either location satisfies the gate.
-    assert!(
-        ci.contains("working-directory: apps/mcp") || ci.contains("apps/mcp-rust"),
-        "ci.yml has no MCP regression step"
-    );
-    assert!(
-        npm_script("package.json", "validate:canonical-smoke").contains("run-canonical-smoke.mjs")
-    );
-    let smoke = read("apps/frontend/run-canonical-smoke.mjs");
-    assert!(smoke.contains("host:\"127.0.0.1\""));
-    assert!(smoke.contains("spatial-mode-smoke.mjs"));
-    assert!(smoke.contains("core-toolkit-smoke.mjs"));
+    assert!(ci.contains("run: pnpm validate"));
+    assert!(npm_script("package.json", "validate:backend").contains("tests/backend-only.test.mjs"));
+    assert!(ci.contains("cargo test --locked --manifest-path apps/mcp-rust/Cargo.toml"));
+    let proxy = read("infra/prod/Dockerfile.web");
+    assert!(!proxy.contains("frontend"));
+    assert!(proxy.contains("/api/v1/ops/health/ready"));
 }
 
 // ------------------------------------------------- test_contracts.py (structure)

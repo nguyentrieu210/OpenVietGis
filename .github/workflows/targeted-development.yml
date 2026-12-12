@@ -235,19 +235,11 @@ jobs:
         with:
           node-version: '26'
           cache: pnpm
-      - name: Candidate E17 contract before dependency installation
-        run: node --test tests/e17/contract.mjs
+      - name: Check the API-only boundary before installing dependencies
+        run: node --test tests/backend-only.test.mjs
       - run: pnpm install --frozen-lockfile
-      - name: Typecheck changed web surface
-        run: pnpm -r typecheck
-      - name: Fast consumer unit tests (browser E2E is a separate gate)
-        run: |
-          pnpm --filter @openvietgis/client-sdk --filter @openvietgis/spatial-workspace --filter @openvietgis/frontend test
-      - name: Component browser tests
-        run: |
-          pnpm exec playwright install --with-deps chromium
-          pnpm --filter @openvietgis/ui-react test
-          pnpm --filter @openvietgis/frontend exec node spec083-cad-snap-smoke.mjs
+      - name: Validate the API consumer SDK
+        run: pnpm validate:ts
   development-summary:
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft)
     needs: [scope, rust, mcp, web, survey-assignment]

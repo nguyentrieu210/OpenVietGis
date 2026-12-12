@@ -31,15 +31,9 @@ without IDs or attributes. Disconnect explicitly revokes the pairing; closing th
 stops heartbeats, and the capability expires within 15 seconds. Pairs and results reside only
 in memory; no log of payloads; single worker only.
 
-## Isolated browser test
-Run the bridge on loopback only with OVG_HOST_ORIGIN set to the test WebGIS origin and
-OVG_PARTNER_SDK_PATH set to the approved partner SDK 1.0 from the source checkout.
-`OVG_BRIDGE_PLUGIN_DIR=apps/mcp/plugin ovg-mcp-relay` (listens on loopback 127.0.0.1:9186 by default; OVG_RELAY_LISTEN overrides, loopback only)
-Run the frontend Vite fixture on 4198 with base /rewrite/, then
-`node apps/mcp/live-browser-smoke.mjs` (OVG_SOURCE_ROOT defaults to /opt/openvietgis; OVG_MCP_BIN_DIR points at the built `ovg-mcp-*` binaries, default apps/mcp-rust/target/release).
-The smoke routes the example HTTPS partner host to the loopback relay and mocks GIS data;
-it runs the native `ovg-mcp-probe` (a real local stdio MCP client against `ovg-mcp-live`) and real MapLibre host consent/navigation.
-OVG_BRIDGE_DEV=1 permits loopback HTTP only for this fixture.
+The server distribution contains no browser plugin. Live pairing requires an external
+client which implements the existing consent protocol. The loopback relay accepts
+assets from a separately supplied `OVG_BRIDGE_PLUGIN_DIR`. Do not expose it publicly.
 
 ## Remote OAuth candidate
 The first-party panel removes manual pairing keys. It validates the logged-in GIS account,
@@ -74,5 +68,4 @@ The Python adapter was retired from this tree; the reference source remains in G
 `ovg-mcp-readonly` (stdio, fixed project), `ovg-mcp-live` (stdio, paired live tab), `ovg-mcp-relay`
 (partner plugin host and loopback relay, port 9186), and the operator tools `ovg-mcp-probe` (one tool call
 through `ovg-mcp-live`), `ovg-mcp-verify` (`live-contract --rauthy-issuer URL`, `token`) and `ovg-mcp-parity`
-(frozen-contract drift report). This directory contains the partner plugin and browser smoke
-fixtures. The HTTP service exposes only the three live tools unless `OVG_MCP_FULL_TOOLS=1` (exactly).
+(frozen-contract drift report). The HTTP service exposes only the three live tools unless `OVG_MCP_FULL_TOOLS=1` (exactly).

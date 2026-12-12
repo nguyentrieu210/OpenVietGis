@@ -1,5 +1,0 @@
-/* Legacy class hooks remain during migration. Visual primitives are owned by styles.css. */
-.ovg-ui-form{display:grid;gap:var(--ovg-ui-section-gap);min-width:0}
-.ovg-ui-form>label{display:grid;gap:var(--ovg-ui-field-gap);min-width:0}
-.ovg-ui-form :is(input:not([type=checkbox],[type=radio]),select,textarea){width:100%;min-width:0;max-width:100%}
-.ovg-ui-field>span{font-weight:500}

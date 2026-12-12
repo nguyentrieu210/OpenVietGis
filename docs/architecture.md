@@ -11,55 +11,28 @@ move implementation only with its imports, tests, assets and build references up
 
 | Directory | Ownership |
 | --- | --- |
-| `apps/frontend/` | Sole React frontend for Web and Desktop; application composition and browser adapters (unified from `apps/web-next/` under SPEC 084). |
-| `apps/desktop/` | Native Tauri host, IPC and managed desktop host; no second frontend. |
-| `apps/mobile-flutter/` | Flutter application composition and device adapters. |
 | `apps/api-rust/`, `apps/mcp-rust/` | Rust HTTP and MCP application entry points. |
 | `apps/api/` | SQL schema history under `migrations/sql`, applied by `ovg-migrate`. |
-| `apps/mcp/` | Non-Python MCP assets only (partner plugin and browser smoke scripts); the server is `apps/mcp-rust`. |
+| `apps/mcp/` | Operator documentation for the MCP binaries. |
 | `crates/` | Reusable Rust platform engines, storage, sync, processing, multi-format I/O (`ovg-formats`), terrain (`ovg-terrain`), native adapters and FFI. |
-| `packages/design-tokens/` | Canonical design definitions and generated platform tokens. |
-| `packages/ui-react/`, `packages/ui-flutter/` | Platform-specific component implementations sharing the design standard. |
-| `packages/spatial-workspace/` | Reusable spatial workspace and renderer contracts. |
 | `packages/client-sdk/`, `packages/dart-sdk/`, `packages/plugin-sdk/`, `packages/flutter-plugin-sdk/` | Public client and extension interfaces. |
 | `modules/` | Vertical business modules; depend on public platform interfaces. |
 | `providers/`, `integrations/` | Replaceable processing providers and external product connectors. |
 | `infra/`, `tools/` | Deployment definitions and development/build tooling, not canonical engine source. |
 | `tests/`, `fixtures/`, `docs/`, `specs/` | Cross-platform evidence, test data, documentation and active specifications (`084–099`, indexed in `specs/README.md`). |
 
-Within `apps/frontend/src/`, group cohesive features with their adapters and local tests.
-The geometry measurement family now resides in `geometry/` (including its worker and
-WASM artifact); the Rust kernel source resides in `crates/ovg-spatial/wasm/` and the
-existing reproducible build entry point remains in `tools/geometry-wasm/`.
+## Backend distribution
 
-`apps/web/` was retired by SPEC 066; historical specs retain the original paths.
-See [legacy frontend history](archive/legacy-frontend-history.md).
+The GIS repository ships the API, MCP binaries, migrations and reusable Rust engines.
+The public SDKs and signed plugin fixtures remain contract consumers. The application
+hosts and UI packages from commit `0c49d37` are retired here. `apps/web/` was retired by SPEC 066.
+SPEC 084 remains the historical client baseline. Client acceptance requires a separately
+tested host. The API cannot render a map editor, complete a browser invitation or display
+a consent prompt on its own. The optional CAD relay needs separately verified assets
+via `OVG_CAD_RELAY_DIR`.
 
-Source layout within applications:
-
-- Web: `src/geometry/`, `editing/`, `cad/`, `attributes/`, `cartography/`, `symbology/`,
-  `point-cloud/`, `raster/`, `processing/`, `transfer/`, `terrain/`, `navigation/`,
-  `georeference/`, `collaboration/`, `plugins/`; keep app entry points, integration and
-  workbench shell paths stable while active UI work converges. Feature-local tests and
-  styles follow their implementation. Cross-feature fixtures remain under `src/fixtures/`.
-- Desktop: `src-tauri/src/{cad,data,project,processing,platform}/`; `main.rs` owns
-  module assembly, preserving Rust module identities and IPC contracts.
-- Mobile: `lib/features/{cloud,attributes,processing,search,survey,map,workspace,ai}/`;
-  `main.dart` owns shell composition and generated Rust bridge paths remain unchanged.
-- Shared packages and Rust crate roots retain established public exports, package names,
-  generated contracts and workspace boundaries. Do not rename stable paths merely for
-  cosmetic symmetry. Existing Python migration and compatibility paths are preserved.
-
-The native hosts now declare in-repository path dependencies for the shared mobile,
-project-store and managed crates. Plain SQLite consumers pin the same rusqlite version;
-the Desktop managed SQLCipher host remains independent. The Mobile managed candidate
-explicitly opts into SQLCipher using that same SQLite ABI; default Mobile builds do not. Native candidates
-use Rust 1.89.0 or a compatible newer toolchain. The server workspace builds with pinned
-Rust 1.89.0. Its Rust API and webhook relay share the same lockfile-pinned, bundled
-SQLite to avoid the vulnerable SQLite in Debian Bookworm. The Desktop managed host keeps
-its separate SQLCipher linkage. Independent workspaces remain intentional. A common checkout is not
-proof of a qualified resolved dependency graph; native build and runtime evidence is required. Do not remove
-legacy runtime or migration directories based solely on their names.
+The server uses Rust 1.89.0 and bundled SQLite. Independent workspaces preserve
+SQLCipher isolation. Storage, identity, ACLs and sync keep the SPEC 085 contracts.
 
 ## Allowed dependency direction
 
@@ -113,7 +86,10 @@ remain available; the retired sample data is not a product domain or a migration
 
 ## Core boundary standardization (Spec 033)
 
-The canonical frontend is `apps/frontend/`. The former parallel `apps/web/` and `apps/web-next/` paths have been consolidated; application-specific workbench code remains in `apps/frontend/` while reusable snap, CRS/session and engine contracts live in `spatial-workspace` or `client-sdk`. Shared browser calculations do not replace authoritative backend CRS/geometry validation.
+Clients consume the API contracts and supply their own workspace. The server
+enforces CRS and geometry validation independently of any client calculation.
+The map symbol compatibility fixture in `apps/api-rust/src/cartography/symbol-catalogue.json`
+records the marker paths, fills and line patterns from the former Web application.
 
 Official module discovery is an adapter responsibility: Rust module registration lives under `crates/ovg-module-sdk` and `apps/api-rust/src/state.rs`, and generic browser discovery lives in the respective extension registry. Domain code must not import transport or persistence frameworks. Reusable frontend runtime packages cannot depend on application internals; test fixtures may exercise applications.
 These constraints are checked by `ovg-ops check-architecture` as part of the

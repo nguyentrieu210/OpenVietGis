@@ -47,8 +47,6 @@ on:
       - "apps/api-rust/src/raster_policy.rs"
       - "crates/ovg-raster-worker/src/**"
       - "packages/client-sdk/src/cloud-upload.ts"
-      - "apps/frontend/src/transfer/CloudUploadPanel.tsx"
-      - "tests/cloud/**"
 
 permissions:
   contents: read
@@ -177,41 +175,6 @@ jobs:
           # Same feature set as the editing tests below, so the lib test binary is built once.
           OPENVIETGIS_OBJECT_STORE_ACCESS_KEY_ID="$access" OPENVIETGIS_OBJECT_STORE_SECRET_ACCESS_KEY="$secret" \
             cargo test --locked -p openvietgis-api-rust --lib --features spec085-rebase-candidate s3_qa -- --ignored --test-threads=1
-      - name: Build the Web app and GDAL fixtures for the Cloud Drive smoke
-        id: cloud-prep
-        if: ${{ !cancelled() }}
-        run: |
-          set -euo pipefail
-          pnpm --filter @openvietgis/frontend build
-          fx="$RUNNER_TEMP/cloud-smoke"
-          mkdir -p "$fx"
-          # Random 3-band Byte rasters (BSQ) described by ENVI headers, georeferenced in EPSG:32648.
-          raw() {
-            head -c $(( $2 * $2 * 3 )) /dev/urandom > "$fx/$1.raw"
-            printf 'ENVI\nsamples = %d\nlines = %d\nbands = 3\nheader offset = 0\nfile type = ENVI Standard\ndata type = 1\ninterleave = bsq\nbyte order = 0\n' \
-              "$2" "$2" > "$fx/$1.hdr"
-          }
-          raw small 512
-          raw large 5120
-          gdal_translate -q -a_srs EPSG:32648 -a_ullr 600000 1200256 600256 1200000 -co TILED=YES \
-            "$fx/small.raw" "$fx/cloud-small-rgb.tif"
-          # Uncompressed COG above 64 MiB with internal overviews: the brokered publication path.
-          gdal_translate -q -of COG -a_srs EPSG:32648 -a_ullr 600000 1200512 600512 1200000 \
-            -co COMPRESS=NONE -co BIGTIFF=YES "$fx/large.raw" "$fx/cloud-large-cog.tif"
-          rm "$fx"/*.raw "$fx"/*.hdr
-          test "$(stat -c %s "$fx/cloud-large-cog.tif")" -gt $(( 64 * 1024 * 1024 ))
-          gdalinfo "$fx/cloud-large-cog.tif" | grep -q 'Overviews: 2560x2560, 1280x1280'
-          ls -l "$fx"
-      - name: SPEC 103 Cloud Drive upload and publication in a real browser (job-local SeaweedFS)
-        if: ${{ !cancelled() && steps.cloud-prep.outcome == 'success' }}
-        env:
-          OPENVIETGIS_OBJECT_STORE_ENDPOINT: http://127.0.0.1:18333
-          OPENVIETGIS_OBJECT_STORE_REGION: us-east-1
-          OPENVIETGIS_OBJECT_STORE_BUCKET: ovg-s3-qa
-          OVG_S3_QA_KEYS: ${{ runner.temp }}/s3-qa/keys.json
-          OVG_CLOUD_SMALL: ${{ runner.temp }}/cloud-smoke/cloud-small-rgb.tif
-          OVG_CLOUD_LARGE: ${{ runner.temp }}/cloud-smoke/cloud-large-cog.tif
-        run: cargo run --locked -q -p ovg-ops -- run-with-test-database node tests/cloud/cloud-drive-smoke.mjs
       - name: SeaweedFS fixture log on failure
         if: failure()
         # Signed query parameters are redacted should the server ever log a request line.
@@ -225,6 +188,5 @@ jobs:
           name: rauthy-rehearsal-${{ github.sha }}
           path: |
             dist/rauthy-trial
-            dist/cloud-smoke
           if-no-files-found: warn
           retention-days: 14
