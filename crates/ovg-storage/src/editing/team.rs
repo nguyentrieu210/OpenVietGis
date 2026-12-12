@@ -194,14 +194,9 @@ impl EditScope<'_> {
     /// Active unrestricted project editors (or owners/admins), by display name.
     pub(super) async fn eligible(&mut self) -> Result<Vec<(Uuid, String)>, EditError> {
         let (organization, project) = self.org_project();
-        crate::catalog::eligible_project_editors(
-            &mut **self.tx.tx_mut(),
-            organization,
-            project,
-            None,
-        )
-        .await
-        .map_err(db_error)
+        crate::catalog::eligible_project_editors(self.tx.tx_mut(), organization, project, None)
+            .await
+            .map_err(db_error)
     }
 
     pub async fn team_members(&mut self) -> Result<Value, EditError> {
