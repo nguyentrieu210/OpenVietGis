@@ -61,14 +61,10 @@ async fn require_eligible_assignee(
 ) -> Result<(), AppError> {
     let organization = edit.organization_id();
     let project = edit.project_id();
-    let eligible = eligible_project_editors(
-        &mut **edit.transaction(),
-        organization,
-        project,
-        Some(assignee),
-    )
-    .await
-    .map_err(db_error)?;
+    let eligible =
+        eligible_project_editors(edit.transaction(), organization, project, Some(assignee))
+            .await
+            .map_err(db_error)?;
     if eligible.is_empty() {
         return Err(validation(
             "Assignee must be an active unrestricted project editor",
