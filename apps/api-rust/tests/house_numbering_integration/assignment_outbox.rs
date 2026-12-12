@@ -147,6 +147,65 @@ async fn survey_assignment_outbox_records_only_committed_eligible_changes() {
         assert_eq!(event["project_id"], json!(env.project));
         assert!(event["occurred_at"].is_string());
     }
+    let legacy = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO house_numbering.assignments (
+            id,organization_id,project_id,scope_kind,scope_id,assignee_actor_id,
+            starts_on,revision,created_by_actor_id,created_at,updated_at
+         ) VALUES ($1,$2,$3,'route',$4,$5,'2026-01-01',7,$6,now(),now())",
+    )
+    .bind(legacy)
+    .bind(env.org)
+    .bind(env.project)
+    .bind(scope)
+    .bind(member)
+    .bind(owner)
+    .execute(&env.admin)
+    .await
+    .unwrap();
+    assert!(event_rows(&env, legacy).await.is_empty());
+
+    // Reserve the next event version in the disposable fixture to force a real
+    // insertion error after the assignment update in the same transaction.
+    let reserved: Uuid = sqlx::query_scalar(
+        "INSERT INTO house_numbering.assignment_outbox
+            (organization_id,project_id,assignment_id,assignment_revision,occurred_at)
+         VALUES ($1,$2,$3,8,now()) RETURNING id",
+    )
+    .bind(env.org)
+    .bind(env.project)
+    .bind(legacy)
+    .fetch_one(&env.admin)
+    .await
+    .unwrap();
+    let legacy_path = format!("{assignments}/{legacy}");
+    expect(
+        env.patch(Who::Owner, &legacy_path, change(7, owner)).await,
+        StatusCode::INTERNAL_SERVER_ERROR,
+    );
+    let unchanged: (i64, Uuid) = sqlx::query_as(
+        "SELECT revision,assignee_actor_id FROM house_numbering.assignments WHERE id=$1",
+    )
+    .bind(legacy)
+    .fetch_one(&env.admin)
+    .await
+    .unwrap();
+    assert_eq!(unchanged, (7, member));
+    sqlx::query("DELETE FROM house_numbering.assignment_outbox WHERE id=$1")
+        .bind(reserved)
+        .execute(&env.admin)
+        .await
+        .unwrap();
+    let upgraded = expect(
+        env.patch(Who::Owner, &legacy_path, change(7, owner)).await,
+        StatusCode::OK,
+    );
+    assert_eq!(upgraded["revision"], 8);
+    let legacy_events = event_rows(&env, legacy).await;
+    assert_eq!(legacy_events.len(), 1);
+    assert_eq!(legacy_events[0]["assignment_revision"], 8);
+    assert_ne!(legacy_events[0]["id"], json!(reserved));
+
     let (assignment_count, journal_count, runtime_append_only, scope_enforced) =
         sqlx::query_as::<_, (i64, i64, bool, bool)>(
         "SELECT
@@ -170,6 +229,6 @@ async fn survey_assignment_outbox_records_only_committed_eligible_changes() {
             runtime_append_only,
             scope_enforced
         ),
-        (1, 0, true, true)
+        (2, 0, true, true)
     );
 }

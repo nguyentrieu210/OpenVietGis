@@ -8,6 +8,4 @@ BEGIN
 END;
 $$;
 
-DROP TRIGGER hn_assignment_outbox_record ON house_numbering.assignments;
-DROP FUNCTION house_numbering.record_assignment_event();
 DROP TABLE house_numbering.assignment_outbox;
