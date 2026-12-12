@@ -127,6 +127,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gdal-bin libgdal-dev
       - run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
       - name: Apply native schema and exercise assignment routes on real PostGIS
+        id: assignment-routes
         env:
           CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
@@ -162,6 +163,11 @@ jobs:
           path: ${{ runner.temp }}/gis-survey-relay/
           if-no-files-found: error
           retention-days: 7
+      - name: Exercise the gated manager completion routes on PostGIS
+        if: ${{ !cancelled() && steps.assignment-routes.outcome == 'success' }}
+        run: |
+          cargo test --locked -p openvietgis-api-rust --test house_numbering_integration -- \
+            --ignored --exact assignment_completion::survey_completion_is_explicit_scoped_revision_bound_and_idempotent
   web:
     needs: scope
     if: needs.scope.outputs.web == 'true'

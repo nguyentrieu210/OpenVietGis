@@ -2,6 +2,7 @@
 
 mod assignment;
 mod buildings;
+mod completion;
 mod field;
 mod file_codec;
 pub use file_codec::{export_cli, import_cli};
@@ -56,6 +57,7 @@ pub(crate) fn router() -> Router<AppState> {
         .merge(buildings::router())
         .merge(proposals::router())
         .merge(field::router())
+        .merge(completion::router())
         .merge(records::router())
         .merge(files::router())
         .merge(numbering::router())

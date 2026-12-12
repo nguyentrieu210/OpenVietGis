@@ -24,6 +24,7 @@ WITH candidate AS (
     LEFT JOIN house_numbering.assignment_relay_delivery d
       ON (d.organization_id, d.event_id) = (e.organization_id, e.id)
     WHERE e.organization_id = $1::text::uuid
+      AND (e.kind = 'survey_assigned' OR ($4 AND e.kind = 'survey_completed'))
       AND EXISTS (SELECT 1 FROM house_numbering.assignment_relay_scope() s
                   WHERE s.organization_id = e.organization_id AND s.binding_id = $3)
       AND (
@@ -194,6 +195,10 @@ async fn scope(pool: &PgPool, binding: &str) -> Result<String, &'static str> {
     organization.ok_or("Relay database login has no active matching binding")
 }
 
+fn completion_enabled(flag: Option<&str>, environment: Option<&str>) -> bool {
+    flag == Some("1") && matches!(environment, Some("development" | "test" | "qa"))
+}
+
 async fn drain() -> Result<(), String> {
     let binding = environment("OVG_SURVEY_RELAY_BINDING")?;
     let destination = endpoint(&environment("OVG_SURVEY_RELAY_FRAMEWORK_ORIGIN")?, &binding)?;
@@ -206,6 +211,12 @@ async fn drain() -> Result<(), String> {
     .filter(|batch| (1..=MAX_BATCH).contains(batch))
     .ok_or("Relay batch must be between 1 and 100")?;
     let client = http_client()?;
+    let completion = completion_enabled(
+        std::env::var("OVG_SURVEY_RELAY_COMPLETION_CANDIDATE")
+            .ok()
+            .as_deref(),
+        std::env::var("OPENVIETGIS_ENVIRONMENT").ok().as_deref(),
+    );
     let pool = PgPoolOptions::new()
         .max_connections(2)
         .acquire_timeout(HTTP_TIMEOUT)
@@ -222,6 +233,7 @@ async fn drain() -> Result<(), String> {
                 .bind(&organization)
                 .bind(&lease)
                 .bind(&binding)
+                .bind(completion)
                 .fetch_optional(&pool),
         )
         .await
@@ -316,5 +328,13 @@ mod tests {
             signature("key", "The quick brown fox jumps over the lazy dog"),
             "sha256=f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
         );
+    }
+
+    #[test]
+    fn survey_relay_completion_requires_explicit_qa_opt_in() {
+        assert!(completion_enabled(Some("1"), Some("qa")));
+        assert!(!completion_enabled(None, Some("qa")));
+        assert!(!completion_enabled(Some("1"), Some("production")));
+        assert!(!completion_enabled(Some("1"), None));
     }
 }

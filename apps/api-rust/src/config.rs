@@ -63,6 +63,8 @@ pub struct AppConfig {
     pub cloud_uploads_candidate: bool,
     /// Multipart WRITE candidate routes: QA only, see [`cloud_write_candidate_enabled`].
     pub cloud_uploads_write_candidate: bool,
+    /// House Numbering completion commands for the QA candidate.
+    pub house_numbering_completion_candidate: bool,
 }
 
 /// Write candidate routes need `OPENVIETGIS_CLOUD_UPLOADS_WRITE_CANDIDATE=1` AND an
@@ -110,6 +112,7 @@ impl Default for AppConfig {
             trusted_proxies: crate::forwarded::TrustedProxies::loopback(),
             cloud_uploads_candidate: false,
             cloud_uploads_write_candidate: false,
+            house_numbering_completion_candidate: false,
         }
     }
 }
@@ -224,6 +227,12 @@ impl AppConfig {
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|v| *v > 0 && *v <= 9_007_199_254_740_991);
+        cfg.house_numbering_completion_candidate =
+            std::env::var("OPENVIETGIS_HOUSE_NUMBERING_COMPLETION_CANDIDATE").as_deref() == Ok("1")
+                && matches!(
+                    std::env::var("OPENVIETGIS_ENVIRONMENT").as_deref(),
+                    Ok("development" | "test" | "qa")
+                );
         cfg.marketplace_v2_runtime_enabled =
             std::env::var("OPENVIETGIS_MARKETPLACE_V2_RUNTIME_ENABLED").as_deref() == Ok("true");
         cfg.plugin_sandbox_offer_public_key =

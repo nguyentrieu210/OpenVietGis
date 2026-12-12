@@ -52,6 +52,10 @@
     "hn_0013_assignment_relay": {
       "up_sha256": "cc22c1983dd91d689a88709d20214ff961f7924962802c815fe88dd71fad8d85",
       "down_sha256": "2829cdb12c7c3c1fe0c417b2c5c37262c052bc7ffd8ba62f84c945274b525fe9"
+    },
+    "hn_0014_assignment_completion": {
+      "up_sha256": "12e4d0d910a7fcbd8b98583f907c8d51f7bbaaac4d1849b11a853aba11c2d1c4",
+      "down_sha256": "9c4366395e0493b22c1bea1d6839951ad774501c8e69c704b5da5b360e033068"
     }
   }
 }
