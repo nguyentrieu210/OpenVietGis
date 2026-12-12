@@ -34,7 +34,7 @@ type FrameProps={
 export function ProjectWorkbenchFrame({onHome,onSettings,onAdmin,...props}:FrameProps){
  const [host,setHost]=useState<HTMLDivElement|null>(null);
  const settings=onSettings&&<details className="ovg-rail-settings" data-surface="popover"><summary aria-label="Cài đặt" title="Cài đặt"><IconSettings/></summary><div><button type="button" onClick={onSettings}>Cài đặt giao diện</button>{onAdmin&&<button type="button" onClick={onAdmin}>Quản trị tổ chức</button>}</div></details>;
- const frame=<WorkbenchFrame {...props} actions={<>{settings}{props.actions}</>} brand={<Brand/>} railHostRef={setHost} railFallback={<AdaptiveRail active="home" onChoose={()=>onHome?.()} unavailable={area=>area==="home"?undefined:"Chọn dự án trước khi mở phân hệ."}/>}/>;
+ const frame=<WorkbenchFrame {...props} actions={<>{settings}{props.actions}</>} brand={<Brand onHome={onHome} />} railHostRef={setHost} railFallback={<AdaptiveRail active="home" onChoose={()=>onHome?.()} unavailable={area=>area==="home"?undefined:"Chọn dự án trước khi mở phân hệ."}/>}/>;
  return props.adaptive?<AdaptiveRailHost.Provider value={host}>{frame}</AdaptiveRailHost.Provider>:frame;
 }
 
