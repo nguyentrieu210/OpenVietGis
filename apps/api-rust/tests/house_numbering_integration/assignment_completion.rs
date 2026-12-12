@@ -1,7 +1,8 @@
 use http::StatusCode;
 use openvietgis_api_rust::{build_router, AppConfig, AppState};
 use ovg_storage::tenancy::TenantTx;
-use serde_json::json;
+use serde_json::{json, Value};
+use std::{net::SocketAddr, time::Duration};
 use url::Url;
 use uuid::Uuid;
 
@@ -94,6 +95,7 @@ async fn survey_completion_is_explicit_scoped_revision_bound_and_idempotent() {
         .unwrap();
     let (owner, editor) = (seed.a.0, seed.b.0);
     let [owner_cookie, editor_cookie] = seed.tokens.map(|token| format!("ovg_session={token}"));
+    let http_cookie = owner_cookie.clone();
     let mut env = support::from_fixture_parts(
         seed.pool.clone(),
         admin,
@@ -323,14 +325,50 @@ async fn survey_completion_is_explicit_scoped_revision_bound_and_idempotent() {
         .await
         .unwrap();
 
-    let receipt = expect(
-        env.post(Who::Owner, &completed, close(3, request)).await,
-        StatusCode::CREATED,
-    );
-    let replay = expect(
-        env.post(Who::Owner, &completed, close(3, request)).await,
-        StatusCode::OK,
-    );
+    // Produce the actual completion through the GIS HTTP listener before wire delivery.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let router = env.app.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let csrf: Value = client
+        .get(format!("{origin}/api/v1/auth/csrf"))
+        .header("cookie", http_cookie.as_str())
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mut receipts = Vec::new();
+    for expected_status in [StatusCode::CREATED, StatusCode::OK] {
+        let response = client
+            .post(format!("{origin}{completed}"))
+            .header("cookie", http_cookie.as_str())
+            .header("x-openvietgis-csrf", csrf["token"].as_str().unwrap())
+            .json(&close(3, request))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected_status);
+        receipts.push(response.json::<Value>().await.unwrap());
+    }
+    server.abort();
+    let [receipt, replay]: [Value; 2] = receipts.try_into().unwrap();
     assert_eq!(receipt, replay);
     assert_eq!(receipt["completion_revision"], 4);
     assert_eq!(receipt["accepted_buildings"], 1);

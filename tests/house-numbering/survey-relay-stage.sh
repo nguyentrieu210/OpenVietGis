@@ -30,9 +30,29 @@ relay_sql() {
 
 # These events came from the successful assignment routes in the preceding test.
 org="${OVG_SURVEY_RELAY_FIXTURE_ORG:-$(gis -c 'SELECT DISTINCT organization_id FROM house_numbering.assignment_outbox')}"
-[[ "$org" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
+uuid_pattern='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+completion_event=''
+if [[ "${OVG_SURVEY_RELAY_FIXTURE_COMPLETION:-false}" == true ]]; then
+    test "${GITHUB_EVENT_NAME:-}" = workflow_dispatch
+    # Select the single event emitted by the preceding GIS manager request.
+    witness="$(gis -F '|' -c "SELECT e.organization_id, e.id, e.assignment_id
+        FROM house_numbering.assignment_outbox e
+        JOIN house_numbering.assignment_completions c
+        ON (e.organization_id,e.project_id,e.assignment_id,e.assignment_revision) =
+           (c.organization_id,c.project_id,c.assignment_id,c.completion_revision)
+        WHERE e.kind='survey_completed' AND e.assignment_revision=4")"
+    [[ "$witness" != *$'\n'* ]]
+    IFS='|' read -r org completion_event assignment <<<"$witness"
+    [[ "$org" =~ $uuid_pattern && "$completion_event" =~ $uuid_pattern && "$assignment" =~ $uuid_pattern ]]
+    gis -v org="$org" <<'SQL'
+DELETE FROM house_numbering.assignment_relay_bindings
+WHERE organization_id=:'org'::uuid AND binding_id='completion-stage';
+SQL
+fi
+[[ "$org" =~ $uuid_pattern ]]
 events="$(gis -v org="$org" <<'SQL'
-SELECT count(*) FROM house_numbering.assignment_outbox WHERE organization_id=:'org'::uuid;
+SELECT count(*) FROM house_numbering.assignment_outbox
+WHERE organization_id=:'org'::uuid AND kind='survey_assigned';
 SQL
 )"
 test "$events" -gt 1
@@ -208,6 +228,70 @@ gis -c 'WITH one AS (
 test "$(receipt_count)" = "$events"
 test "$(gis -c "SELECT count(*) FROM house_numbering.assignment_relay_delivery
     WHERE received_at IS NOT NULL AND attempts=3 AND last_http_status=200")" = 1
+
+if [[ -n "$completion_event" ]]; then
+    completion_receipts() {
+        database ovf_survey_relay -c "SELECT count(*) FROM ovf.platform_record
+            WHERE kind='ecosystem_event' AND payload->>'kind'='survey_completed'"
+    }
+
+    assert_unclaimed_completion() {
+        test "$(receipt_count)" = "$events"
+        test "$(completion_receipts)" = 0
+        test "$(gis -c "SELECT count(*) FROM house_numbering.assignment_relay_delivery
+            WHERE event_id='$completion_event'::uuid")" = 0
+    }
+
+    phase='completion database opt-in is required'
+    test "$(relay_sql -c "SELECT count(id) FROM house_numbering.assignment_outbox
+        WHERE kind='survey_completed'")" = 0
+    OPENVIETGIS_ENVIRONMENT=qa OVG_SURVEY_RELAY_COMPLETION_CANDIDATE=1 \
+        "$ops" survey-assignment-relay | jq -e '.received == 0 and .retry_scheduled == 0' >/dev/null
+    assert_unclaimed_completion
+
+    phase='completion worker and QA environment opt-in are required'
+    gis -c "UPDATE house_numbering.assignment_relay_bindings SET allow_completion=true WHERE binding_id='gis-ci'"
+    test "$(relay_sql -c "SELECT count(id) FROM house_numbering.assignment_outbox
+        WHERE kind='survey_completed'")" = 1
+    OPENVIETGIS_ENVIRONMENT=qa \
+        env -u OVG_SURVEY_RELAY_COMPLETION_CANDIDATE "$ops" survey-assignment-relay |
+        jq -e '.received == 0 and .retry_scheduled == 0' >/dev/null
+    assert_unclaimed_completion
+    OPENVIETGIS_ENVIRONMENT=production OVG_SURVEY_RELAY_COMPLETION_CANDIDATE=1 \
+        "$ops" survey-assignment-relay | jq -e '.received == 0 and .retry_scheduled == 0' >/dev/null
+    assert_unclaimed_completion
+
+    phase='recording the opted-in completion'
+    send_completion() {
+        OPENVIETGIS_ENVIRONMENT=qa OVG_SURVEY_RELAY_COMPLETION_CANDIDATE=1 \
+            "$ops" survey-assignment-relay |
+            jq -e '.received == 1 and .retry_scheduled == 0 and .lease_lost == 0' >/dev/null
+    }
+    send_completion
+    test "$(gis -c "SELECT attempts||':'||last_http_status FROM house_numbering.assignment_relay_delivery
+        WHERE event_id='$completion_event'::uuid AND received_at IS NOT NULL")" = 1:201
+    test "$(receipt_count)" = "$((events + 1))"
+    test "$(completion_receipts)" = 1
+    test "$(database ovf_survey_relay -c "SELECT count(*) FROM ovf.platform_record
+        WHERE kind='ecosystem_event' AND tenant_id='$tenant'::uuid AND scope='gis-ci'
+          AND payload->>'id'='$completion_event' AND payload->>'source_tenant_id'='$org'
+          AND payload->>'resource_id'='$assignment' AND payload->>'kind'='survey_completed'
+          AND payload->'version'='1'::jsonb AND payload->'resource_version'='4'::jsonb
+          AND (payload->>'occurred_at')::timestamptz IS NOT NULL
+          AND (SELECT count(*) FROM jsonb_object_keys(payload))=7")" = 1
+
+    phase='replaying completion after repeated lost acknowledgements'
+    for attempt in 2 3; do
+        gis -c "UPDATE house_numbering.assignment_relay_delivery SET received_at=NULL, next_attempt_at=now()
+            WHERE event_id='$completion_event'::uuid"
+        send_completion
+        test "$(gis -c "SELECT attempts||':'||last_http_status FROM house_numbering.assignment_relay_delivery
+            WHERE event_id='$completion_event'::uuid AND received_at IS NOT NULL")" = "$attempt:200"
+        test "$(receipt_count)" = "$((events + 1))"
+        test "$(completion_receipts)" = 1
+    done
+    echo 'GIS survey_completed verified with opt-in gates and one scoped, seven-field Framework receipt after two replays.'
+fi
 
 phase='revoking the database binding'
 # Revoking enrollment hides the queue and prevents the worker from making requests.
