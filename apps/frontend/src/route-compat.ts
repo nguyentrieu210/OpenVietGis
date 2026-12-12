@@ -31,3 +31,28 @@ export function selectWorkspaceId(explicit:string,eligible:readonly string[],pre
  if(explicit)return eligible.includes(explicit)?explicit:"";
  return preferences.find((id):id is string=>!!id&&eligible.includes(id))??eligible[0]??"";
 }
+
+const projectReferenceUuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+
+export function erpSurveyLink(
+ origin: string | undefined,
+ organizationId: string,
+ projectId: string,
+ authorizedCatalog: {organization_id: string; project_id: string} | null
+): string | null {
+ if (!origin || !authorizedCatalog) return null;
+ if (authorizedCatalog.organization_id !== organizationId || authorizedCatalog.project_id !== projectId) return null;
+ if (!projectReferenceUuid.test(organizationId) || !projectReferenceUuid.test(projectId)) return null;
+
+ let destination: URL;
+ try {
+  destination = new URL(origin);
+ } catch {
+  return null;
+ }
+ if (destination.protocol !== "https:" || (origin !== destination.origin && origin !== `${destination.origin}/`)) return null;
+
+ destination.searchParams.set("ovg_org", organizationId);
+ destination.searchParams.set("ovg_project", projectId);
+ return destination.href;
+}

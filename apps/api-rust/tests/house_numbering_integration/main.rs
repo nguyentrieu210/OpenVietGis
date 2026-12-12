@@ -4,6 +4,7 @@
 mod support;
 
 mod address_lookup;
+mod assignment_outbox;
 mod batch_documents;
 mod batch_numbering;
 mod building_assignment;

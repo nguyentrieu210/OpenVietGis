@@ -25,6 +25,7 @@ import {
 } from "@openvietgis/client-sdk";
 import { OgcPublishing } from "./OgcPublishing";
 import { QgisBindingManager } from "./QgisBindingManager";
+import { erpSurveyLink } from "./route-compat";
 import { zipFiles } from "./transfer/zip";
 import {verifyExport,verifySyncPreview,verifySyncPush,safeTransferName} from "./transfer/transfer-verification";
 import "./integration-catalog.css";
@@ -883,6 +884,8 @@ export function IntegrationCatalog({
       });
   };
 
+  const surveyLink = erpSurveyLink(import.meta.env.VITE_OVG_ERP_ORIGIN, org, projectId, catalog);
+
   return (
     <section className="integration-catalog" aria-label="Tích hợp phần mềm">
       <div className="integration-guided-shell is-minimal">
@@ -933,6 +936,11 @@ export function IntegrationCatalog({
                 <span>Tất cả ({catalog.adapters.length})</span>
               </button>
             </div>
+          )}
+          {surveyLink && (
+            <a className="integration-export-btn integration-erp-link" href={surveyLink} target="_blank" rel="noopener noreferrer">
+              Mở chi khảo sát trong OpenViet ERP (tab mới)
+            </a>
           )}
         </header>
 

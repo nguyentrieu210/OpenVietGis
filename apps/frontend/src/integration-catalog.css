@@ -1265,6 +1265,13 @@
   gap: 10px;
 }
 
+.integration-erp-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  white-space: normal;
+}
+
 .integration-brand-img {
   width: 34px;
   height: 34px;

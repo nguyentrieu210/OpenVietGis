@@ -61,7 +61,6 @@ pub async fn fixture() -> Env {
     fixture_with_artifacts(artifact_root.as_deref()).await
 }
 
-#[allow(clippy::field_reassign_with_default)]
 pub async fn fixture_with_artifacts(artifact_root: Option<&Path>) -> Env {
     assert_eq!(
         var("ISOLATED"),
@@ -77,6 +76,30 @@ pub async fn fixture_with_artifacts(artifact_root: Option<&Path>) -> Env {
     let runtime = ovg_storage::DbPool::connect(&var("RUNTIME_URL"), Default::default())
         .await
         .unwrap();
+    let admin = sqlx::PgPool::connect(&var("ADMIN_URL")).await.unwrap();
+    from_fixture_parts(
+        runtime,
+        admin,
+        var("ORG").parse().unwrap(),
+        var("PROJECT").parse().unwrap(),
+        [
+            var("OWNER_COOKIE"),
+            var("MEMBER_COOKIE"),
+            var("OUTSIDER_COOKIE"),
+        ],
+        artifact_root,
+    )
+}
+
+#[allow(clippy::field_reassign_with_default)]
+pub(super) fn from_fixture_parts(
+    runtime: ovg_storage::DbPool,
+    admin: sqlx::PgPool,
+    org: Uuid,
+    project: Uuid,
+    cookies: [String; 3],
+    artifact_root: Option<&Path>,
+) -> Env {
     let mut config = AppConfig::default();
     config.api_public_base_url = "https://gis.example.invalid".into();
     config.session_cookie_secure = true;
@@ -84,17 +107,12 @@ pub async fn fixture_with_artifacts(artifact_root: Option<&Path>) -> Env {
     if let Some(root) = artifact_root {
         config.artifact_store_dir = root.to_path_buf();
     }
-    let admin = sqlx::PgPool::connect(&var("ADMIN_URL")).await.unwrap();
     Env {
         app: build_router(AppState::new(config, Some(runtime)).unwrap()),
         admin,
-        org: var("ORG").parse().unwrap(),
-        project: var("PROJECT").parse().unwrap(),
-        cookies: [
-            var("OWNER_COOKIE"),
-            var("MEMBER_COOKIE"),
-            var("OUTSIDER_COOKIE"),
-        ],
+        org,
+        project,
+        cookies,
     }
 }
 

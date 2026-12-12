@@ -1,5 +1,7 @@
 # OpenVietGIS developer integrations — partner API v1
 
+For operators linking a GIS project to an existing survey expense in OpenViet ERP, see the [GIS–ERP survey pilot](integration/erp-survey-project-link.md). This workflow uses the operator's browser sessions.
+
 ## Intended use
 
 Server-to-server integrations for trusted partners. The Core remains tenant/project scoped; vertical modules implement their own data projections. This is not an anonymous public data service or a third-party plugin execution platform.

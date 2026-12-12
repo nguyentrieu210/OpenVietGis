@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::buildings::get_building;
 use super::{append_audit, db_error, wire, wire_py, AuditActor};
-use crate::catalog::ProjectRead;
+use crate::catalog::{eligible_project_editors, ProjectRead};
 
 /// Raised where Python calls `prepare("manage")` mid-operation; HTTP renders the
 /// Core `{"detail": "missing permission: project.manage"}` 403.
@@ -55,6 +55,50 @@ pub struct AssignmentInput {
     pub target_count: Option<i32>,
 }
 
+async fn require_eligible_assignee(
+    edit: &mut ProjectRead<'_>,
+    assignee: Uuid,
+) -> Result<(), AppError> {
+    let organization = edit.organization_id();
+    let project = edit.project_id();
+    let eligible = eligible_project_editors(
+        &mut **edit.transaction(),
+        organization,
+        project,
+        Some(assignee),
+    )
+    .await
+    .map_err(db_error)?;
+    if eligible.is_empty() {
+        return Err(validation(
+            "Assignee must be an active unrestricted project editor",
+        ));
+    }
+    Ok(())
+}
+
+async fn record_assignment_event(
+    edit: &mut ProjectRead<'_>,
+    assignment_id: Uuid,
+    revision: i64,
+    occurred_at: Timestamp,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "INSERT INTO house_numbering.assignment_outbox (
+            organization_id, project_id, assignment_id, assignment_revision, occurred_at
+         ) VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(edit.organization_id())
+    .bind(edit.project_id())
+    .bind(assignment_id)
+    .bind(revision)
+    .bind(occurred_at)
+    .execute(&mut **edit.transaction())
+    .await
+    .map_err(db_error)?;
+    Ok(())
+}
+
 pub async fn create_assignment(
     edit: &mut ProjectRead<'_>,
     actor: AuditActor<'_>,
@@ -63,6 +107,7 @@ pub async fn create_assignment(
     if input.ends_on.is_some_and(|ends| ends < input.starts_on) {
         return Err(validation("assignment end date precedes start date"));
     }
+    require_eligible_assignee(edit, input.assignee_actor_id).await?;
     let now = Timestamp::now();
     let id = Uuid::new_v4();
     let row = sqlx::query(
@@ -90,6 +135,7 @@ pub async fn create_assignment(
     .await
     .map_err(db_error)?;
     let result = wire_py(&row)?;
+    record_assignment_event(edit, id, 1, now).await?;
     append_audit(
         edit,
         actor,
@@ -112,26 +158,41 @@ pub async fn reassign_assignment(
     expected_revision: i64,
     assignee_actor_id: Uuid,
 ) -> Result<Value, AppError> {
+    let now = Timestamp::now();
     let row = sqlx::query(
-        "WITH updated AS (
-            UPDATE house_numbering.assignments
-            SET assignee_actor_id=$4,revision=revision+1,updated_at=$5
+        "WITH previous AS (
+            SELECT assignee_actor_id FROM house_numbering.assignments
             WHERE organization_id=$1 AND project_id=$2 AND id=$3 AND revision=$6
-            RETURNING *
+            FOR UPDATE
+         ), updated AS (
+            UPDATE house_numbering.assignments AS a
+            SET assignee_actor_id=$4,revision=a.revision+1,updated_at=$5
+            FROM previous
+            WHERE a.organization_id=$1 AND a.project_id=$2 AND a.id=$3 AND a.revision=$6
+            RETURNING a.*, previous.assignee_actor_id IS DISTINCT FROM $4 AS assignee_changed
          )
-         SELECT to_jsonb(updated) AS wire FROM updated",
+         SELECT to_jsonb(updated) - 'assignee_changed' AS wire, revision, assignee_changed
+         FROM updated",
     )
     .bind(edit.organization_id())
     .bind(edit.project_id())
     .bind(assignment_id)
     .bind(assignee_actor_id)
-    .bind(Timestamp::now())
+    .bind(now)
     .bind(expected_revision)
     .fetch_optional(&mut **edit.transaction())
     .await
     .map_err(db_error)?
     .ok_or_else(|| AppError::conflict("STALE_ASSIGNMENT", "assignment is stale or missing"))?;
+    require_eligible_assignee(edit, assignee_actor_id).await?;
     let result = wire_py(&row)?;
+    if row
+        .try_get::<bool, _>("assignee_changed")
+        .map_err(db_error)?
+    {
+        let revision = row.try_get("revision").map_err(db_error)?;
+        record_assignment_event(edit, assignment_id, revision, now).await?;
+    }
     append_audit(
         edit,
         actor,
