@@ -271,9 +271,10 @@ async fn upgrade_head_then_downgrade_base_in_one_transaction_each() {
         plan.plan.before,
         std::collections::BTreeSet::from([LEGACY_MODULE_HEAD.to_owned()])
     );
-    assert_eq!(plan.plan.steps.len(), 2);
+    assert_eq!(plan.plan.steps.len(), 3);
     assert_eq!(plan.plan.steps[0].revision, "hn_0011_survey_signoffs");
     assert_eq!(plan.plan.steps[1].revision, "hn_0012_assignment_outbox");
+    assert_eq!(plan.plan.steps[2].revision, "hn_0013_assignment_relay");
     let hn_up = run_module(
         &mut conn,
         &module,
@@ -298,7 +299,7 @@ async fn upgrade_head_then_downgrade_base_in_one_transaction_each() {
             .fetch_one(&mut conn)
             .await
             .expect("read the public module version table");
-    assert_eq!(public_revision, "hn_0012_assignment_outbox");
+    assert_eq!(public_revision, "hn_0013_assignment_relay");
     let hn_down = run_module(
         &mut conn,
         &module,

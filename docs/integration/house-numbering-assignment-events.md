@@ -8,7 +8,7 @@ Bản chạy GIS cũ vẫn có thể sửa phân công trong khi nâng cấp. Ch
 
 ## Dữ liệu dành cho tích hợp
 
-Bên gửi tương lai có thể chuyển đúng các trường sau sang hợp đồng Framework v1. `project_id` dùng riêng để giới hạn phạm vi lưu trữ và vận hành trong GIS.
+[Tác vụ gửi sự kiện Số nhà](house-numbering-assignment-relay.md) chuyển đúng các trường sau sang hợp đồng Framework v1 khi đã đăng ký nguồn. `project_id` dùng riêng để giới hạn phạm vi lưu trữ và vận hành trong GIS.
 
 | Trường Framework | Cột GIS |
 | --- | --- |
@@ -20,7 +20,7 @@ Bên gửi tương lai có thể chuyển đúng các trường sau sang hợp �
 | `kind` | `kind`, hiện là `survey_assigned` |
 | `occurred_at` | `occurred_at` theo RFC 3339 |
 
-Giữ nguyên UUID và phiên bản trước mọi lần gửi lại. Payload giới hạn ở bảy trường trên. Bảng có RLS theo tổ chức và dự án, vai trò API có quyền ghi trong phạm vi giao dịch và không có quyền đọc. Luồng webhook dành cho đối tác và nhật ký `extensions.integration_events` tiếp tục dùng hợp đồng riêng. Hiện chưa có relay, cấu hình nhận, webhook hay quyền đọc liên ứng dụng cho nguồn Số nhà. Sự kiện nghiệm thu `survey_completed` cũng chưa có vì bản ghi nghiệm thu có vòng đời riêng với phân công.
+Giữ nguyên UUID và phiên bản trước mọi lần gửi lại. Payload giới hạn ở bảy trường trên. Bảng có RLS theo tổ chức và dự án, vai trò API có quyền ghi trong phạm vi giao dịch và không có quyền đọc. Login relay riêng đọc phần sự kiện của tổ chức đã đăng ký. Luồng webhook dành cho đối tác và nhật ký `extensions.integration_events` tiếp tục dùng hợp đồng riêng. Quyền đọc hồ sơ liên ứng dụng và sự kiện nghiệm thu `survey_completed` có vòng đời riêng với phân công.
 
 ## Chạy nghiệm thu trong GitHub Actions
 

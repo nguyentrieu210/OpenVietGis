@@ -20,6 +20,7 @@ jobs:
       web: ${{ steps.scope.outputs.web }}
       mcp: ${{ steps.scope.outputs.mcp }}
       survey_assignment: ${{ steps.survey-scope.outputs.changed }}
+      survey_relay: ${{ steps.survey-scope.outputs.relay }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,6 +46,13 @@ jobs:
           CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           if [[ -z "$BEFORE" ]] || [[ -n "$(git diff --name-only "$BEFORE" "$CANDIDATE" -- \
+            crates/ovg-storage/src/house_numbering/field.rs \
+            tools/ovg-ops/src/survey_relay.rs \
+            modules/house_numbering/migrations/sql/0013_assignment_relay.up.sql \
+            tests/house-numbering/survey-relay-stage.sh)" ]]; then
+            echo "relay=true" >> "$GITHUB_OUTPUT"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$(git diff --name-only "$BEFORE" "$CANDIDATE" -- \
             crates/ovg-storage/src/house_numbering/field.rs \
             modules/house_numbering/migrations/sql/0012_assignment_outbox.up.sql \
             apps/api-rust/tests/house_numbering_integration/assignment_outbox.rs)" ]]; then
@@ -127,6 +135,33 @@ jobs:
           cargo run --locked -q -p ovg-ops -- run-with-test-database \
             cargo test --locked -p openvietgis-api-rust --test house_numbering_integration -- \
             --ignored --exact assignment_outbox::survey_assignment_outbox_records_only_committed_eligible_changes
+      - uses: actions/checkout@v4
+        if: needs.scope.outputs.survey_relay == 'true'
+        with:
+          repository: nguyentrieu210/OpenViet-Framework
+          ref: afc471ea4a0fadf99d2cacacaa9b3b518c26e105
+          path: .ci-framework-receiver
+          persist-credentials: false
+      - name: Verify relay transport and durable receipts in real Framework and PostGIS
+        if: needs.scope.outputs.survey_relay == 'true'
+        run: |
+          cargo test --locked -p ovg-ops survey_relay
+          bash tests/house-numbering/survey-relay-stage.sh "$PWD/.ci-framework-receiver"
+      - name: Record binary used for the relay smoke
+        if: needs.scope.outputs.survey_relay == 'true'
+        run: |
+          bundle="$RUNNER_TEMP/gis-survey-relay"
+          mkdir -p "$bundle"
+          cp target/debug/ovg-ops "$bundle/ovg-ops"
+          git rev-parse HEAD > "$bundle/source-sha"
+          (cd "$bundle" && sha256sum ovg-ops > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: needs.scope.outputs.survey_relay == 'true'
+        with:
+          name: gis-survey-relay-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/gis-survey-relay/
+          if-no-files-found: error
+          retention-days: 7
   web:
     needs: scope
     if: needs.scope.outputs.web == 'true'
