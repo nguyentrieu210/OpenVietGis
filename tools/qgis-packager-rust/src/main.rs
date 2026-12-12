@@ -19,6 +19,8 @@ const REQUIRED_FILES: &[&str] = &[
     "drafts.py",
     "browser_login.py",
     "plugin.py",
+    "realtime.py",
+    "snapshot_native.py",
     "workspace.py",
     "README.md",
     "R027-MANUAL-SYNC.md",
@@ -47,9 +49,12 @@ fn main() {
 fn run_cli() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1);
     let mut output = None;
+    let mut native = false;
     let mut plugin_root = default_plugin_root();
     while let Some(arg) = args.next() {
-        if arg == "--output" {
+        if arg == "--native" {
+            native = true;
+        } else if arg == "--output" {
             output = Some(PathBuf::from(
                 args.next().ok_or("--output requires a path")?,
             ));
@@ -60,7 +65,7 @@ fn run_cli() -> Result<(), Box<dyn Error>> {
         }
     }
     let output = output.ok_or("--output is required")?;
-    let checksum = package_qgis_plugin(&output, &plugin_root)?;
+    let checksum = package(&output, &plugin_root, native)?;
     let resolved_output = resolve_output_path(&output, &plugin_root)?;
     println!(
         "QGIS plugin ZIP: {} (SHA-256 {checksum})",
@@ -74,7 +79,12 @@ fn default_plugin_root() -> PathBuf {
         .join("../../integrations/qgis_plugin/openvietgis_connector")
 }
 
+#[cfg(test)]
 fn package_qgis_plugin(output: &Path, plugin_root: &Path) -> io::Result<String> {
+    package(output, plugin_root, false)
+}
+
+fn package(output: &Path, plugin_root: &Path, native: bool) -> io::Result<String> {
     let plugin_root = plugin_root.canonicalize()?;
     let output = resolve_output_path(output, &plugin_root)?;
 
@@ -120,6 +130,28 @@ fn package_qgis_plugin(output: &Path, plugin_root: &Path) -> io::Result<String> 
             crc32: crc32fast::hash(&source),
             source,
             compressed,
+            local_offset: 0,
+        });
+    }
+
+    if native {
+        // Only take the host-specific sibling built by Cargo, never a library
+        // supplied in a user-selected plugin source directory.
+        let filename = format!(
+            "{}ovg_qgis_snapshots{}",
+            env::consts::DLL_PREFIX,
+            env::consts::DLL_SUFFIX
+        );
+        let path = env::current_exe()?.with_file_name(&filename);
+        if !fs::symlink_metadata(&path)?.file_type().is_file() {
+            return Err(invalid_input("Expected a regular native QGIS library"));
+        }
+        let source = fs::read(path)?;
+        entries.push(ZipEntry {
+            name: format!("openvietgis_connector/{filename}"),
+            crc32: crc32fast::hash(&source),
+            compressed: compress_to_vec(&source, 9),
+            source,
             local_offset: 0,
         });
     }

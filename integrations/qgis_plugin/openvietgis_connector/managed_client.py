@@ -14,6 +14,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
+from . import snapshot_native
 from .client import (
     DEFAULT_SYNC_TIMEOUT_SECONDS,
     USER_AGENT,
@@ -442,6 +443,8 @@ def diff_managed_snapshots(
     allow_deletes: bool = False,
 ) -> list[dict[str, Any]]:
     """Diff server-confirmed snapshot against QGIS, including native local saves."""
+    if snapshot_native.AVAILABLE:
+        return snapshot_native.diff(baseline, current, allow_deletes, MAX_MANAGED_OPERATIONS)
     removed = baseline.keys() - current.keys()
     if removed and not allow_deletes:
         raise ApiError("Có đối tượng bị xóa; cần xác nhận trước khi lưu lên Web.")

@@ -12,6 +12,54 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+def check_realtime_workers() -> None:
+    """Exercise real Qt signals without opening a network connection."""
+    from io import BytesIO
+    from unittest.mock import patch
+    from urllib.error import HTTPError
+
+    from integrations.qgis_plugin.openvietgis_connector.client import OpenVietGisConfig
+    from integrations.qgis_plugin.openvietgis_connector.realtime import (
+        _ManagedRealtimeWorker,
+        _RealtimeEventWorker,
+    )
+
+    config = OpenVietGisConfig(
+        "https://example.invalid", "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222", "test-only",
+    )
+    changes = []
+    worker = _RealtimeEventWorker(config)
+    worker.spatial_changed.connect(lambda: changes.append("change"))
+    stream = BytesIO(b"event: spatial_change\ndata: {}\n\n")
+    denied = HTTPError(config.base_url, 403, "denied", {}, None)
+    with patch("urllib.request.urlopen", side_effect=[stream, denied]) as connect, \
+            patch.object(worker, "_wait_to_retry") as retry:
+        worker.run()
+        assert connect.call_count == 2 and changes == ["change"] and stream.closed
+        retry.assert_called_once_with(3.0)
+
+    events = []
+    managed = _ManagedRealtimeWorker(config, "test-session")
+    managed.spatial_changed.connect(lambda: events.append("change"))
+    managed.desktop_command.connect(lambda: events.append("command"))
+    managed.session_revoked.connect(lambda: events.append("revoked"))
+    stream = BytesIO(b"event: spatial_change\ndata: {}\n\nevent: desktop_command\ndata: {}\n\n"
+                     b"event: session_revoked\ndata: {}\n\nevent: spatial_change\ndata: {}\n\n")
+    with patch("urllib.request.urlopen", side_effect=[stream]) as connect:
+        managed.run()
+        assert connect.call_count == 1 and stream.closed
+        assert events == ["change", "command", "change", "command", "revoked"]
+    with patch("urllib.request.urlopen", side_effect=[HTTPError(config.base_url, 410, "gone", {}, None)]):
+        managed.run()
+        assert events[-2:] == ["revoked", "revoked"]
+    managed.stop()
+    with patch("urllib.request.urlopen") as connect:
+        managed.run()
+        connect.assert_not_called()
+    print("PASS QGIS realtime dispatch, retry, revocation, shutdown and stream cleanup")
+
+
 def main() -> None:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from tempfile import TemporaryDirectory
@@ -41,6 +89,7 @@ def main() -> None:
     app = QgsApplication([], False, os.environ.get("OVG_QGIS_QA_PROFILE", ""))
     app.initQgis()
     try:
+        check_realtime_workers()
         dialog = OpenVietGisConnectorDialog()
         assert dialog.r029_open_button.text() == "Mở bản đồ trong QGIS"
         assert dialog.r029_save_button.text() == "Lưu thay đổi lên Web"

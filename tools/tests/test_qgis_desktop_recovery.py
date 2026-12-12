@@ -116,3 +116,19 @@ def test_pending_rebind_only_when_server_revision_and_exact_base_match():
         rebind_pending(pending, base, {}, **pins)
     with pytest.raises(ValueError):
         rebind_pending(pending, base, base, **{**pins, "content_revision": "changed"})
+
+def test_merge_all_missing_null_and_concurrent_edit_combinations():
+    from itertools import product
+
+    missing = object()
+    for base, local, remote in product([missing, None, 1, 2], repeat=3):
+        def snapshot(value):
+            return {} if value is missing else {"feature": value}
+
+        result = merge_snapshots(snapshot(base), snapshot(local), snapshot(remote))
+        if local == remote or base == remote:
+            assert result == (snapshot(local), [])
+        elif base == local:
+            assert result == (snapshot(remote), [])
+        else:
+            assert result == ({}, ["feature"])

@@ -268,3 +268,15 @@ def test_managed_http_response_is_byte_bounded(monkeypatch):
     cfg=OpenVietGisConfig(base_url="https://example.com",bearer_token="fixture-token-1234567890",organization_id="00000000-0000-4000-8000-000000000001",project_id="00000000-0000-4000-8000-000000000002")
     with pytest.raises(ApiError,match="32 MiB"):
         client._json_request(cfg,"GET","https://example.com/test")
+
+def test_snapshot_delta_order_and_batch_limit():
+    old = {"d": feature(4), "b": feature(3), "a": feature(1)}
+    new = {"c": feature(2), "a": feature(9)}
+    ops = diff_managed_snapshots(old, new, allow_deletes=True)
+    assert [(op["op_type"], op["feature_id"]) for op in ops] == [
+        ("delete", "b"), ("delete", "d"), ("update", "a"), ("create", "c")
+    ]
+    batch = {str(i): feature(i) for i in range(1000)}
+    assert len(diff_managed_snapshots({}, batch)) == 1000
+    with pytest.raises(ApiError, match="1000"):
+        diff_managed_snapshots({}, {**batch, "extra": feature(0)})
