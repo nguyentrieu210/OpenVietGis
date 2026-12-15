@@ -19,7 +19,9 @@ move implementation only with its imports, tests, assets and build references up
 | `modules/` | Vertical business modules; depend on public platform interfaces. |
 | `providers/`, `integrations/` | Replaceable processing providers and external product connectors. |
 | `infra/`, `tools/` | Deployment definitions and development/build tooling, not canonical engine source. |
-| `tests/`, `fixtures/`, `docs/`, `specs/` | Cross-platform evidence, test data, documentation and active specifications (`084–099`, indexed in `specs/README.md`). |
+| `tests/`, `fixtures/`, `docs/`, `specs/` | Cross-platform evidence, test data, documentation and the [specification index](../specs/README.md) covering 084–103, including historical integration records. |
+
+See the [Vietnamese source guide](ban-do-ma-nguon.md) for a path from the map client to the server.
 
 ## Backend distribution
 
@@ -96,5 +98,5 @@ These constraints are checked by `ovg-ops check-architecture` as part of the
 existing CI architecture gate. The static check is not a substitute for
 security review or real runtime acceptance.
 
-See [Spec 033](../specs/033-core-standardization/spec.md) and
-[implementation evidence](../specs/033-core-standardization/AUDIT.md).
+See [Spec 033](https://github.com/nguyentrieu210/OpenVietGis/blob/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/033-core-standardization/spec.md) and
+[implementation evidence](https://github.com/nguyentrieu210/OpenVietGis/blob/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/033-core-standardization/AUDIT.md).
