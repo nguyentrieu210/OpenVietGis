@@ -1,37 +1,21 @@
 //! SPEC 085 §07 region qualification against real PostGIS.
 //!
-//! Always ignored: needs a disposable database migrated through 0071 and OVG085_TEST_ISOLATED=1
-//! (it creates regions, assignments and grant rules; never run it on live or shared data).
-//! Variables (all OVG085_TEST_*):
-//! - RUNTIME_URL: runtime-role connection to the migrated database.
-//! - ORG, PROJECT: an active project; ADMIN and ADMIN_SESSION: a human with organization
-//!   authorization.manage_grants and project.manage there.
-//! - MEMBER: an active organization member (assignment target); LAYER: a layer id in PROJECT.
-//! - OTHER_ORG, OTHER_PROJECT, OTHER_ADMIN, OTHER_ADMIN_SESSION: the same for a second tenant.
-//!
-//! Each test uses its own region codes, so the tests can run in any order on one fixture.
+//! Always ignored: needs a disposable migrated database, OVG085_TEST_ISOLATED=1 and
+//! OVG085_TEST_RUNTIME_URL (it creates organizations, regions, assignments and grant rules;
+//! never run it on live or shared data). Each test seeds two tenants with common::seed: the
+//! owner of each is the admin, A's invited editor is the assignment target and A's layer the
+//! grant layer, so the tests can run in any order and in parallel.
+mod common;
+
 use ovg_storage::editing::EditError;
 use ovg_storage::gis_access::regions::{
     self, Actor, AssignmentInput, RegionGrantInput, RegionInput, RegionUpdate,
 };
 use ovg_storage::gis_access::revoke_rule;
 use ovg_storage::tenancy::{TenantTx, AUTHORIZATION_MANAGE_GRANTS, PROJECT_MANAGE};
-use ovg_storage::{DbPool, DbPoolConfig};
+use ovg_storage::DbPool;
 use serde_json::{json, Value};
 use uuid::Uuid;
-
-fn env(name: &str) -> String {
-    assert_eq!(
-        std::env::var("OVG085_TEST_ISOLATED").as_deref(),
-        Ok("1"),
-        "never run against production data"
-    );
-    std::env::var(format!("OVG085_TEST_{name}")).expect("isolated fixture variable is required")
-}
-
-fn id(name: &str) -> Uuid {
-    env(name).parse().unwrap()
-}
 
 struct Tenant {
     org: Uuid,
@@ -49,24 +33,19 @@ struct Fixture {
 }
 
 async fn fixture() -> Fixture {
+    let (a, b) = (common::seed().await, common::seed().await);
+    let tenant = |s: &common::Seeded| Tenant {
+        org: s.org,
+        project: s.project,
+        admin: s.a.0,
+        session: s.a.1,
+    };
     Fixture {
-        pool: DbPool::connect(&env("RUNTIME_URL"), DbPoolConfig::default())
-            .await
-            .unwrap(),
-        a: Tenant {
-            org: id("ORG"),
-            project: id("PROJECT"),
-            admin: id("ADMIN"),
-            session: id("ADMIN_SESSION"),
-        },
-        b: Tenant {
-            org: id("OTHER_ORG"),
-            project: id("OTHER_PROJECT"),
-            admin: id("OTHER_ADMIN"),
-            session: id("OTHER_ADMIN_SESSION"),
-        },
-        member: id("MEMBER"),
-        layer: id("LAYER"),
+        a: tenant(&a),
+        b: tenant(&b),
+        member: a.b.0,
+        layer: a.layer,
+        pool: a.pool,
     }
 }
 

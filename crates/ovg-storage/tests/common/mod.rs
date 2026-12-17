@@ -32,7 +32,7 @@ fn env(name: &str) -> String {
 }
 
 /// Human web login through the canonical OIDC path; returns (user, session, token).
-async fn login(pool: &DbPool, issuer: &str, subject: &str) -> (Uuid, Uuid, String) {
+pub async fn login(pool: &DbPool, issuer: &str, subject: &str) -> (Uuid, Uuid, String) {
     let claims = ExternalIdentityClaims {
         issuer: issuer.into(),
         subject: subject.into(),
@@ -68,61 +68,24 @@ pub async fn seed() -> Seeded {
         .create_project(org.id, None, "Rebase", &format!("rebase-{tag}"))
         .await
         .unwrap();
-    let invitation = InvitationInput::parse(
-        json!({
-            "target": {"kind": "user", "user_id": actor_b},
-            "organization_role": "member",
-            "resource_grant": {"scope_kind": "project", "workspace_id": null, "project_id": project.id, "role": "editor"},
-            "expires_at": (ovg_core::Timestamp::now() + ovg_core::timestamp::Duration::hours(1)).to_rfc3339(),
-        })
-        .to_string()
-        .as_bytes(),
-    )
-    .unwrap();
-    let issued = tx.issue_invitation(org.id, invitation).await.unwrap();
     tx.commit().await.unwrap();
-    let proof = InvitationProof::parse(
-        json!({"organization_id": org.id, "invitation_id": issued["id"], "secret": issued["secret"]})
-            .to_string()
-            .as_bytes(),
+    let a = (actor_a, session_a);
+    invite(&pool, org.id, project.id, a, (actor_b, session_b), "member").await;
+    let (source, layer) = manual_layer(
+        &pool,
+        org.id,
+        project.id,
+        a,
+        "Rebase points",
+        "Point",
+        &[
+            ("code", "text"),
+            ("ward", "text"),
+            ("metric_val", "integer"),
+            ("active", "boolean"),
+        ],
     )
-    .unwrap();
-    let mut tx = TenantTx::begin(&pool, actor_b, session_b, "SPEC085 B")
-        .await
-        .unwrap();
-    assert!(matches!(
-        tx.accept_invitation(&proof, session_b).await.unwrap(),
-        InvitationResult::Accepted(_)
-    ));
-    tx.commit().await.unwrap();
-
-    let mut read = ProjectRead::begin_edit(&pool, org.id, project.id, actor_a, session_a)
-        .await
-        .unwrap();
-    let field = |id: &str, field_type: &str| ManualFieldInput {
-        field_id: id.into(),
-        name: id.into(),
-        field_type: field_type.into(),
-        nullable: true,
-    };
-    let created = read
-        .create_manual_layer(
-            Uuid::new_v4(),
-            "Rebase points",
-            "Point",
-            &[
-                field("code", "text"),
-                field("ward", "text"),
-                field("metric_val", "integer"),
-                field("active", "boolean"),
-            ],
-            "SPEC085",
-        )
-        .await
-        .unwrap();
-    read.commit().await.unwrap();
-    let source: Uuid = created["source_id"].as_str().unwrap().parse().unwrap();
-    let layer: Uuid = created["layer_id"].as_str().unwrap().parse().unwrap();
+    .await;
 
     // Matched in place so the borrowed pool is released before it moves into the result.
     match EditScope::begin(
@@ -170,4 +133,88 @@ pub async fn seed() -> Seeded {
         tokens: [token_a, token_b],
         schema,
     }
+}
+
+/// Invites `who` into `org` with `organization_role` and a project editor grant on `project`,
+/// through the real invitation path: issued by `owner`, accepted with `who`'s own session.
+pub async fn invite(
+    pool: &DbPool,
+    org: Uuid,
+    project: Uuid,
+    owner: (Uuid, Uuid),
+    who: (Uuid, Uuid),
+    organization_role: &str,
+) {
+    let invitation = InvitationInput::parse(
+        json!({
+            "target": {"kind": "user", "user_id": who.0},
+            "organization_role": organization_role,
+            "resource_grant": {"scope_kind": "project", "workspace_id": null, "project_id": project, "role": "editor"},
+            "expires_at": (ovg_core::Timestamp::now() + ovg_core::timestamp::Duration::hours(1)).to_rfc3339(),
+        })
+        .to_string()
+        .as_bytes(),
+    )
+    .unwrap();
+    let mut tx = TenantTx::begin(pool, owner.0, owner.1, "SPEC085 owner")
+        .await
+        .unwrap();
+    let issued = tx.issue_invitation(org, invitation).await.unwrap();
+    tx.commit().await.unwrap();
+    let proof = InvitationProof::parse(
+        json!({"organization_id": org, "invitation_id": issued["id"], "secret": issued["secret"]})
+            .to_string()
+            .as_bytes(),
+    )
+    .unwrap();
+    let mut tx = TenantTx::begin(pool, who.0, who.1, "SPEC085 invitee")
+        .await
+        .unwrap();
+    assert!(matches!(
+        tx.accept_invitation(&proof, who.1).await.unwrap(),
+        InvitationResult::Accepted(_)
+    ));
+    tx.commit().await.unwrap();
+}
+
+/// A ready EPSG:4326 manual layer created by `owner` with nullable `(name, type)` fields;
+/// returns (source, layer).
+pub async fn manual_layer(
+    pool: &DbPool,
+    org: Uuid,
+    project: Uuid,
+    owner: (Uuid, Uuid),
+    name: &str,
+    geometry: &str,
+    fields: &[(&str, &str)],
+) -> (Uuid, Uuid) {
+    let fields: Vec<ManualFieldInput> = fields
+        .iter()
+        .map(|(id, field_type)| ManualFieldInput {
+            field_id: (*id).into(),
+            name: (*id).into(),
+            field_type: (*field_type).into(),
+            nullable: true,
+        })
+        .collect();
+    let mut read = ProjectRead::begin_edit(pool, org, project, owner.0, owner.1)
+        .await
+        .unwrap();
+    let created = read
+        .create_manual_layer(Uuid::new_v4(), name, geometry, &fields, "SPEC085")
+        .await
+        .unwrap();
+    read.commit().await.unwrap();
+    let id = |key: &str| created[key].as_str().unwrap().parse().unwrap();
+    (id("source_id"), id("layer_id"))
+}
+
+/// A fresh human with a web session under its own test issuer: (user, session).
+pub async fn person(pool: &DbPool, subject: &str) -> (Uuid, Uuid) {
+    let issuer = format!(
+        "https://idm.spec085-person.test/{}",
+        Uuid::new_v4().simple()
+    );
+    let (user, session, _) = login(pool, &issuer, subject).await;
+    (user, session)
 }

@@ -1,17 +1,15 @@
 //! SPEC 085 §06/§07A qualification of per-feature CAS, lease tokens, feature-set leases and the
 //! scoped-member ACL matrix against real PostGIS.
 //!
-//! Always ignored: needs a disposable database migrated through 0071 and OVG085_TEST_ISOLATED=1
-//! (it creates features, rules and leases). Run with `--test-threads=1`: the tests share one
-//! scoped member, and each revokes its own rules before it ends.
-//! Variables (all OVG085_TEST_*):
-//! - RUNTIME_URL, ORG, PROJECT.
-//! - SOURCE: a ready, editable Polygon source in EPSG:4326 whose only field is `nm` (text,
-//!   nullable); LAYER: the layer over SOURCE.
-//! - ADMIN, ADMIN_SESSION: an unrestricted human with edit, project.manage and grant management.
-//! - OTHER, OTHER_SESSION: a second, distinct unrestricted human editor.
-//! - SCOPED, SCOPED_SESSION: an active plain member (not owner/admin) holding a project editor
-//!   grant and no GIS rule yet; the tests restrict it by creating rules.
+//! Always ignored: needs a disposable migrated database, OVG085_TEST_ISOLATED=1 and
+//! OVG085_TEST_RUNTIME_URL (it creates organizations, features, rules and leases). Each test
+//! seeds its own tenant with common::seed plus:
+//! - a ready Polygon source in EPSG:4326 whose only field is `nm` (text, nullable), and its layer;
+//! - admin: the owner (unrestricted, with edit, project.manage and grant management);
+//! - other: a second, distinct invited project editor with no GIS rule (unrestricted);
+//! - scoped: the seed's invited plain member with a project editor grant and no GIS rule yet;
+//!   the tests restrict it by creating rules, and each revokes its own rules before it ends.
+//! CI runs it with `--test-threads=1` (the 500-feature lease case is the heaviest).
 //!
 //! Python references and their Rust counterparts:
 //! - apps/api/tests/integration/spatial/test_gis_access.py (single scenario): region-bound
@@ -24,22 +22,11 @@
 use ovg_storage::editing::{CommitRequest, EditError, EditScope, Guard};
 use ovg_storage::gis_access::{create_rule, revoke_rule, RuleInput};
 use ovg_storage::tenancy::{TenantTx, AUTHORIZATION_MANAGE_GRANTS, PROJECT_MANAGE};
-use ovg_storage::{DbPool, DbPoolConfig};
+use ovg_storage::DbPool;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-fn env(name: &str) -> String {
-    assert_eq!(
-        std::env::var("OVG085_TEST_ISOLATED").as_deref(),
-        Ok("1"),
-        "never run against production data"
-    );
-    std::env::var(format!("OVG085_TEST_{name}")).expect("isolated fixture variable is required")
-}
-
-fn id(name: &str) -> Uuid {
-    env(name).parse().unwrap()
-}
+mod common;
 
 #[derive(Clone, Copy)]
 struct Who {
@@ -59,21 +46,29 @@ struct Fixture {
 }
 
 async fn fixture() -> Fixture {
-    let who = |name: &str, session: &str| Who {
-        actor: id(name),
-        session: id(session),
-    };
+    let s = common::seed().await;
+    let (source, layer) = common::manual_layer(
+        &s.pool,
+        s.org,
+        s.project,
+        s.a,
+        "ACL polygons",
+        "Polygon",
+        &[("nm", "text")],
+    )
+    .await;
+    let other = common::person(&s.pool, "editor-c").await;
+    common::invite(&s.pool, s.org, s.project, s.a, other, "member").await;
+    let who = |(actor, session): (Uuid, Uuid)| Who { actor, session };
     let f = Fixture {
-        pool: DbPool::connect(&env("RUNTIME_URL"), DbPoolConfig::default())
-            .await
-            .unwrap(),
-        org: id("ORG"),
-        project: id("PROJECT"),
-        source: id("SOURCE"),
-        layer: id("LAYER"),
-        admin: who("ADMIN", "ADMIN_SESSION"),
-        other: who("OTHER", "OTHER_SESSION"),
-        scoped: who("SCOPED", "SCOPED_SESSION"),
+        org: s.org,
+        project: s.project,
+        source,
+        layer,
+        admin: who(s.a),
+        other: who(other),
+        scoped: who(s.b),
+        pool: s.pool,
     };
     assert_ne!(
         f.admin.actor, f.other.actor,

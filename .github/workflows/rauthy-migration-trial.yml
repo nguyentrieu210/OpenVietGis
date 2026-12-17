@@ -25,6 +25,9 @@ on:
       - "crates/ovg-storage/tests/spec085_attribute_rebase.rs"
       - "crates/ovg-storage/tests/spec085_features_branches.rs"
       - "crates/ovg-storage/tests/common/**"
+      - "crates/ovg-storage/tests/spec085_regions.rs"
+      - "crates/ovg-storage/tests/spec085_edit_acl_leases.rs"
+      - "crates/ovg-storage/src/gis_access**"
       - "crates/ovg-storage/src/processing_jobs.rs"
       - "crates/ovg-storage/tests/processing_job_claim.rs"
       - "apps/api-rust/src/processing.rs"
@@ -104,6 +107,10 @@ jobs:
           cargo test --locked -p ovg-storage --test spec085_attribute_rebase seeded -- --ignored --nocapture
           # Independent-features profile and data-branch review/merge, then the same profile over HTTP.
           cargo test --locked -p ovg-storage --test spec085_features_branches -- --ignored --nocapture
+          # Regions (B§07) and per-feature CAS, leases and the scoped ACL matrix (B§06, B§07A);
+          # every test seeds its own tenants through tests/common.
+          cargo test --locked -p ovg-storage --test spec085_regions -- --ignored
+          cargo test --locked -p ovg-storage --test spec085_edit_acl_leases -- --ignored --test-threads=1
           # Processing jobs: claim and publish in separate short transactions; cancel wins over a running claim.
           cargo test --locked -p ovg-storage --test processing_job_claim -- --ignored --nocapture
           cargo test --locked -p openvietgis-api-rust --features spec085-rebase-candidate --test spec085_rebase_http -- --ignored --nocapture
