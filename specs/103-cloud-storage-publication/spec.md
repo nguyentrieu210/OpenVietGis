@@ -1,8 +1,9 @@
 # SPEC 103 — Cloud Storage and Publication (candidate)
 
-**Status:** Candidate. Number reserved 2026-12-07 for the owner-approved Cloud work on branch
-`feat/photogrammetry-studio-cloud-20261207` (PR #235). Not integrated on `main`, not production
-certified, every route off by default.
+**Status:** Candidate. Number reserved 2026-12-07 for the owner-approved Cloud work of PR #235, merged on
+`main` 2026-12-08 (27093efd). Not production certified, every route off by default. PR #248 removed the
+browser client (Cloud Drive panel and its smoke); OpenViet-Framework does not call these routes. Open work:
+[tasks.md](tasks.md).
 **Parent roadmap:** R005 (Import & Export) and R010 (External Sources: raster, tile), ADR-010
 (S3-compatible object storage).
 **Input:** the owner's 2026-12-07 requests for OpenVietGIS Cloud: VNData S3 as the initial managed

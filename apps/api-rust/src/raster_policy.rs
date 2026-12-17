@@ -131,6 +131,7 @@ async fn webp_tile(
 /// TileJSON 3.0 for the layer's WebP tiles, only while its archive is pinned and Cloud is on.
 async fn raster_tilejson(
     State(state): State<AppState>,
+    _: crate::transfers::CloudFlags,
     auth: ReadActor,
     Path((organization_id, project_id, layer_id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<Response, RasterHttpError> {
@@ -189,7 +190,7 @@ fn no_cache_headers() -> HeaderMap {
 
 async fn raster_tile(
     State(state): State<AppState>,
-    auth: ReadActor,
+    auth: Result<ReadActor, crate::identity::IdentityError>,
     Path((organization_id, project_id, layer_id, z, x, tile)): Path<(
         Uuid,
         Uuid,
@@ -218,6 +219,7 @@ async fn raster_tile(
     if webp && !state.config.cloud_uploads_candidate {
         return Err(RasterHttpError::NotFound("Tile not found"));
     }
+    let auth = auth.map_err(|e| RasterHttpError::Access(CatalogError::Identity(e)))?;
     if webp && !auth.is_human() {
         return Err(RasterHttpError::Domain(AppError::forbidden(
             "WebP tiles require human project access",
