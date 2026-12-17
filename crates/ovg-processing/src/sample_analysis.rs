@@ -547,4 +547,30 @@ mod tests {
         let err = run(AlgorithmId::Kriging, &params, &f, 3857).unwrap_err();
         assert!(err.to_string().contains("at least 1 mm apart"), "{err}");
     }
+
+    #[test]
+    fn kriging_takes_256_samples_and_refuses_257() {
+        // FR-010: a 16 x 16 grid 10 m apart plus one more row point; z rises west to east.
+        let (points, attributes): (Vec<_>, Vec<_>) = (0..257_u32)
+            .map(|i| {
+                let x = f64::from(i % 16) * 10.0;
+                let jitter = f64::from(i * 7 % 5) / 5.0;
+                (
+                    ("s", x, f64::from(i / 16) * 10.0),
+                    json!({"z": x / 10.0 + jitter}),
+                )
+            })
+            .unzip();
+        let f = features(&points, &attributes);
+        let params = json!({"field": "z", "cell_size": 50.0});
+        let rows = run(AlgorithmId::Kriging, &params, &f[..256], 3857).unwrap();
+        assert_eq!(rows.len(), 9);
+        let err = run(AlgorithmId::Kriging, &params, &f, 3857).unwrap_err();
+        assert_eq!(err.code(), "INVALID_PARAMETERS");
+        assert!(
+            err.to_string()
+                .contains("kriging needs 6 to 256 numeric samples, found 257"),
+            "{err}"
+        );
+    }
 }

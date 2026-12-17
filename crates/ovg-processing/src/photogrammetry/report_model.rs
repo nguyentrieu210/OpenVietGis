@@ -974,7 +974,7 @@ pub fn from_sparse_job(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::photogrammetry::ortho::Camera;
 
@@ -996,7 +996,7 @@ mod tests {
         }
     }
 
-    fn camera_bin(cameras: &[(u32, i32, &[f64])]) -> Vec<u8> {
+    pub(crate) fn camera_bin(cameras: &[(u32, i32, &[f64])]) -> Vec<u8> {
         let mut b = (cameras.len() as u64).to_le_bytes().to_vec();
         for (id, model, params) in cameras {
             b.extend(id.to_le_bytes());

@@ -5,6 +5,19 @@ concurrency:
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/ovg-processing/**'
+      - 'crates/ovg-mobile-engine/**'
+      - 'crates/ovg-spatial/src/professional_preview.rs'
+      - 'crates/ovg-storage/src/processing_jobs.rs'
+      - 'crates/ovg-storage/tests/spec089_vector_analysis_parity.rs'
+      - 'apps/api-rust/src/processing.rs'
+      - 'apps/api-rust/src/processing_models.rs'
+      - 'apps/api-rust/src/extensions/processing_plan.rs'
+      - 'apps/api/migrations/sql/**'
+      - '.github/workflows/spec089-vector-analysis.yml'
   pull_request:
     paths:
       - 'crates/ovg-processing/**'

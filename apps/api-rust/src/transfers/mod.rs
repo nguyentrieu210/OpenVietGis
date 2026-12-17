@@ -197,6 +197,21 @@ pub(crate) fn router() -> Router<AppState> {
 
 // ----- ADR-010 cloud upload candidate (read-only; off unless explicitly enabled) -----
 
+/// SPEC 103 SC-002: with every Cloud flag off, a Cloud route answers 404 before authentication.
+/// Put it before `ReadActor`; each handler still checks its own flag for partial QA setups.
+pub(crate) struct CloudFlags;
+
+impl axum::extract::FromRequestParts<AppState> for CloudFlags {
+    type Rejection = Fail;
+
+    async fn from_request_parts(
+        _: &mut axum::http::request::Parts,
+        state: &AppState,
+    ) -> Result<Self, Fail> {
+        cloud_candidate(&state.config).map(|()| Self)
+    }
+}
+
 /// The candidate routes answer 404 unless `OPENVIETGIS_CLOUD_UPLOADS_CANDIDATE=1`.
 fn cloud_candidate(config: &crate::config::AppConfig) -> Result<(), Fail> {
     if config.cloud_uploads_candidate || config.cloud_uploads_write_candidate {
@@ -250,6 +265,7 @@ fn cloud_summary_wire(upload: &ovg_storage::transfers::cloud_uploads::CloudUploa
 /// without a quota row so stored or stuck sessions stay visible when uploads are off.
 async fn list_cloud_uploads(
     State(state): State<AppState>,
+    _: CloudFlags,
     auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
@@ -282,6 +298,7 @@ async fn list_cloud_uploads(
 
 async fn get_cloud_quota(
     State(state): State<AppState>,
+    _: CloudFlags,
     auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
@@ -298,6 +315,7 @@ async fn get_cloud_quota(
 
 async fn get_cloud_upload(
     State(state): State<AppState>,
+    _: CloudFlags,
     auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,

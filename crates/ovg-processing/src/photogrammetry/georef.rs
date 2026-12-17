@@ -1074,12 +1074,12 @@ pub fn run(
     })
 }
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::{camera_opt::tests::*, colmap_model, ortho::Camera, xmp::PositionClass};
     use super::*;
     /// The synthetic survey as an undistorted COLMAP model in an arbitrary local
     /// frame (rotated, scaled, shifted), with GCPs surveyed in VN-2000 zone 5897.
-    fn colmap_case(controls: usize) -> (Vec<View>, Tracks, Vec<Gcp>, Frame, Survey) {
+    pub(crate) fn colmap_case(controls: usize) -> (Vec<View>, Tracks, Vec<Gcp>, Frame, Survey) {
         let s = survey(41, 14, 0.02);
         let k = Intrinsics {
             k: [0.; 3],
@@ -1184,7 +1184,7 @@ mod tests {
             .collect();
         (views, tracks, gcps, f, s)
     }
-    fn settings() -> Settings {
+    pub(crate) fn settings() -> Settings {
         let c = Crs {
             epsg: 5897,
             height: Height::Orthometric,

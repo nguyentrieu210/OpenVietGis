@@ -126,6 +126,7 @@ struct RevisionBody {
 /// Reserve quota (idempotent per actor + key), then create the provider upload once.
 pub(super) async fn start_cloud_upload(
     State(state): State<AppState>,
+    _: super::CloudFlags,
     auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
@@ -204,6 +205,7 @@ struct ResumeBody {
 /// before its parts are sent again. Read-only: no reservation, transition or provider call.
 pub(super) async fn verify_cloud_resume(
     State(state): State<AppState>,
+    _: super::CloudFlags,
     auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
@@ -224,6 +226,7 @@ pub(super) async fn verify_cloud_resume(
 /// A short-lived URL for one declared part of the caller's own uploading session.
 pub(super) async fn presign_cloud_part(
     State(state): State<AppState>,
+    _: super::CloudFlags,
     auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
@@ -299,6 +302,7 @@ fn presign_seconds(upload: &CloudUpload, now_unix: i64) -> Result<u32, TransferE
 /// Verify the parts read-only, then the single fenced completion, then commit the bytes.
 pub(super) async fn complete_cloud_upload(
     State(state): State<AppState>,
+    _: super::CloudFlags,
     auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
@@ -373,6 +377,7 @@ pub(super) async fn complete_cloud_upload(
 /// Abort only with a known provider outcome; release only after verified cleanup.
 pub(super) async fn abort_cloud_upload(
     State(state): State<AppState>,
+    _: super::CloudFlags,
     auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
