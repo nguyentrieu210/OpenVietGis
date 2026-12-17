@@ -21,7 +21,6 @@ mod fsutil;
 mod http_mini;
 mod local_gate;
 mod navigation;
-mod postgis_tests;
 mod qa_fixtures;
 mod r015_drill;
 mod r015_oracle;
@@ -123,11 +122,6 @@ const COMMANDS: &[(&str, &str, Handler)] = &[
         "run-with-test-database",
         "tools/run_with_test_database.py + test_database.py",
         testdb::run,
-    ),
-    (
-        "spec085-postgis-tests",
-        "ignored SPEC 085 PostGIS suites on a migrated test database (new)",
-        postgis_tests::run,
     ),
     ("reset-dev", "tools/reset_dev.py", reset_dev::run),
     (
