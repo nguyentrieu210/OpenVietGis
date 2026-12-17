@@ -1,6 +1,6 @@
 # SPEC 091 — Wider vector file formats on Web and Desktop
 
-**Status:** Implementation on branch `feat/091-formats`. Not release-qualified.
+**Status:** Web API integrated on `main`; not release-qualified. The Web UI is now OpenViet-Framework (PR #248) and does not reach the new formats yet ([tasks.md](tasks.md)). The Desktop part (workflows 3–4, FR-002, FR-007, SC-003) has no host since PR #248 and waits for an owner decision.
 
 ## Goal
 Close the most visible file-format gaps against QGIS. One pure-Rust parser per format lives in

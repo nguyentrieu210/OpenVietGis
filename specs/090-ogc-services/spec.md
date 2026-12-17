@@ -1,6 +1,6 @@
 # SPEC 090 — OGC data publishing: OGC API Features, WFS 2.0, WMS 1.3.0
 
-**Status:** Active requirement. Parent roadmap: R010 (dịch vụ GIS/OGC), builds on R002 (tenancy,
+**Status:** Active requirement. Services integrated on `main`; FR-008 UI (now OpenViet-Framework), SC-001 and a run of SC-003 are open ([tasks.md](tasks.md)). Parent roadmap: R010 (dịch vụ GIS/OGC), builds on R002 (tenancy,
 service principals), R003 (catalog, CRS) and R009 (server cartography).
 
 ## Goal

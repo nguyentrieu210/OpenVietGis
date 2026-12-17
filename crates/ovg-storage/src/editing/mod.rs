@@ -1457,28 +1457,13 @@ impl<'a> EditScope<'a> {
         }
         let stored_crs: i32 = get::<Option<i32>>(&source, "stored_crs")?
             .ok_or_else(|| EditError::Internal("ready source without stored CRS".into()))?;
-        let extended_native = u32::try_from(stored_crs)
-            .ok()
-            .is_some_and(ovg_core::crs::is_extended_native_vn2000);
-        if extended_native {
-            if self.scoped {
-                return Err(EditError::forbidden(
-                    "GIS_SCOPE_DENIED",
-                    "Native projected edits require unrestricted project edit permission",
-                ));
-            }
-            if reverted_from.is_none()
-                && (request.acknowledge_native_crs != Some(stored_crs)
-                    || request.base_schema_revision.is_none())
-            {
-                return Err(EditError::validation("NATIVE_CRS_ACK_REQUIRED","Explicit native EPSG and schema revision required; XY means easting/northing in metres"));
-            }
-        } else if request.acknowledge_native_crs.is_some() {
-            return Err(EditError::validation(
-                "UNSUPPORTED_CRS",
-                "Native CRS acknowledgement is only for extended VN-2000 layers",
-            ));
-        }
+        native_crs_gate(
+            stored_crs,
+            self.scoped,
+            reverted_from.is_some(),
+            request.acknowledge_native_crs,
+            request.base_schema_revision.is_some(),
+        )?;
         let family: String = get(&source, "geometry_family")?;
         let catalog_revision: i64 = get(&source, "catalog_revision")?;
         let content_revision: String = get(&source, "content_revision")?;
@@ -2375,6 +2360,80 @@ fn db_error(error: sqlx::Error) -> EditError {
         }
     }
     EditError::Internal(format!("editing database operation failed: {error}"))
+}
+
+/// SPEC 086 SC-008: the direct-commit native-CRS check.
+fn native_crs_gate(
+    stored_crs: i32,
+    scoped: bool,
+    revert: bool,
+    acknowledged: Option<i32>,
+    has_base_schema: bool,
+) -> Result<(), EditError> {
+    let extended = u32::try_from(stored_crs)
+        .ok()
+        .is_some_and(ovg_core::crs::is_extended_native_vn2000);
+    if !extended {
+        return match acknowledged {
+            Some(_) => Err(EditError::validation(
+                "UNSUPPORTED_CRS",
+                "Native CRS acknowledgement is only for extended VN-2000 layers",
+            )),
+            None => Ok(()),
+        };
+    }
+    if scoped {
+        return Err(EditError::forbidden(
+            "GIS_SCOPE_DENIED",
+            "Native projected edits require unrestricted project edit permission",
+        ));
+    }
+    if !revert && (acknowledged != Some(stored_crs) || !has_base_schema) {
+        return Err(EditError::validation("NATIVE_CRS_ACK_REQUIRED","Explicit native EPSG and schema revision required; XY means easting/northing in metres"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod native_crs_tests {
+    use super::*;
+
+    fn code(result: Result<(), EditError>) -> &'static str {
+        match result {
+            Ok(()) => "OK",
+            Err(EditError::Platform { code, .. }) => code,
+            Err(other) => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn direct_commit_native_crs_gate() {
+        const ACK: &str = "NATIVE_CRS_ACK_REQUIRED";
+        // (stored CRS, scoped, revert, ack, base schema revision) -> code
+        let cases = [
+            (9210, false, false, Some(9210), true, "OK"),
+            (3405, false, false, Some(3405), true, "OK"),
+            (9210, false, false, None, true, ACK),
+            (9210, false, false, Some(9211), true, ACK),
+            (9210, false, false, Some(9210), false, ACK),
+            (9210, true, false, Some(9210), true, "GIS_SCOPE_DENIED"),
+            (9210, true, true, None, false, "GIS_SCOPE_DENIED"),
+            (9210, false, true, None, false, "OK"),
+            (5899, false, false, Some(5899), true, "UNSUPPORTED_CRS"),
+            (4326, false, false, Some(9210), true, "UNSUPPORTED_CRS"),
+            (3857, true, false, Some(3857), true, "UNSUPPORTED_CRS"),
+            (5899, false, false, None, false, "OK"),
+            (4326, true, false, None, true, "OK"),
+            (4756, false, true, None, true, "OK"),
+        ];
+        for (crs, scoped, revert, ack, schema, want) in cases {
+            assert_eq!(
+                code(native_crs_gate(crs, scoped, revert, ack, schema)),
+                want,
+                "{crs} scoped={scoped} revert={revert} ack={ack:?} schema={schema}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

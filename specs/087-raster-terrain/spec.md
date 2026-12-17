@@ -1,5 +1,5 @@
 # SPEC 087 — Production raster and terrain analysis on the Web
-**Status:** Active. Implementation on branch `feat/087-raster-terrain`.
+**Status:** Active. API and worker integrated on `main` (Rust Platform CI "Native raster worker" green at `42d8cb20`). The Web UI is now OpenViet-Framework (PR #248) and lacks interpolate, rasterize and the profile, streams and polygonize reports ([tasks.md](tasks.md)).
 **Goal:** close the main raster/terrain gaps versus QGIS and ArcGIS Spatial Analyst for Web projects, at the
 source resolution, through the existing pipeline: Web UI → `apps/api-rust` raster routes → `ovg-raster-worker`
 (GDAL/PROJ subprocess, bounded memory/CPU) → project raster layers (COG + XYZ tiles) or GeoJSON reports.

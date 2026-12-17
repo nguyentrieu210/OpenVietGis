@@ -1,6 +1,6 @@
 # SPEC 086 — VN-2000 vector data end to end
 
-**Status:** Active. Implementation on branch `feat/086-vn2000-vector`; verified only by focused CI until integrated tests run.
+**Status:** Active. Backend integrated on `main` (FR-001–FR-008, SC-001–SC-006 tested). The Web client is now OpenViet-Framework (PR #248); its FR-010, FR-011 and SC-007 gaps are in [tasks.md](tasks.md). The Desktop part of FR-009 and workflow 4 has no host since PR #248 and waits for an owner decision.
 **Parent:** ROADMAP R003 (CRS) and R005 (vector transfer). Owner priority: Vietnamese land, planning and survey users.
 **Amended 2026-12-07 by [SPEC 101](../101-desktop-reproject-layer/spec.md):** Desktop project layers may also be stored in WGS 84 UTM 48N/49N (32648/32649). FR-001 and SC-004 are unchanged for Web storage and for import.
 **Amended 2026-12-07 by owner decision:** FR-010 is narrowed to what the code does. Web edits VN-2000 layers only in their stored coordinates, so the EPSG:6960 datum shift (about 1 m) never enters a Web edit. The Web map sketch tools stay EPSG:4326-only.
@@ -43,7 +43,7 @@ SPEC 003 (archived) allowed the EPSG:6960 datum shift only inside rectangles tha
 - **SC-005** VN-2000 ESRI `.prj` files for TM-3 and UTM zones and WGS 84 UTM are detected to the right EPSG code.
 - **SC-006** Export plans exist for every pair of exchange CRS; GeoJSON stays WGS 84 only.
 - **SC-007** Frontend CRS list covers every storage code and names provinces; display coordinates match EPSG:6960 within 5 cm.
-- **SC-008** A commit to an extended-zone layer without `acknowledge_native_crs` equal to its EPSG is refused with `NATIVE_CRS_ACK_REQUIRED`. The `editing::branches` unit tests cover branch save, rebase and merge; the direct-commit check in `editing/mod.rs` has no unit test yet.
+- **SC-008** A commit to an extended-zone layer without `acknowledge_native_crs` equal to its EPSG is refused with `NATIVE_CRS_ACK_REQUIRED`. The `editing::branches` unit tests cover branch save, rebase and merge, and `editing::native_crs_tests` covers the direct-commit check in `editing/mod.rs`.
 
 ## Accuracy statement
 National EPSG:6960 accuracy is about 1 m. It is not survey or cadastral accuracy and does not replace local control or RTK.

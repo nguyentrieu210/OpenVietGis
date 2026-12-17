@@ -596,8 +596,10 @@ async fn upload_import_asset(
     let raw_name = filename.filter(|n| !n.is_empty()).unwrap_or("upload.bin");
     // Other vector formats enter the GeoJSON path; the stored asset is the converted file.
     let converted;
+    let mut source_file = None;
     let (payload, mut scope) = match ovg_formats::Format::sniff(payload, raw_name) {
         Some(source) => {
+            source_file = Some(source_file_wire(source, payload));
             // End the transaction so its org/project row locks are not held while the
             // conversion waits for a worker slot; re-authorize before writing the asset.
             let ids = (scope.organization_id(), scope.project_id());
@@ -646,11 +648,21 @@ async fn upload_import_asset(
         &inspect_options(&asset, None, None, None, None),
     )
     .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({"asset": wire, "inspection": inspection.wire})),
-    )
-        .into_response())
+    let mut reply = json!({"asset": wire, "inspection": inspection.wire});
+    if let Some(source_file) = source_file {
+        reply["source_file"] = source_file;
+    }
+    Ok((StatusCode::CREATED, Json(reply)).into_response())
+}
+
+/// SPEC 091: a converted upload stores GeoJSON, so the reply also pins the bytes the client sent.
+fn source_file_wire(format: ovg_formats::Format, uploaded: &[u8]) -> Value {
+    use sha2::{Digest, Sha256};
+    json!({
+        "format": format.extension(),
+        "sha256": codec::hex(&Sha256::digest(uploaded)),
+        "byte_size": uploaded.len(),
+    })
 }
 
 fn inspect_options<'a>(
@@ -2097,6 +2109,29 @@ async fn download_derived_artifact(
 #[cfg(test)]
 mod transfer_unit_tests {
     use super::*;
+
+    #[test]
+    fn converted_upload_discloses_source_file() {
+        let kml = b"<kml>abc</kml>";
+        let format = ovg_formats::Format::sniff(kml, "a.kml").unwrap();
+        let wire = source_file_wire(format, kml);
+        assert_eq!(wire["format"], "kml");
+        assert_eq!(wire["byte_size"], 14);
+        assert_eq!(wire.as_object().unwrap().len(), 3);
+        assert_eq!(
+            source_file_wire(ovg_formats::Format::Csv, b"abc")["sha256"],
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            source_file_wire(ovg_formats::Format::GeoParquet, b"")["format"],
+            "parquet"
+        );
+        // GeoJSON and Shapefile ZIP are stored as sent and get no source_file.
+        assert!(
+            ovg_formats::Format::sniff(b"{\"type\":\"FeatureCollection\"}", "a.geojson").is_none()
+        );
+        assert!(ovg_formats::Format::sniff(b"PK\x03\x04rest", "a.zip").is_none());
+    }
 
     #[test]
     fn cloud_candidate_routes_are_off_by_default() {
