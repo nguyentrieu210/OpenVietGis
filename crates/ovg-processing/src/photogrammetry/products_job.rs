@@ -170,7 +170,13 @@ pub fn open(project: &Path, id: Uuid) -> Result<(PathBuf, Receipt), &'static str
     let dir = run_store::run_dir(project, RUNS, id)?.join(DIR);
     let b = run_store::read_json::<Manifest>(&dir.join(MANIFEST), CAP)?;
     let listed = r.files.iter().find(|a| a.path == MANIFEST);
-    if b != r.manifest || listed != Some(&artifact(&dir, MANIFEST)?) {
+    // `copy` and its cleanup join these names onto the export folder: one plain file name each.
+    if r.files
+        .iter()
+        .any(|a| !safe_path(&a.path) || a.path.contains('/'))
+        || b != r.manifest
+        || listed != Some(&artifact(&dir, MANIFEST)?)
+    {
         return Err("INVALID_PHOTO_RECEIPT");
     }
     Ok((dir, r))
@@ -195,6 +201,7 @@ pub fn copy(project: &Path, id: Uuid, to: &Path, cancel: &AtomicBool) -> Result<
         return Err("INVALID_EXPORT");
     }
     copy_files(&dir, &r, to, cancel).inspect_err(|_| {
+        // `open` allowed only plain names and `to` was empty: this removes our copies only.
         for a in &r.files {
             let _ = fs::remove_file(to.join(&a.path));
         }
@@ -386,6 +393,29 @@ pub(crate) mod tests {
         );
         assert!(fs::read_dir(&fresh).unwrap().next().is_none());
         fs::write(dir.join("DSM.tif"), dsm).unwrap();
+
+        // A receipt naming a file outside the run is refused before anything is
+        // read, written or cleaned up.
+        let receipt = run_store::run_dir(&project, RUNS, id)
+            .unwrap()
+            .join(run_store::RECEIPT);
+        let good = fs::read(&receipt).unwrap();
+        let victim = temp("victim");
+        let thesis = victim.join("thesis.docx");
+        fs::write(&thesis, b"keep").unwrap();
+        let evil_to = victim.join("out");
+        fs::create_dir(&evil_to).unwrap();
+        for p in [thesis.to_str().unwrap(), "../thesis.docx", "sub/DSM.tif"] {
+            let mut evil = r.clone();
+            evil.files[0].path = p.to_owned();
+            fs::write(&receipt, serde_json::to_vec(&evil).unwrap()).unwrap();
+            let e = copy(&project, id, &evil_to, &cancel).err();
+            assert_eq!(fs::read(&thesis).unwrap(), b"keep", "{p}");
+            assert_eq!(e, Some("INVALID_PHOTO_RECEIPT"), "{p}");
+            assert_eq!(open(&project, id).err(), Some("INVALID_PHOTO_RECEIPT"));
+        }
+        fs::write(&receipt, good).unwrap();
+        fs::remove_dir_all(&victim).unwrap();
 
         // Refusals publish nothing.
         let wrong = "0".repeat(64);

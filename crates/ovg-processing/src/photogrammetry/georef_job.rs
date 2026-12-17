@@ -81,8 +81,16 @@ pub fn save_geoid(project: &Path, bytes: &[u8]) -> Result<GeoidInfo, &'static st
     let g = Geoid::parse(bytes).map_err(georef_io::Error::code)?;
     let dir = run_store::kind_dir(&run_store::kind_dir(project, GEOID_ROOT)?, "geoid")?;
     let path = dir.join(format!("{}.gtx", g.sha256));
-    if fs::symlink_metadata(&path).is_err() {
-        run_store::write_new(&path, bytes)?;
+    // Re-checked, not just present: a copy cut short (disk full) is replaced, and the
+    // grid only reaches its final name whole.
+    if load_geoid(project, &g.sha256).is_err() {
+        let part = dir.join(format!("{}.part", g.sha256));
+        let _ = fs::remove_file(&part);
+        run_store::write_new(&part, bytes)
+            .and_then(|()| fs::rename(&part, &path).map_err(|_| "STORAGE_UNAVAILABLE"))
+            .inspect_err(|_| {
+                let _ = fs::remove_file(&part);
+            })?;
     }
     Ok(g.info())
 }
@@ -433,5 +441,14 @@ pub(crate) mod tests {
             Some("GEOREF_GEOID_MISSING")
         );
         assert!(save_geoid(&t.0, &b[..b.len() - 1]).is_err());
+
+        // A copy cut short by a full disk is repaired by saving the grid again.
+        let dir = t.0.join(GEOID_ROOT).join("geoid");
+        fs::write(dir.join(format!("{}.gtx", info.sha256)), &b[..b.len() / 2]).unwrap();
+        fs::write(dir.join(format!("{}.part", info.sha256)), b"stale").unwrap();
+        assert!(load_geoid(&t.0, &info.sha256).is_err());
+        assert_eq!(save_geoid(&t.0, &b).unwrap(), info);
+        assert_eq!(load_geoid(&t.0, &info.sha256).unwrap().sha256, info.sha256);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     }
 }
