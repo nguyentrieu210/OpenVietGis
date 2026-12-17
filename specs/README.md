@@ -27,8 +27,8 @@ The following table records work from the combined distribution. Validate each h
 | **098** | Flycam textured 3D model (mesh, texture, OBJ/GLB/3D Tiles, Desktop view) | Integrated | [spec.md](098-photo-mesh/spec.md) |
 | **099** | Metashape-style photogrammetry processing report (PDF + JSON) | Integrated (end-to-end `georef.json` wiring in SPEC 100) | [spec.md](099-photo-report/spec.md) |
 | **100** | Downstream use of optimized camera results | Desktop integration recorded before the backend split | [spec.md](100-photo-georef-integration/spec.md) |
-| **101** | Desktop Reproject Layer with QGIS semantics (per-layer storage CRS, ADR-016) | Integrated 2026-12-07 (`#224`, `#229`; SC-008 met at `93af4091`) — an owner-approved exception to the 2026-12-06 scope lock | [spec.md](101-desktop-reproject-layer/spec.md) |
-| **102** | CAD ↔ GIS cross-reference, read-only (CAD in GIS, GIS and raster in CAD, side-by-side panes; no writeback) | Owner-approved 2026-12-07; integration candidate, not release-qualified | [spec.md](102-cad-gis-cross-reference/spec.md) |
+| **101** | Desktop Reproject Layer with QGIS semantics (per-layer storage CRS, ADR-016) | Partly removed by `#248`: storage and engine half on main (SC-002, SC-006, SC-009, SC-010 pass); Desktop tool, registry and UI deleted; host pending an owner decision | [spec.md](101-desktop-reproject-layer/spec.md) |
+| **102** | CAD ↔ GIS cross-reference, read-only (CAD in GIS, GIS and raster in CAD, side-by-side panes; no writeback) | Server half on main (SC-002, SC-003); UI re-homed to OpenViet-Framework SPEC 032, partial; not release-qualified | [spec.md](102-cad-gis-cross-reference/spec.md) |
 
 > The combined Desktop source exposed 31/31 vector operations. SPEC 101 recorded SC-008 on Windows at 200 000 parcels in 20.9 s, +7 MiB, tiles 1.16x WGS 84. COLMAP targeted Linux with an NVIDIA GPU. Confirm enabled features in the chosen release of `infra/rust-platform/Dockerfile.api-rust` and qualify client applications independently.
 
