@@ -1,8 +1,11 @@
 name: SPEC 073 Wave 1 targeted native tests
 on:
+  # SPEC 101: PRs and main keep the reprojection, layer-CRS and FFI evidence green.
   push:
-    branches: ["073-native-mobile-platform"]
-    paths: ["crates/ovg-spatial/**", "crates/ovg-mobile-engine/**", "crates/ovg-local-storage/**", ".github/workflows/spec073-wave1.yml"]
+    branches: [main]
+    paths: ["crates/ovg-spatial/**", "crates/ovg-mobile-engine/**", "crates/ovg-local-storage/**", "crates/ovg-mobile-ffi/**", "crates/ovg-project-store/**", ".github/workflows/spec073-wave1.yml"]
+  pull_request:
+    paths: ["crates/ovg-spatial/**", "crates/ovg-mobile-engine/**", "crates/ovg-local-storage/**", "crates/ovg-mobile-ffi/**", "crates/ovg-project-store/**", ".github/workflows/spec073-wave1.yml"]
   workflow_dispatch:
   workflow_call:
 permissions:
@@ -17,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [ovg-mobile-engine, ovg-local-storage]
+        crate: [ovg-mobile-engine, ovg-local-storage, ovg-mobile-ffi]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
