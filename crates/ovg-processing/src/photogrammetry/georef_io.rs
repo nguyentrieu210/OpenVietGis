@@ -13,9 +13,10 @@ use super::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,23 +76,24 @@ pub struct CameraRef {
     pub sensor: exif::Sensor,
 }
 pub const HEADER_BYTES: u64 = 256 << 10;
-/// All `count` staged photos (`image_NNNNNN.jpg`, the ingest naming) in order.
+/// The listed photos in order, each a (model image name, original JPEG) pair from
+/// the host's reviewed source list; nothing else is read.
 pub fn camera_refs(
-    images: &Path,
-    count: u32,
+    files: &[(String, PathBuf)],
     views: &[View],
     mut stop: impl FnMut() -> bool,
 ) -> Result<Vec<CameraRef>, Error> {
-    if !(1..=100_000).contains(&count) {
+    if !(1..=100_000).contains(&files.len()) {
         return Err(Error::Limit);
     }
-    (1..=count)
-        .map(|i| {
+    let ids: HashMap<&str, u32> = views.iter().map(|v| (v.name.as_str(), v.id)).collect();
+    files
+        .iter()
+        .map(|(name, path)| {
             if stop() {
                 return Err(Error::Cancelled);
             }
-            let name = format!("image_{i:06}.jpg");
-            let b = read_file(&images.join(&name), HEADER_BYTES, true)?;
+            let b = read_file(path, HEADER_BYTES, true)?;
             // Metadata is optional: unreadable parts are left empty and reported per image.
             let meta = exif::jpeg(&b, HEADER_BYTES as usize);
             let drone = xmp::jpeg(&b, HEADER_BYTES as usize);
@@ -110,11 +112,11 @@ pub fn camera_refs(
             let meta = meta.ok().flatten().unwrap_or_default();
             let drone = drone.ok().flatten();
             Ok(CameraRef {
-                view_id: views.iter().find(|v| v.name == name).map(|v| v.id),
+                view_id: ids.get(name.as_str()).copied(),
                 captured_ns: meta.captured_ns,
                 prior: xmp::prior(meta.gps, drone),
                 drone,
-                name,
+                name: name.clone(),
                 warnings,
                 sensor: meta.sensor,
             })
@@ -392,7 +394,8 @@ mod tests {
             load_tracks(&dir, &views[..1], 10).err(),
             Some(Error::Invalid)
         );
-        let refs = camera_refs(&dir, 1, &views, || false);
+        let one = [("a.jpg".to_owned(), dir.join("image_000001.jpg"))];
+        let refs = camera_refs(&one, &views, || false);
         assert_eq!(refs.err(), Some(Error::Io));
         // Malformed EXIF is reported on its row; the XMP position still makes a prior.
         let xmp = br#"drone-dji:GpsLatitude="21" drone-dji:GpsLongitude="105""#;
@@ -405,11 +408,12 @@ mod tests {
         j.extend(xmp);
         j.extend([0xff, 0xda]);
         fs::write(dir.join("image_000001.jpg"), &j).unwrap();
-        let r = camera_refs(&dir, 1, &views, || false).unwrap();
+        let r = camera_refs(&one, &views, || false).unwrap();
         assert_eq!(r[0].warnings, ["EXIF_INVALID"]);
+        assert_eq!(r[0].view_id, Some(1));
         assert_eq!(r[0].prior.map(|p| (p.lon, p.lat)), Some((105., 21.)));
         assert_eq!(
-            camera_refs(&dir, 1, &views, || true).err(),
+            camera_refs(&one, &views, || true).err(),
             Some(Error::Cancelled)
         );
         fs::remove_dir_all(&dir).unwrap();
@@ -428,5 +432,56 @@ mod tests {
             ),
             Vec::new()
         );
+    }
+    #[test]
+    fn camera_refs_reads_listed_originals_and_matches_model_names() {
+        let dir = std::env::temp_dir().join(format!("ovg-camera-refs-{}", std::process::id()));
+        let dcim = dir.join("flight").join("DCIM");
+        fs::create_dir_all(&dcim).unwrap();
+        let views = colmap_model::parse(
+            "1 PINHOLE 100 100 100 100 50 50\n",
+            "7 1 0 0 0 0 0 10 1 b.jpg\n\n3 1 0 0 0 1 0 10 1 a.jpg\n\n",
+            10,
+        )
+        .unwrap();
+        // Originals keep their own names and folder; the host pairs them with model names.
+        let originals = ["DJI_0002.JPG", "DJI_0001.JPG", "DJI_0003.JPG"].map(|n| dcim.join(n));
+        for p in &originals {
+            fs::write(p, [0xff, 0xd8, 0xff, 0xda]).unwrap();
+        }
+        let files: Vec<(String, PathBuf)> = ["a.jpg", "b.jpg", "c.jpg"]
+            .iter()
+            .zip(&originals)
+            .map(|(n, p)| ((*n).to_owned(), p.clone()))
+            .collect();
+        let r = camera_refs(&files, &views, || false).unwrap();
+        assert_eq!(
+            r.iter()
+                .map(|c| (c.name.as_str(), c.view_id))
+                .collect::<Vec<_>>(),
+            [("a.jpg", Some(3)), ("b.jpg", Some(7)), ("c.jpg", None)]
+        );
+        assert!(r.iter().all(|c| c.warnings.is_empty() && c.prior.is_none()));
+        assert_eq!(camera_refs(&[], &views, || false).err(), Some(Error::Limit));
+        let mut calls = 0;
+        let stop = || {
+            calls += 1;
+            calls > 1
+        };
+        assert_eq!(
+            camera_refs(&files, &views, stop).err(),
+            Some(Error::Cancelled)
+        );
+        #[cfg(unix)]
+        {
+            let link = dir.join("link.jpg");
+            std::os::unix::fs::symlink(&originals[0], &link).unwrap();
+            let linked = [("a.jpg".to_owned(), link)];
+            assert_eq!(
+                camera_refs(&linked, &views, || false).err(),
+                Some(Error::Invalid)
+            );
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
