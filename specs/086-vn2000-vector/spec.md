@@ -1,6 +1,6 @@
 # SPEC 086 — VN-2000 vector data end to end
 
-**Status:** Active. Implementation on branch `feat/086-vn2000-vector`; verified only by focused CI until integrated tests run.
+**Status:** Active. Backend integrated on `main` (FR-001–FR-008, SC-001–SC-006 tested). The Web client is now OpenViet-Framework (PR #248); its FR-010, FR-011 and SC-007 gaps are in [tasks.md](tasks.md). The Desktop part of FR-009 and workflow 4 has no host since PR #248 and waits for an owner decision.
 **Parent:** ROADMAP R003 (CRS) and R005 (vector transfer). Owner priority: Vietnamese land, planning and survey users.
 **Amended 2026-12-07 by [SPEC 101](../101-desktop-reproject-layer/spec.md):** Desktop project layers may also be stored in WGS 84 UTM 48N/49N (32648/32649). FR-001 and SC-004 are unchanged for Web storage and for import.
 **Amended 2026-12-07 by owner decision:** FR-010 is narrowed to what the code does. Web edits VN-2000 layers only in their stored coordinates, so the EPSG:6960 datum shift (about 1 m) never enters a Web edit. The Web map sketch tools stay EPSG:4326-only.
