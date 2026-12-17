@@ -20,7 +20,7 @@ The following table records work from the combined distribution. Validate each h
 | **091** | Wider vector formats on Web and Desktop (`ovg-formats`) | Integrated | [spec.md](091-formats/spec.md) |
 | **092** | Data rules and editing power (domains, subtypes, attribute rules, field calc) | Integrated | [spec.md](092-data-rules-editing/spec.md) |
 | **093** | Professional and cadastral cartography (`cartography/symbols.rs`, `pdf.rs`) | Integrated | [spec.md](093-cartography/spec.md) |
-| **094** | Point-cloud analytics and 3D analysis tools | Integrated | [spec.md](094-pointcloud-3d/spec.md) |
+| **094** | Point-cloud analytics and 3D analysis tools | Rust core only (COPC class decode, PMF ground, DTM and LAS writers); clients removed in #248, UI in OpenViet-Framework SPEC 032 | [spec.md](094-pointcloud-3d/spec.md) |
 | **095** | Vector analysis part 2 (spatial stats, clustering, interpolation — 31 tools total) | Integrated | [spec.md](095-analysis-2/spec.md) |
 | **096** | Survey-grade drone georeferencing on Desktop (`camera_opt.rs`, `georef.rs`) | Integrated | [spec.md](096-photo-georef/spec.md) |
 | **097** | Photogrammetry deliverables (COG DSM/DTM/ortho, contours, LAS 1.4/LAZ/PLY) | Integrated | [spec.md](097-photo-products/spec.md) |

@@ -1,5 +1,5 @@
 # SPEC 094 — Point-cloud analytics and 3D analysis tools
-**Status:** Active requirement. Source implementation on branch `feat/094-pointcloud-3d`; release evidence NOT VERIFIED.
+**Status:** Active requirement. On `main` (`a1466a6b`) only the Rust core is left: remote COPC class and return decode (`crates/ovg-native-providers`, outside the root workspace), PMF ground classification and the DTM GeoTIFF and LAS 1.2 writers (`crates/ovg-processing`). PR #248 removed the Web and Desktop hosts below with all their point-cloud UI; the UI moves to OpenViet-Framework SPEC 032. Remaining work: [tasks.md](tasks.md). Release evidence NOT VERIFIED.
 **Hosts:** Web (browser 3D scene, CesiumJS) and Desktop (Tauri unified workbench, same CesiumJS engine).
 
 ## Goal

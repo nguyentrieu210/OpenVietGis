@@ -97,6 +97,8 @@ pub mod ortho_mosaic;
 pub mod pipeline;
 pub mod pmf;
 pub mod point_ground;
+#[cfg(feature = "las")]
+pub mod point_ground_las;
 pub mod poisson;
 pub mod ppk;
 pub mod prepared_render;
