@@ -5,6 +5,7 @@
 mod common;
 
 use ovg_storage::editing::{CommitRequest, EditError, EditScope, Guard};
+use ovg_storage::tenancy::TenantTx;
 use ovg_storage::DbPool;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -407,4 +408,148 @@ async fn branch_review_merge_and_authority_rules() {
         .await
         .unwrap_err();
     assert_eq!(code(&strict), "STALE_CONTENT_REVISION");
+}
+
+impl Fixture {
+    /// Rows stored under `fid` in the layer's source (duplicates would show as > 1).
+    async fn stored(&self, fid: &str) -> i64 {
+        let mut scope = self.scope(0).await;
+        let count = sqlx::query_scalar(
+            "SELECT count(*) FROM spatial.reference_features
+             WHERE organization_id=$1 AND project_id=$2 AND source_id=$3 AND feature_id=$4",
+        )
+        .bind(self.org)
+        .bind(self.project)
+        .bind(self.source)
+        .bind(fid)
+        .fetch_one(&mut **scope.tx_mut())
+        .await
+        .unwrap();
+        scope.rollback().await.unwrap();
+        count
+    }
+
+    /// Owner A revokes B's project editor grant (B's only grant; B stays an org member).
+    async fn revoke_b(&self) {
+        let (actor, session) = self.actors[0];
+        let mut tx = TenantTx::begin(&self.pool, actor, session, "SPEC085 A")
+            .await
+            .unwrap();
+        let grants = tx.list_grants(self.org).await.unwrap();
+        let active: Vec<&Value> = grants
+            .iter()
+            .filter(|g| g["project_id"] == json!(self.project) && g["revoked_at"].is_null())
+            .collect();
+        assert_eq!(active.len(), 1, "B holds the only project grant");
+        let grant: Uuid = active[0]["id"].as_str().unwrap().parse().unwrap();
+        tx.revoke_grant(self.org, grant).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// `author` opens a reviewed branch with one attribute edit of `fid`, `reviewer` approves.
+    async fn approved_branch(&self, author: usize, reviewer: usize, fid: &str) -> Uuid {
+        let source = self.source;
+        let branch = self
+            .run(author, move |s| {
+                Box::pin(async move { s.create_branch(source, "approved", None, true).await })
+            })
+            .await
+            .unwrap();
+        let branch: Uuid = branch["id"].as_str().unwrap().parse().unwrap();
+        let draft = json!([{"op_type": "update", "feature_id": fid,
+                            "properties": attrs("branch", 9)}]);
+        self.run(author, move |s| {
+            Box::pin(async move { s.save_branch(branch, 1, &draft, None).await })
+        })
+        .await
+        .unwrap();
+        let reviewer_id = self.actors[reviewer].0;
+        self.run(author, move |s| {
+            Box::pin(async move { s.request_branch_review(branch, 2, reviewer_id).await })
+        })
+        .await
+        .unwrap();
+        self.run(reviewer, move |s| {
+            Box::pin(async move { s.decide_branch_review(branch, "approved", "ok").await })
+        })
+        .await
+        .unwrap();
+        branch
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable migrated PostGIS database (OVG085_TEST_ISOLATED=1, OVG085_TEST_RUNTIME_URL)"]
+async fn approved_branch_cannot_merge_after_reviewer_or_merger_loses_access() {
+    let f = fixture().await;
+    let prefix = format!("v085-{}", Uuid::new_v4().simple());
+    let fid = format!("{prefix}-1");
+    let current = f.current_content_revision(&fid).await;
+    let seeded = f
+        .commit(
+            0,
+            None,
+            &current,
+            &format!("{prefix}-seed"),
+            json!([create(&fid, 105.0, 21.0)]),
+        )
+        .await
+        .unwrap();
+    let target = revision(&seeded);
+    // A's branch reviewed by B, and B's branch reviewed by A; then B loses the project grant.
+    let by_a = f.approved_branch(0, 1, &fid).await;
+    let by_b = f.approved_branch(1, 0, &fid).await;
+    f.revoke_b().await;
+
+    // The approval of a reviewer who lost review authority no longer counts.
+    let refused = f
+        .run(0, move |s| {
+            Box::pin(async move { s.merge_branch(by_a, 2, "merge", None, None).await })
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(code(&refused), "BRANCH_REVIEW_AUTHORITY_CHANGED");
+
+    // A merger without edit access gets no edit scope, or a refused merge.
+    let (b, session) = f.actors[1];
+    match EditScope::begin(&f.pool, f.org, f.project, b, session, Guard::ScopedAllowed).await {
+        Err(_) => {}
+        Ok(mut scope) => {
+            let merged = scope.merge_branch(by_b, 2, "merge", None, None).await;
+            scope.rollback().await.unwrap();
+            assert!(merged.is_err(), "a revoked editor merged: {merged:?}");
+        }
+    }
+    // The target did not move.
+    assert_eq!(f.current_content_revision(&fid).await, target);
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable migrated PostGIS database (OVG085_TEST_ISOLATED=1, OVG085_TEST_RUNTIME_URL)"]
+async fn concurrent_creates_of_one_feature_id_land_exactly_once() {
+    let f = fixture().await;
+    let prefix = format!("c085-{}", Uuid::new_v4().simple());
+    for (round, policy) in [(0, None), (1, Some("independent-features-v1"))] {
+        let fid = format!("{prefix}-{round}");
+        let base = f.current_content_revision(&fid).await;
+        // Both editors start from the same base and send at the same time.
+        let (op_a, op_b) = (format!("{fid}-a"), format!("{fid}-b"));
+        let (a, b) = tokio::join!(
+            f.commit(0, policy, &base, &op_a, json!([create(&fid, 105.0, 21.0)])),
+            f.commit(1, policy, &base, &op_b, json!([create(&fid, 105.5, 21.5)])),
+        );
+        let (won, lost) = match (a, b) {
+            (Ok(won), Err(lost)) | (Err(lost), Ok(won)) => (won, lost),
+            other => panic!("{policy:?}: exactly one create must land: {other:?}"),
+        };
+        assert!(
+            matches!(
+                code(&lost),
+                "STALE_CONTENT_REVISION" | "FEATURE_REBASE_CONFLICT" | "FEATURE_EXISTS"
+            ),
+            "{policy:?}: {lost:?}"
+        );
+        assert_eq!(f.stored(&fid).await, 1, "{policy:?}: no duplicate");
+        assert_eq!(f.current_content_revision(&fid).await, revision(&won));
+    }
 }
