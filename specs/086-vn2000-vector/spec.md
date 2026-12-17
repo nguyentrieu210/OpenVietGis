@@ -43,7 +43,7 @@ SPEC 003 (archived) allowed the EPSG:6960 datum shift only inside rectangles tha
 - **SC-005** VN-2000 ESRI `.prj` files for TM-3 and UTM zones and WGS 84 UTM are detected to the right EPSG code.
 - **SC-006** Export plans exist for every pair of exchange CRS; GeoJSON stays WGS 84 only.
 - **SC-007** Frontend CRS list covers every storage code and names provinces; display coordinates match EPSG:6960 within 5 cm.
-- **SC-008** A commit to an extended-zone layer without `acknowledge_native_crs` equal to its EPSG is refused with `NATIVE_CRS_ACK_REQUIRED`. The `editing::branches` unit tests cover branch save, rebase and merge; the direct-commit check in `editing/mod.rs` has no unit test yet.
+- **SC-008** A commit to an extended-zone layer without `acknowledge_native_crs` equal to its EPSG is refused with `NATIVE_CRS_ACK_REQUIRED`. The `editing::branches` unit tests cover branch save, rebase and merge, and `editing::native_crs_tests` covers the direct-commit check in `editing/mod.rs`.
 
 ## Accuracy statement
 National EPSG:6960 accuracy is about 1 m. It is not survey or cadastral accuracy and does not replace local control or RTK.
