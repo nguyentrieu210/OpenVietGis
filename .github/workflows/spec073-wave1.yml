@@ -34,7 +34,9 @@ jobs:
         run: |
           set -euxo pipefail
           manifest="crates/${{ matrix.crate }}/Cargo.toml"
-          cargo +1.100.1 test --manifest-path "$manifest"
+          # ovg-mobile-ffi needs src/frb_generated.rs from flutter_rust_bridge_codegen and a Flutter
+          # project (removed in #248): only its graph guard runs until SPEC 101 T006.
+          if [ "${{ matrix.crate }}" != ovg-mobile-ffi ]; then cargo +1.100.1 test --manifest-path "$manifest"; fi
           mkdir -p "$RUNNER_TEMP/w1"
           for target in aarch64-linux-android aarch64-apple-ios; do
             cargo +1.100.1 tree --locked --manifest-path "$manifest" --target "$target" --edges normal,build --prefix none --format '{p}' > "$RUNNER_TEMP/w1/$target.txt"

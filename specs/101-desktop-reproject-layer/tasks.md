@@ -28,6 +28,7 @@ Bỏ hoặc sửa lại:
 ## Phase 1: Giữ bằng chứng đang có
 
 - [ ] T001 [P] FR-005 FR-012 FR-013 SC-002 SC-006 SC-009 SC-010 SC-011 Cho spec073-wave1.yml chạy trên pull_request và push main khi đổi crates/ovg-spatial, ovg-mobile-engine, ovg-local-storage, ovg-mobile-ffi, ovg-project-store hoặc chính workflow (bỏ nhánh 073 đã mất); thêm ovg-mobile-ffi vào ma trận (cargo test cùng graph guard) và commit Cargo.lock của nó tạo bằng cargo generate-lockfile. Nếu ovg-mobile-ffi không biên dịch thì ghi lỗi và lập task riêng, không sửa ở đây `.github/workflows/spec073-wave1.yml` `crates/ovg-mobile-ffi/Cargo.lock` | check: spec073-wave1.yml xanh trên PR của task với ba job; log có local_workspace_opens_wgs84_stores_only, feature_layer_export_keeps_the_layer_crs, reproject_matches_postgis_reference_points_within_one_centimetre và bước SC-009
+- [ ] T006 FR-013 SC-011 [CHẶN: T002] Lập từ T001: ovg-mobile-ffi không biên dịch ngoài Flutter, `cargo test` báo E0583 "file not found for module frb_generated" (spec073-wave1 run 50009702184, PR #255) vì `mod frb_generated` chỉ được flutter_rust_bridge_codegen 2.11.1 sinh cùng dự án Flutter đã gỡ ở #248. Từ T001 job ovg-mobile-ffi chỉ chạy graph guard. Sau T002: hoặc sinh và commit frb_generated.rs ứng với host đã chọn, hoặc gỡ crate cùng FR-013; rồi bật lại cargo test cho ovg-mobile-ffi `crates/ovg-mobile-ffi/src/lib.rs` `.github/workflows/spec073-wave1.yml` | check: job native (ovg-mobile-ffi) của spec073-wave1.yml chạy cargo test xanh, log có local_workspace_opens_wgs84_stores_only
 
 ## Phase 2: Quyết định host
 
@@ -41,6 +42,6 @@ Bỏ hoặc sửa lại:
 
 ## Phụ thuộc
 
-- T001 làm ngay, không phụ thuộc gì.
+- T001 làm ngay, không phụ thuộc gì. Phần FR-013 của T001 (ca local_workspace_opens_wgs84_stores_only) chuyển sang T006, chờ T002.
 - T002 chờ chủ dự án, cùng quyết định với SPEC 085 B§03, B§04. T003–T005 chỉ làm khi T002 chọn (a); T004 sau T003.
 - Task gắn host (FR-006, FR-010 giao diện, FR-011, FR-014, SC-001, SC-005, SC-009 ý 2) chưa lập vì chưa biết host và đường dẫn; lập trong spec của host sau T002.
