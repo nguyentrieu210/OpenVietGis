@@ -8,6 +8,7 @@
 )]
 pub mod admission;
 pub mod alignment3d;
+pub mod alignment_job;
 pub mod autotune;
 pub mod bundle;
 pub mod camera_opt;
@@ -59,6 +60,7 @@ pub mod geodesy;
 pub mod geometry;
 pub mod georef;
 pub mod georef_io;
+pub mod georef_job;
 pub mod geotiff;
 pub mod glb_export;
 pub mod gnss;
@@ -103,11 +105,14 @@ pub mod prepared_render;
 pub mod preview;
 pub mod product_crs;
 pub mod products;
+pub mod products_job;
 pub mod quality;
 #[cfg(windows)]
 pub mod quick_ortho;
+pub mod report_job;
 pub mod report_model;
 pub mod report_pdf;
+pub mod run_store;
 pub mod scheduler;
 pub mod schur;
 pub mod seam;

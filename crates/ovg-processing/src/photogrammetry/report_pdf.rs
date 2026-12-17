@@ -709,6 +709,7 @@ fn product_label(kind: &str) -> &str {
         "dtm" => "Mô hình số địa hình (DTM)",
         "ortho" => "Bình đồ ảnh trực giao",
         "las" => "Đám mây điểm LAS",
+        "laz" => "Đám mây điểm LAZ",
         other => other,
     }
 }

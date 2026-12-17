@@ -577,6 +577,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "laz"
+version = "0.9.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "786baa800bbc74d9e22be06d2895e7bdc0777e3acb5bdb708b0170a0a8e94b2c"
+dependencies = [
+ "byteorder",
+ "num-traits",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -731,6 +741,7 @@ version = "0.2.0"
 dependencies = [
  "jpeg-decoder",
  "jpeg-encoder",
+ "laz",
  "miniz_oxide",
  "ovg-core",
  "ovg-spatial",

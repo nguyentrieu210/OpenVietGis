@@ -2,7 +2,7 @@
 
 **Backend distribution as of [42d8cb2](https://github.com/nguyentrieu210/OpenVietGis/tree/42d8cb201271a98587d03a38dd2e67d5a0589c30).** This repository ships the Rust GIS API, processing engines, PostGIS migrations and MCP services. The [web image](../infra/prod/Dockerfile.web) runs an [API proxy](../infra/prod/nginx.conf). It returns 404 at `/`. The [readiness check](../docs/QUICKSTART.md) at `/api/v1/ops/health/ready` verifies the backend only.
 
-Use the proxy for OpenViet GIS Server. GIS Workbench requires a separate client serving the map and editing UI. The [last combined source](https://github.com/nguyentrieu210/OpenVietGis/tree/0c49d37605ae85cf94e8fbc891e78a1c77313043) is a historical reference. This distribution excludes the Web, Desktop and Flutter applications. SPEC 084 and 085 remain the architectural requirements for client and server integrations.
+Use the proxy for OpenViet GIS Server. GIS Workbench requires a separate client serving the map and editing UI. The [last combined source](https://github.com/nguyentrieu210/OpenVietGis/tree/0c49d37605ae85cf94e8fbc891e78a1c77313043) is a historical reference. This distribution excludes the Web, Desktop and Flutter applications. SPEC 085 remains the architectural requirement for server integrations; SPEC 084's client requirements are superseded by OpenViet-Framework SPEC 006, 028 and 029.
 
 ## Historical integration record
 
@@ -10,11 +10,11 @@ The following table records work from the combined distribution. Validate each h
 
 | SPEC | Title / Scope | Historical status | Link |
 | --- | --- | --- | --- |
-| **084** | Unified Frontend (Web + Desktop, Arco Design & Dockview) | Client excluded from backend distribution | [spec.md](084-product-architecture/spec.md) |
+| **084** | Unified Frontend (Web + Desktop, Arco Design & Dockview) | Superseded: client now in OpenViet-Framework (SPEC 006, 028, 029) | [spec.md](084-product-architecture/spec.md) |
 | **085** | Unified Rust Backend, Local-First Runtime & Identity (Rauthy; 4 candidate Cargo features opt-in) | Integrated | [spec.md](085-native-identity-kanidm/spec.md) |
 | **086** | VN-2000 vector import, export, display and editing end to end | Integrated | [spec.md](086-vn2000-vector/spec.md) |
 | **087** | Production raster and terrain analysis (`ovg-raster-worker`, `ovg-terrain`) | Integrated | [spec.md](087-raster-terrain/spec.md) |
-| **088** | Desktop GIS parity with Web (unified frontend) | Both hosts excluded from backend distribution | [spec.md](088-desktop-gis-parity/spec.md) |
+| **088** | Desktop GIS parity with Web (unified frontend) | Superseded: desktop GIS now in OpenViet-Framework (SPEC 029, 113, 114) | [spec.md](088-desktop-gis-parity/spec.md) |
 | **089** | Vector analysis toolbox (PostGIS on Web + `ovg-mobile-engine`) | Integrated (Desktop local: 31/31 ops; `reproject` via SPEC 101) | [spec.md](089-vector-analysis/spec.md) |
 | **090** | OGC publishing (OGC API Features, WFS 2.0, WMS 1.3.0; header bearer auth) | Integrated | [spec.md](090-ogc-services/spec.md) |
 | **091** | Wider vector formats on Web and Desktop (`ovg-formats`) | Integrated | [spec.md](091-formats/spec.md) |
@@ -36,7 +36,7 @@ The following table records work from the combined distribution. Validate each h
 
 | SPEC | Title / Scope | Status | Link |
 | --- | --- | --- | --- |
-| **103** | Cloud Storage and Publication (ADR-010 provider-neutral S3, Cloud Drive, explicit raster publication; parent R005/R010) | Candidate on #235, off by default; owner-approved continuation 2026-12-07, not a new trust-boundary approval | [spec.md](103-cloud-storage-publication/spec.md) |
+| **103** | Cloud Storage and Publication (ADR-010 provider-neutral S3, Cloud Drive, explicit raster publication; parent R005/R010) | Candidate, merged on main by #235, off by default; owner-approved continuation 2026-12-07, not a new trust-boundary approval | [spec.md](103-cloud-storage-publication/spec.md) |
 
 ---
 

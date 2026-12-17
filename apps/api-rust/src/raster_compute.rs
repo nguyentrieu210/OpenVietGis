@@ -1103,6 +1103,7 @@ async fn stage_cloud_object(
 /// pinned to the verified size and ETag, never a copy of the object.
 async fn publish_cloud(
     State(state): State<AppState>,
+    _: crate::transfers::CloudFlags,
     auth: ReadActor,
     Path(ids): Path<(Uuid, Uuid)>,
     req: Request,

@@ -36,6 +36,8 @@ las = { version = "=0.9.5", features = ["laz"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+# SPEC 097 DenseCloud.laz (laz-rs, Apache-2.0), the version the removed Desktop used.
+laz = "=0.9.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.59.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security_Authorization", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_SystemInformation"] }
