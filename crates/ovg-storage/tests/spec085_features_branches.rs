@@ -414,6 +414,11 @@ impl Fixture {
     /// Rows stored under `fid` in the layer's source (duplicates would show as > 1).
     async fn stored(&self, fid: &str) -> i64 {
         let mut scope = self.scope(0).await;
+        // Reading the source first binds the project, which the row policy needs.
+        scope
+            .feature_versions(self.source, &[fid.to_owned()])
+            .await
+            .unwrap();
         let count = sqlx::query_scalar(
             "SELECT count(*) FROM spatial.reference_features
              WHERE organization_id=$1 AND project_id=$2 AND source_id=$3 AND feature_id=$4",
@@ -435,6 +440,7 @@ impl Fixture {
         let mut tx = TenantTx::begin(&self.pool, actor, session, "SPEC085 A")
             .await
             .unwrap();
+        tx.member(self.org, true, false).await.unwrap();
         let grants = tx.list_grants(self.org).await.unwrap();
         let active: Vec<&Value> = grants
             .iter()
