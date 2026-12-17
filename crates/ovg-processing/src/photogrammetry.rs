@@ -103,6 +103,7 @@ pub mod prepared_render;
 pub mod preview;
 pub mod product_crs;
 pub mod products;
+pub mod products_job;
 pub mod quality;
 #[cfg(windows)]
 pub mod quick_ortho;

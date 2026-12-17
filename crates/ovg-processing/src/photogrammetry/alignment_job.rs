@@ -247,7 +247,7 @@ pub fn reopen(
     Ok((r, aligned))
 }
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::{fs, path::PathBuf};
 
@@ -257,8 +257,17 @@ mod tests {
         fs::create_dir_all(&p).unwrap();
         p
     }
-    /// Two pinhole views 1 m apart looking down +z, and seven marks seen by both.
     fn fixture(root: &Path) -> (String, Request) {
+        fixture_with(root, |p| {
+            [500000. + 2. * p[0], 1200000. + 2. * p[1], 100. + 2. * p[2]]
+        })
+    }
+    /// Two pinhole views 1 m apart looking down +z with 2 × 2 JPEGs, and seven
+    /// marks seen by both; `ground` maps a model point to its surveyed position.
+    pub(crate) fn fixture_with(
+        root: &Path,
+        ground: impl Fn([f64; 3]) -> [f64; 3],
+    ) -> (String, Request) {
         for d in ["model-text", "sparse/0", "dense/images", "dense/sparse"] {
             fs::create_dir_all(root.join(d)).unwrap();
         }
@@ -278,7 +287,11 @@ mod tests {
         .unwrap();
         fs::write(root.join("model-text/points3D.txt"), "# fixture\n").unwrap();
         for n in ["a.jpg", "b.jpg"] {
-            fs::write(root.join("dense/images").join(n), n).unwrap();
+            fs::write(
+                root.join("dense/images").join(n),
+                super::super::jpeg::tests::fixture(),
+            )
+            .unwrap();
         }
         let (views, _) = flight::text_views(&root.join("model-text"), 2).unwrap();
         let sha = flight::model_digest(root, &views, &AtomicBool::new(false)).unwrap();
@@ -301,7 +314,7 @@ mod tests {
                 } else {
                     Role::Checkpoint
                 },
-                target: [500000. + 2. * p[0], 1200000. + 2. * p[1], 100. + 2. * p[2]],
+                target: ground(*p),
                 sigma_m: 0.02,
                 images: [0., 1.]
                     .iter()

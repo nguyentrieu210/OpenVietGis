@@ -183,6 +183,17 @@ pub fn list<T: DeserializeOwned>(
         .map(|id| receipt(project, kind, id, cap))
         .collect()
 }
+/// One rename takes run `id` out of the list; what a failed removal leaves is
+/// staging that the next [`stage`] sweeps.
+pub fn delete(project: &Path, kind: &str, id: Uuid) -> Result<(), &'static str> {
+    let dir = run_dir(project, kind, id)?;
+    let trash = project
+        .join(kind)
+        .join(format!("{STAGING}{}", Uuid::new_v4()));
+    fs::rename(dir, &trash).map_err(|_| "STORAGE_UNAVAILABLE")?;
+    let _ = fs::remove_dir_all(trash);
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
