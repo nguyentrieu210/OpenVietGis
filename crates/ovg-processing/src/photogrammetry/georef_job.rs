@@ -330,10 +330,9 @@ mod tests {
             (back.job_id, back.sparse_id, back.model_sha256.as_str()),
             (id, sparse.id, sha.as_str())
         );
-        assert_eq!(
-            (back.georef_sha256, r),
-            (q.georef_sha256.clone(), req.clone())
-        );
+        // JSON text keeps f64 to within an ulp, so compare with the request as written.
+        let written: Request = serde_json::from_slice(&json(&req).unwrap()).unwrap();
+        assert_eq!((back.georef_sha256, r), (q.georef_sha256.clone(), written));
         assert_eq!(list(&project).unwrap().len(), 1);
         assert_eq!(
             optimize(&project, id, sparse, &req, &[], &HashMap::new(), &cancel).err(),
