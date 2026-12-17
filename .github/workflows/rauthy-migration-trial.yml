@@ -34,6 +34,11 @@ on:
       - "crates/ovg-storage/tests/processing_job_claim.rs"
       - "apps/api-rust/src/processing.rs"
       - "apps/api-rust/tests/spec085_rebase_http.rs"
+      # SPEC 102 SC-003: the CAD reference route and its native worker rerun spec102_cad_reference_http.
+      - "apps/api-rust/src/cad_bridge.rs"
+      - "apps/api-rust/src/cad_worker.rs"
+      - "apps/api-rust/src/cad_import/**"
+      - "apps/api-rust/tests/spec102_cad_reference_http.rs"
       - ".github/workflows/rauthy-migration-trial.yml"
       - "crates/ovg-storage/src/collaboration.rs"
       - "crates/ovg-storage/tests/notice_hub.rs"
