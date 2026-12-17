@@ -698,7 +698,7 @@ property uchar red\nproperty uchar green\nproperty uchar blue\nproperty uchar cl
             });
             if o.laz {
                 let laz = r.out.join("DenseCloud.laz");
-                las14::compress(&r.out.join("DenseCloud.las"), &laz, &stop).map_err(
+                las14::compress(&r.out.join("DenseCloud.las"), &laz, stop).map_err(
                     |e| match e {
                         las14::Error::Cancelled => Error::Cancelled,
                         las14::Error::Io(e) => Error::Io(e),
