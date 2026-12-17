@@ -83,48 +83,18 @@ Quickstart](../QUICKSTART.md) for local sign-in.
   `tools/native-dev-runtime.mjs keycloak-redirect` with its own
   defaults and is outside this lane.
 
-## Ignored PostGIS suites: `spec085-postgis-tests`
+## Ignored PostGIS suites
 
-At `50bd64a24c`, `ovg-ops spec085-postgis-tests` is a manual entry point. It runs the
-`#[ignore]`d suites on the migrated `openvietgis_test` database (the same validation, `migrate_up` and guards as
-`run-with-test-database`), one `cargo test` child per suite:
-
-```
-cargo run --locked -q -p ovg-ops -- spec085-postgis-tests [--only regions,logout_all] [--scratch-url URL] [--allow-missing-fixtures] [--dry-run]
-```
-
-Each child is `cargo test --locked -p <package> --test <target> -- --ignored --test-threads=1`
-(`-p ovg-storage --test spec085_regions | spec085_project_publish | spec085_features_branches |
-spec085_attribute_rebase | spec085_migration_runner | spec085_identity_migration | spec085_logout_all`,
-and `-p openvietgis-api-rust --test house_numbering_integration`, and `spec085_rls_inventory`). `OVG085_TEST_*` / `OVG_HN_TEST_*` variables exist only in the child environment:
-
-- `ISOLATED=1`, `RUNTIME_URL` and (house numbering) `ADMIN_URL` are derived from the validated test
-  database; values of those names in the caller's environment are dropped.
-- Fixture ids (tenants, editors, sessions, cookies, source and schema revision) need seeded rows and are
-  forwarded by exact name from the caller's environment. Missing ones are listed by name and fail the run
-  unless `--allow-missing-fixtures` skips those suites (a run with nothing runnable still fails).
-  Required names: `regions` ORG PROJECT ADMIN ADMIN_SESSION MEMBER LAYER OTHER_ORG OTHER_PROJECT OTHER_ADMIN
-  OTHER_ADMIN_SESSION; `features_branches` and `attribute_rebase` ORG PROJECT SOURCE SCHEMA ACTOR_A ACTOR_B
-  SESSION_A SESSION_B, with two distinct authorized editors; `attribute_rebase` also needs OUTSIDER and
-  OUTSIDER_SESSION for a foreign-tenant user. Each test reads the current content revision via its
-  runtime role before seeding edits and checks the pinned schema revision. `project_publish` requires
-  ORG PUBLISHER PUBLISHER_SESSION OTHER OTHER_SESSION SOURCE_PROJECT;
-  `house_numbering_integration` (prefix `OVG_HN_TEST_`) ORG PROJECT OWNER_COOKIE MEMBER_COOKIE OUTSIDER_COOKIE;
-  `identity_migration` and `logout_all` need none.
-- `migration_runner` and the round-trip half of `project_publish` downgrade an empty database, so they need
-  `--scratch-url`: loopback, port 54330, no query, database `ovg085_scratch_<lowercase/digits/_>`, plus
-  `OVG_ALLOW_DESTRUCTIVE_RESET=<scratch db>@54330` (and `OVG_ALLOW_DESTRUCTIVE_RESET_IN_CI=1` when `CI` is set).
-  The scratch database must be fresh and empty for every invocation: `rls_inventory` leaves it migrated, so the
-  command runs the empty-database suites (`migration_runner`, `project_publish`) first and `rls_inventory` last, and
-  refuses to start (via `psql`, `OVG_PSQL_BIN` honoured as in `seed-identity-e2e`) when the scratch database already
-  has `alembic_version`. `project_publish` also gets `OWNER_URL` = the owner connection to the migrated test database
-  (the same one as `RUNTIME_URL`), not the scratch URL; only its `MIGRATION_URL` is the scratch database.
-- The child never inherits `PG*`, other `OVG085_TEST_*`/`OVG_HN_TEST_*` values or the destructive confirmations.
-
-A CI job (not wired; workflows are outside this lane) would run, on the VPS or Actions with the compose
-`postgres-test` service up, the fixtures seeded and the binaries prebuilt:
-`OVG085_TEST_ORG=... cargo run --locked -q -p ovg-ops -- spec085-postgis-tests --scratch-url ...` with the
-confirmation variables above. Heavy build and test work belongs there, not on a workstation.
+The `#[ignore]`d SPEC 085 suites seed their own tenants through `crates/ovg-storage/tests/common`
+and run in CI on disposable PostGIS: [rauthy-migration-trial.yml](../../.github/workflows/rauthy-migration-trial.yml)
+runs `spec085_identity_migration`, `spec085_logout_all`, `spec085_attribute_rebase`,
+`spec085_features_branches`, `spec085_regions`, `spec085_edit_acl_leases` (serial) and, each on its own
+scratch database, `spec085_migration_runner`, `spec085_rls_inventory`, `spec085_native_identity_schema` and
+`spec085_project_publish` (round trip on the scratch database, staged visibility on the migrated test
+database with `OVG085_TEST_OWNER_URL`); `house_numbering_integration` runs in targeted-development.yml.
+The former manual runner `ovg-ops spec085-postgis-tests`, which needed hand-made fixture ids and never
+ran, is removed. Locally: `OVG085_TEST_ISOLATED=1 OVG085_TEST_RUNTIME_URL=<runtime URL of a disposable
+migrated database> cargo test -p ovg-storage --test <suite> -- --ignored`.
 
 ### E15 and E18 recovery evidence
 

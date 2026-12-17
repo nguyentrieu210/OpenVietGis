@@ -1,5 +1,7 @@
 # SPEC 084 — OpenVietGIS Unified Frontend: One Product, Two Hosts
 
+**Trạng thái:** Đã thay thế. PR #248 (gộp 12/12/2026, 19284f15) gỡ khỏi OpenVietGis `apps/frontend`, `apps/desktop`, `apps/mobile-flutter`, `packages/ui-react`, `packages/design-tokens` và `packages/spatial-workspace`. Giao diện GIS nay nằm ở OpenViet-Framework `packages/workbench/src/gis`, theo SPEC 006 (Universal workbench), 028 (GIS workbench) và 029 (Desktop GIS và QGIS parity) của Framework; khi khác nhau thì theo Framework. Phần 09 (data plane) theo SPEC 085 Part C. Không lập task theo spec này.
+
 Ngày chốt yêu cầu: 01/12/2026. Nhánh thử nghiệm: experiment/084-product-architecture. Baseline: e58dc615 (bao gồm SPEC 083, PR 153/155/156/158).
 Parent roadmap: R004, R006, R008–R015, mục tiêu v1.0 thống nhất. Kế thừa SPEC 072–077, 080–083, Constitution, ADR-003 và ADR-008; không hạ thấp yêu cầu bảo mật, dữ liệu, engine hay nghiệm thu đã có. Đây là đặc tả yêu cầu, không phải tuyên bố đã triển khai hoặc nghiệm thu.
 

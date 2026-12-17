@@ -1,6 +1,6 @@
 # SPEC 093 — Professional & cadastral cartography (Web + Desktop)
 
-**Status:** Active. Branch `feat/093-cartography`. Code is the source of truth; older cartography specs (056, E06) are superseded where they conflict.
+**Status:** Server side integrated on `main`. Since PR #248 the client is OpenViet-Framework `packages/workbench/src/gis`. FR-015 is superseded: the Desktop host was removed and the Framework desktop shell reuses the web print designer. Open work: [tasks.md](tasks.md). Code is the source of truth; older cartography specs (056, E06) are superseded where they conflict.
 
 ## Goal
 Bring OpenVietGIS map styling and print output closer to QGIS/ArcGIS for professional and cadastral (địa chính) map production: cadastral symbols, hatching, dashed lines, thematic renderers, vector print output at a true scale, map series, style interchange, and a Desktop layout designer that reuses the Web one.

@@ -1,5 +1,5 @@
 # SPEC 098 — Flycam 3D model: Build Mesh, Build Texture, Export, View (Desktop)
-**Status:** Active requirement. Branch `feat/098-photo-mesh`. Inventory before/after: [inventory.md](inventory.md).
+**Status:** the library was merged in #200, with tests for SC-001 to SC-006. #248 (`f4b07bde`) removed the Desktop IPC and the Cesium panel. As a result, no workflow is reachable, and SC-007's Desktop type-check no longer applies. Open work: [tasks.md](tasks.md). Inventory before/after: [inventory.md](inventory.md).
 **Inherits:** SPEC 084 (one frontend, two hosts) and SPEC 085 (Rust-native core). Coordinates with 094 (3D viewer), 096 (georef), 097 (DSM/ortho/LAS products), 099 (PDF report).
 
 ## Goal

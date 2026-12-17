@@ -1,16 +1,21 @@
-//! SPEC 085 §04A staged-project qualification. UNVERIFIED: written, never run.
+//! SPEC 085 §04A staged-project qualification.
 //!
 //! Always ignored: needs disposable PostgreSQL, never live data (OVG085_TEST_ISOLATED=1).
 //! - Round trip (OVG085_TEST_MIGRATION_URL: empty scratch database with the
 //!   `openvietgis_runtime` role and PostGIS, owner/superuser connection).
-//! - Visibility (OVG085_TEST_RUNTIME_URL: migrated through 0069, runtime role; OVG085_TEST_ORG;
-//!   OVG085_TEST_PUBLISHER[_SESSION] and OVG085_TEST_OTHER[_SESSION]: two DIFFERENT organization
-//!   owners/admins with project.manage and grant management in that organization).
-//!   One test per path family; each stages its own uniquely named project.
+//! - Visibility (OVG085_TEST_RUNTIME_URL: migrated database, runtime role; OVG085_TEST_OWNER_URL:
+//!   owner connection to the same database). Each test seeds its own organization through
+//!   common::seed: the publisher is an invited organization admin and the other privileged member
+//!   is the owner. One test per path family; each stages its own uniquely named project.
+mod common;
+
 use ovg_storage::editing::{EditScope, Guard, Permission};
+use ovg_storage::gis_access::{create_rule, RuleInput};
 use ovg_storage::migrations::{database_name, run, Direction, Policy, RevisionSet, Target};
-use ovg_storage::tenancy::{GrantInput, PublishInput, TenantTx};
-use ovg_storage::{DbPool, DbPoolConfig};
+use ovg_storage::tenancy::{
+    GrantInput, PublishInput, TenantTx, AUTHORIZATION_MANAGE_GRANTS, PROJECT_MANAGE,
+};
+use ovg_storage::DbPool;
 use sqlx::{Connection, PgConnection};
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -22,10 +27,6 @@ fn env(name: &str) -> String {
         "never run against production data"
     );
     std::env::var(format!("OVG085_TEST_{name}")).expect("isolated fixture variable is required")
-}
-
-fn id(name: &str) -> Uuid {
-    env(name).parse().unwrap()
 }
 
 // ---- migration round trip -------------------------------------------------------------
@@ -185,16 +186,20 @@ struct Fixture {
     /// (actor, session) of the publisher and of a different, equally privileged member.
     publisher: (Uuid, Uuid),
     other: (Uuid, Uuid),
+    /// An active project with one Point layer that the publisher can read and share.
+    source_project: Uuid,
 }
 
 async fn fixture() -> Fixture {
+    let s = common::seed().await;
+    let admin = common::person(&s.pool, "publisher").await;
+    common::invite(&s.pool, s.org, s.project, s.a, admin, "admin").await;
     let f = Fixture {
-        pool: DbPool::connect(&env("RUNTIME_URL"), DbPoolConfig::default())
-            .await
-            .unwrap(),
-        org: id("ORG"),
-        publisher: (id("PUBLISHER"), id("PUBLISHER_SESSION")),
-        other: (id("OTHER"), id("OTHER_SESSION")),
+        org: s.org,
+        publisher: admin,
+        other: s.a,
+        source_project: s.project,
+        pool: s.pool,
     };
     assert_ne!(
         f.publisher.0, f.other.0,
@@ -232,6 +237,97 @@ impl Fixture {
         let mut tx = self.tx(self.publisher).await;
         tx.abort_publication(self.org, publication).await.unwrap();
         tx.commit().await.unwrap();
+    }
+
+    /// Two clones of the source project (each with its mapped layer) and a reader who can read
+    /// both copies but neither origin: full GIS scope on the first copy, one GIS rule on the
+    /// second. Returns (reader, copy, scoped copy).
+    async fn lineage(&self) -> ((Uuid, Uuid), Uuid, Uuid) {
+        let mut copies = Vec::new();
+        for n in 0..2 {
+            let input: ovg_storage::tenancy::CloneInput =
+                serde_json::from_value(serde_json::json!({
+                    "operation_id": Uuid::new_v4(), "name": format!("Copy {n}"),
+                    "slug": format!("copy-{}", Uuid::new_v4().simple()), "relation": "clone",
+                }))
+                .unwrap();
+            let mut tx = self.tx(self.publisher).await;
+            let (copy, _) = tx
+                .clone_project(self.org, self.source_project, &input)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            copies.push(
+                copy["project"]["id"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<Uuid>()
+                    .unwrap(),
+            );
+        }
+        let (copy, scoped_copy) = (copies[0], copies[1]);
+        let reader = common::person(&self.pool, "lineage-reader").await;
+        common::invite(&self.pool, self.org, copy, self.other, reader, "member").await;
+        let mut owner = PgConnection::connect(&env("OWNER_URL")).await.unwrap();
+        let membership: Uuid = sqlx::query_scalar(
+            "SELECT id FROM org.organization_memberships WHERE organization_id = $1 AND user_id = $2",
+        )
+        .bind(self.org)
+        .bind(reader.0)
+        .fetch_one(&mut owner)
+        .await
+        .unwrap();
+        let layer: Uuid = sqlx::query_scalar(
+            "SELECT id FROM spatial.layers WHERE organization_id = $1 AND project_id = $2 LIMIT 1",
+        )
+        .bind(self.org)
+        .bind(scoped_copy)
+        .fetch_one(&mut owner)
+        .await
+        .expect("the clone carries the source layer");
+        let mut tx = self.tx(self.other).await;
+        tx.create_grant(
+            self.org,
+            GrantInput {
+                subject_kind: "membership",
+                subject_id: membership,
+                scope_kind: "project",
+                workspace_id: None,
+                project_id: Some(scoped_copy),
+                role: "viewer",
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        // The same gate the HTTP access-admin scope applies before a rule is written.
+        let mut tx = self.tx(self.other).await;
+        tx.member(self.org, true, false).await.unwrap();
+        tx.require(self.org, None, None, AUTHORIZATION_MANAGE_GRANTS)
+            .await
+            .unwrap();
+        tx.require(self.org, None, Some(scoped_copy), PROJECT_MANAGE)
+            .await
+            .unwrap();
+        tx.bind_admin_project(self.org, scoped_copy, true)
+            .await
+            .unwrap();
+        let rule = RuleInput {
+            user_id: Some(reader.0),
+            group_id: None,
+            layer_id: layer,
+            actions: vec!["read".to_owned()],
+            feature_ids: None,
+            attribute_filter: None,
+            // Any condition makes the reader GIS-scoped on this copy; the clone has no features.
+            region: Some(serde_json::json!({"type": "Polygon",
+                "coordinates": [[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]]]})),
+        };
+        create_rule(&mut tx, self.org, scoped_copy, self.other.0, "owner", &rule)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        (reader, copy, scoped_copy)
     }
 }
 
@@ -553,13 +649,13 @@ async fn commit_serializes_against_a_concurrent_organization_change() {
 
 /// A linked fork is recorded as relation 'fork'; replaying its operation ID answers from the
 /// original, and reusing the ID with the other relation is refused rather than answered.
-/// Extra variable: OVG085_TEST_SOURCE_PROJECT (an active project the publisher can read and
-/// share, with no GIS restriction on the publisher). Uses one clone slot of the per-minute budget.
+/// The source is the seeded project (no GIS restriction on the publisher). Uses one clone slot
+/// of the organization's per-minute budget.
 #[tokio::test]
-#[ignore = "needs OVG085_TEST_ISOLATED=1, a disposable migrated database and OVG085_TEST_SOURCE_PROJECT"]
+#[ignore = "needs OVG085_TEST_ISOLATED=1 and a disposable migrated database"]
 async fn fork_replay_and_relation_reuse() {
     let f = fixture().await;
-    let source = id("SOURCE_PROJECT");
+    let source = f.source_project;
     let operation = Uuid::new_v4();
     let slug = format!("fork-{}", Uuid::new_v4().simple());
     let input = |relation: &str| -> ovg_storage::tenancy::CloneInput {
@@ -609,16 +705,16 @@ async fn fork_replay_and_relation_reuse() {
     );
 }
 
-/// The reader has project.read on both copies and no read on either origin.
-/// The fixture gives the reader full GIS scope on LINEAGE_COPY and restricts
-/// them on LINEAGE_SCOPED_COPY. Both copies contain a mapped layer.
+/// The reader has project.read on both copies and no read on either origin, full GIS scope
+/// on the first copy and a GIS rule on the second (Fixture::lineage). Both copies contain a
+/// mapped layer. Uses two clone slots of the organization's per-minute budget.
 #[tokio::test]
-#[ignore = "needs an isolated PostGIS lineage fixture with restricted reads"]
+#[ignore = "needs OVG085_TEST_ISOLATED=1, a disposable migrated database and OVG085_TEST_OWNER_URL"]
 async fn clone_lineage_obeys_origin_and_destination_scope() {
     let f = fixture().await;
-    let reader = (id("LINEAGE_READER"), id("LINEAGE_READER_SESSION"));
+    let (reader, copy, scoped_copy) = f.lineage().await;
     let mut tx = f.tx(reader).await;
-    let visible = tx.project_lineage(f.org, id("LINEAGE_COPY")).await.unwrap();
+    let visible = tx.project_lineage(f.org, copy).await.unwrap();
     assert_eq!(visible["origin_visible"], false);
     assert!(visible["origin_project_id"].is_null());
     assert!(visible["origin_ref"].is_null());
@@ -628,7 +724,7 @@ async fn clone_lineage_obeys_origin_and_destination_scope() {
     tx.commit().await.unwrap();
 
     let mut tx = f.tx(reader).await;
-    let denied = tx.project_lineage(f.org, id("LINEAGE_SCOPED_COPY")).await;
+    let denied = tx.project_lineage(f.org, scoped_copy).await;
     assert!(matches!(denied, Err(ovg_core::AppError::Forbidden { .. })));
 }
 

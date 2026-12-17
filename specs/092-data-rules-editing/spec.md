@@ -1,6 +1,6 @@
 # SPEC 092 — Data rules and editing power for land, cadastre and planning
 
-**Status:** Draft, implementation in progress on `feat/092-data-rules-editing`.
+**Status:** Server side integrated on `main` (migration 0074, `.github/workflows/spec092-data-rules.yml`). Since PR #248 the client is OpenViet-Framework `packages/workbench/src/gis`: field calculation and the topology error list are there; the rules editor, violation list, domain-aware forms and trace digitizing are not. Open work: [tasks.md](tasks.md).
 **Parent roadmap:** R006 editing (data quality). Closes gaps versus ArcGIS (domains, subtypes, attribute rules, topology rules) and QGIS (field calculator, trace).
 
 ## Goal

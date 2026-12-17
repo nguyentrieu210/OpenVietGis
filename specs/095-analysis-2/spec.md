@@ -1,5 +1,5 @@
 # SPEC 095 — Vector analysis toolbox, part 2 (tools SPEC 089 left out)
-**Status:** Active requirement. Builds on SPEC 089; implementation evidence lives in the PR.
+**Status:** Integrated on `main` (registry, PostGIS jobs, migration 0075, parity fixture). Builds on SPEC 089. PR #248 removed the Desktop host: FR-009's Desktop half is now the shared engine (`ovg_mobile_engine::processing::run`, reached through `crates/ovg-mobile-ffi`), and the toolbox, batch and modeler live in OpenViet-Framework `packages/workbench/src/gis`. Open work: [tasks.md](tasks.md).
 
 ## Goal
 Register the remaining QGIS/ArcGIS analysis tools in the shared vector registry

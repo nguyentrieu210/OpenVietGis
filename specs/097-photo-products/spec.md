@@ -1,5 +1,5 @@
 # SPEC 097 — Photogrammetry deliverables (DSM, DTM, ortho, contours, point cloud)
-**Status:** Active on `feat/097-photo-products`. Inventory before work: [inventory.md](inventory.md).
+**Status:** the library was merged in #199, with tests for SC-001 to SC-004. #248 (`f4b07bde`) removed the Desktop job, the panel and the LAZ writer, and `products::build` now has no caller. Open work: [tasks.md](tasks.md). Inventory before work: [inventory.md](inventory.md).
 **Goal:** from a qualified dense job, Desktop produces the Metashape-style deliverables as valid,
 georeferenced files that open in QGIS, inside bounded memory, and records the metadata the report
 (099) needs. Web users of the same project then see them (design below; server work is out of this PR).
