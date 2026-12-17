@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'crates/ovg-native-providers/**'
+      - 'crates/ovg-processing/**'
+      - 'Cargo.lock'
       - '.github/workflows/spec094-pointcloud.yml'
 permissions:
   contents: read
@@ -26,3 +28,18 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --manifest-path crates/ovg-native-providers/Cargo.toml --features remote-copc remote_copc
+  point-ground-las:
+    # FR-006..FR-008: two-pass ground run, DTM GeoTIFF, classified LAS 1.2 read back with the las crate.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.89.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ovg-spec094
+      - run: cargo test --locked -p ovg-processing --features las --lib photogrammetry::point_ground_las
