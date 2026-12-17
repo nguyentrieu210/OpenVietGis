@@ -801,6 +801,26 @@ pub fn read_tile(path: &Path, info: &Info, level: usize, index: usize) -> Result
     Ok(t)
 }
 
+/// Decode a whole `level`, row-major, 4 bytes per pixel (at most 64 Mpx).
+pub fn read_level(path: &Path, info: &Info, level: usize) -> Result<Vec<u8>, Error> {
+    let l = info.levels.get(level).ok_or(Error::Invalid)?;
+    let (w, h, t) = (l.width as usize, l.height as usize, TILE as usize);
+    if w * h > 64 << 20 {
+        return Err(Error::Invalid);
+    }
+    let across = w.div_ceil(t);
+    let mut out = vec![0u8; w * h * 4];
+    for i in 0..l.offsets.len() {
+        let tile = read_tile(path, info, level, i)?;
+        let (x0, y0) = (i % across * t, i / across * t);
+        let n = t.min(w.saturating_sub(x0)) * 4;
+        for r in 0..t.min(h.saturating_sub(y0)) {
+            let o = ((y0 + r) * w + x0) * 4;
+            out[o..o + n].copy_from_slice(&tile[r * t * 4..r * t * 4 + n]);
+        }
+    }
+    Ok(out)
+}
 /// Stream a row-major little-endian f32 raw raster (`dem.raw` layout) as bands.
 pub fn raw_f32_bands(
     path: &Path,
@@ -893,6 +913,16 @@ mod tests {
         let o = read_tile(&out, &i, 1, 0).unwrap();
         let expect = (value(4, 6) + value(4, 7) + value(5, 6)) / 3.;
         assert!((px(&o, 2, 3) - expect).abs() < 1e-3);
+        let all = read_level(&out, &i, 0).unwrap();
+        let at = |x: usize, y: usize| {
+            f32::from_le_bytes(all[(y * 600 + x) * 4..][..4].try_into().unwrap())
+        };
+        assert_eq!(all.len(), 600 * 300 * 4);
+        assert_eq!(
+            (at(515, 260), at(599, 299)),
+            (value(515, 260), value(599, 299))
+        );
+        assert!(at(5, 7).is_nan());
         fs::remove_dir_all(d).unwrap();
     }
     #[test]

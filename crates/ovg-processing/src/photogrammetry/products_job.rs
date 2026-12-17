@@ -61,7 +61,7 @@ fn code(e: products::Error) -> &'static str {
         E::Io(_) => "STORAGE_UNAVAILABLE",
     }
 }
-fn artifact(dir: &Path, name: &str) -> Result<Artifact, &'static str> {
+pub(super) fn artifact(dir: &Path, name: &str) -> Result<Artifact, &'static str> {
     let mut h = Sha256::new();
     let f = File::open(dir.join(name)).map_err(|_| "INVALID_PHOTO_RECEIPT")?;
     let bytes = std::io::copy(&mut f.take(64 << 30), &mut h).map_err(|_| "STORAGE_UNAVAILABLE")?;
@@ -220,7 +220,7 @@ fn copy_files(dir: &Path, r: &Receipt, to: &Path, cancel: &AtomicBool) -> Result
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::{alignment_job::tests::fixture_with, flight};
     use super::*;
 
@@ -230,8 +230,53 @@ mod tests {
         fs::create_dir_all(&p).unwrap();
         p
     }
-    /// 3600 points on a 3 × 3 model-unit patch seen by both views, sloping in x.
-    fn cloud(path: &Path) -> u64 {
+    const GRID: Grid = Grid {
+        origin_x: 500000.,
+        origin_y: 1200000.,
+        gsd: 0.5,
+        width: 12,
+        height: 12,
+    };
+    const OPTIONS: Options = Options {
+        dsm_gsd: 0.5,
+        ortho_gsd: Some(0.5),
+        dtm: true,
+        contour_interval_m: Some(0.5),
+        las: true,
+        ply: true,
+        laz: true,
+    };
+    /// Cameras 20 m above the patch, looking down.
+    pub(crate) fn down(p: [f64; 3]) -> [f64; 3] {
+        [500000. + 2. * p[0], 1200000. - 2. * p[1], 100. - 2. * p[2]]
+    }
+    /// Every product of the patch cloud on alignment `aid`, as run `id`.
+    pub(crate) fn products(project: &Path, id: Uuid, sparse: Sparse<'_>, aid: Uuid) -> Receipt {
+        let path = project.join("fused.ply");
+        let (points, bytes, sha256) = cloud(&path);
+        let dense = Dense {
+            cloud: &path,
+            sha256: &sha256,
+            bytes,
+            points,
+            grid: GRID,
+        };
+        let cancel = AtomicBool::new(false);
+        build(
+            project,
+            id,
+            sparse,
+            aid,
+            &dense,
+            OPTIONS,
+            &cancel,
+            |_, _, _| {},
+        )
+        .unwrap()
+    }
+    /// 3600 points on a 3 × 3 model-unit patch seen by both views, sloping in x;
+    /// returns the points, bytes and SHA-256.
+    fn cloud(path: &Path) -> (u64, u64, String) {
         let mut b = b"ply\nformat binary_little_endian 1.0\nelement vertex 3600\n".to_vec();
         for p in ["x", "y", "z", "nx", "ny", "nz"] {
             b.extend(format!("property float {p}\n").bytes());
@@ -250,16 +295,15 @@ mod tests {
             }
         }
         fs::write(path, b).unwrap();
-        3600
+        let bytes = fs::metadata(path).unwrap().len();
+        let sha = flight::cloud_fingerprint(path, bytes, &AtomicBool::new(false)).unwrap();
+        (3600, bytes, sha)
     }
     #[test]
     fn builds_a_verified_run_that_copies_and_deletes() {
         let project = temp("run");
         let root = project.join("sparse");
-        // Cameras 20 m above the patch, looking down.
-        let (sha, q) = fixture_with(&root, |p| {
-            [500000. + 2. * p[0], 1200000. - 2. * p[1], 100. - 2. * p[2]]
-        });
+        let (sha, q) = fixture_with(&root, down);
         let sparse = Sparse {
             root: &root,
             id: Uuid::new_v4(),
@@ -268,36 +312,21 @@ mod tests {
         };
         let (aid, cancel) = (Uuid::new_v4(), AtomicBool::new(false));
         alignment_job::publish(&project, aid, sparse, &q, &cancel).unwrap();
+        let id = Uuid::new_v4();
+        let r = products(&project, id, sparse, aid);
         let path = project.join("fused.ply");
-        let points = cloud(&path);
-        let bytes = fs::metadata(&path).unwrap().len();
-        let cloud_sha = flight::cloud_fingerprint(&path, bytes, &cancel).unwrap();
+        let (points, bytes, cloud_sha) = cloud(&path);
+        assert_eq!(cloud_sha, r.cloud_sha256);
         let dense = Dense {
             cloud: &path,
             sha256: &cloud_sha,
             bytes,
             points,
-            grid: Grid {
-                origin_x: 500000.,
-                origin_y: 1200000.,
-                gsd: 0.5,
-                width: 12,
-                height: 12,
-            },
+            grid: GRID,
         };
-        let options = Options {
-            dsm_gsd: 0.5,
-            ortho_gsd: Some(0.5),
-            dtm: true,
-            contour_interval_m: Some(0.5),
-            las: true,
-            ply: true,
-            laz: true,
-        };
+        let options = OPTIONS;
         let none = |_: products::Stage, _: u64, _: u64| {};
         let run = |id, o, d: &Dense<'_>| build(&project, id, sparse, aid, d, o, &cancel, none);
-        let id = Uuid::new_v4();
-        let r = run(id, options, &dense).unwrap();
         let names: Vec<&str> = r.files.iter().map(|a| a.path.as_str()).collect();
         assert_eq!(
             names,

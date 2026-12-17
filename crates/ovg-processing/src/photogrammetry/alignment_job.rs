@@ -67,7 +67,7 @@ pub struct Receipt {
     pub rejected_controls: Vec<String>,
     pub checkpoint_residuals: Vec<CheckpointResidual>,
 }
-fn policy(q: &Request) -> Policy {
+pub fn policy(q: &Request) -> Policy {
     Policy {
         // Two rays per mark, as Flycam marks them (Framework 030 FR-004).
         triangulation: gcp::Policy {
@@ -223,13 +223,8 @@ pub fn publish(
 pub fn list(project: &Path) -> Result<Vec<Receipt>, &'static str> {
     run_store::list(project, RUNS, CAP)
 }
-/// Reopen alignment `id` on its sparse root: requalified from `request.json`.
-pub fn reopen(
-    project: &Path,
-    id: Uuid,
-    sparse_root: &Path,
-    cancel: &AtomicBool,
-) -> Result<(Receipt, QualifiedAlignment), &'static str> {
+/// Stored alignment `id`: its receipt and `request.json`, checked against each other.
+pub fn stored(project: &Path, id: Uuid) -> Result<(Receipt, Request), &'static str> {
     let r: Receipt = run_store::receipt(project, RUNS, id, CAP)?;
     let dir = run_store::run_dir(project, RUNS, id)?;
     let q: Request = run_store::read_json(&dir.join("request.json"), CAP)?;
@@ -237,6 +232,16 @@ pub fn reopen(
     {
         return Err("INVALID_PHOTO_RECEIPT");
     }
+    Ok((r, q))
+}
+/// Reopen alignment `id` on its sparse root: requalified from `request.json`.
+pub fn reopen(
+    project: &Path,
+    id: Uuid,
+    sparse_root: &Path,
+    cancel: &AtomicBool,
+) -> Result<(Receipt, QualifiedAlignment), &'static str> {
+    let (r, q) = stored(project, id)?;
     let sparse = Sparse {
         root: sparse_root,
         id: r.sparse_id,
@@ -285,16 +290,6 @@ pub(crate) mod tests {
             "1 1 0 0 0 0 0 0 1 a.jpg\n\n2 1 0 0 0 -1 0 0 1 b.jpg\n\n",
         )
         .unwrap();
-        fs::write(root.join("model-text/points3D.txt"), "# fixture\n").unwrap();
-        for n in ["a.jpg", "b.jpg"] {
-            fs::write(
-                root.join("dense/images").join(n),
-                super::super::jpeg::tests::fixture(),
-            )
-            .unwrap();
-        }
-        let (views, _) = flight::text_views(&root.join("model-text"), 2).unwrap();
-        let sha = flight::model_digest(root, &views, &AtomicBool::new(false)).unwrap();
         let pts = [
             [0., 0., 10.],
             [2., 0., 10.],
@@ -304,6 +299,30 @@ pub(crate) mod tests {
             [3., 1., 10.],
             [1., 3., 11.],
         ];
+        // The marks double as tie points seen by both views.
+        let tie: String = pts
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                format!(
+                    "{} {} {} {} 200 200 200 0.1 1 {i} 2 {i}\n",
+                    i + 1,
+                    p[0],
+                    p[1],
+                    p[2]
+                )
+            })
+            .collect();
+        fs::write(root.join("model-text/points3D.txt"), tie).unwrap();
+        for n in ["a.jpg", "b.jpg"] {
+            fs::write(
+                root.join("dense/images").join(n),
+                super::super::jpeg::tests::fixture(),
+            )
+            .unwrap();
+        }
+        let (views, _) = flight::text_views(&root.join("model-text"), 2).unwrap();
+        let sha = flight::model_digest(root, &views, &AtomicBool::new(false)).unwrap();
         let marks = pts
             .iter()
             .enumerate()

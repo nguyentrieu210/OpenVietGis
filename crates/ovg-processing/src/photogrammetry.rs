@@ -107,6 +107,7 @@ pub mod products_job;
 pub mod quality;
 #[cfg(windows)]
 pub mod quick_ortho;
+pub mod report_job;
 pub mod report_model;
 pub mod report_pdf;
 pub mod run_store;
