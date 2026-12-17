@@ -18,18 +18,18 @@ Có một phần (Framework `CadReference.tsx`, `cadFrame.ts`, ca parity COLLAB-
 - GIS trong CAD: SVG vẽ đối tượng đang tải trên bản đồ qua nghịch đảo phép đặt.
 
 Giữ (có thật):
-- FR-001, FR-003, SC-001: không có hợp đồng tham chiếu kiểu hóa (kind, revision, access, capabilities, lý do từ chối). `packages/spatial-workspace/src/spatial-reference.ts` và test của nó đã xóa ở #248 (f4b07bde). `parseFrame` thiếu kiểm tỉ lệ ±20 % và lưới gốc cùng đơn vị; không có capability `measure`. → Framework 032 T001.
-- FR-002: mọi 409 thành một câu "Kiểm tra phép đặt hoặc nhập các điểm khống chế.", không phân biệt missing_placement, stale và các lý do khác. → Framework 032 T002.
-- Luồng 1: lớp phủ CAD trên bản đồ có `pointerEvents="none"`, không identify được; Framework không gọi route links (`cad_bridge.rs:60`). → Framework 032 T003.
-- FR-006: GIS trong CAD đọc `m.mapLayers` (chỉ đối tượng đang tải, tối đa 1500), không chọn lớp, không ghim phiên bản, không có trạng thái cũ hay làm mới từng lớp. → Framework 032 T004.
-- FR-007: không có nền raster dưới bản vẽ; `api.ts` của Framework đã có `rasters` và `rasterTile`. → Framework 032 T005.
-- SC-004: không test node nào của Framework nhắc `cadFrame` hay `parseFrame`. → test node trong Framework 032 T001–T005.
-- SC-005: `apps/frontend/cad-reference-smoke.mjs` đã xóa; COLLAB-02 chỉ phủ phiên bản, sha lệch, chọn handle trong panel và thu hồi quyền. → Framework 032 T006.
+- FR-001, FR-003, SC-001: không có hợp đồng tham chiếu kiểu hóa (kind, revision, access, capabilities, lý do từ chối). `packages/spatial-workspace/src/spatial-reference.ts` và test của nó đã xóa ở #248 (f4b07bde). `parseFrame` thiếu kiểm tỉ lệ ±20 % và lưới gốc cùng đơn vị; không có capability `measure`. → Framework 033 T001.
+- FR-002: mọi 409 thành một câu "Kiểm tra phép đặt hoặc nhập các điểm khống chế.", không phân biệt missing_placement, stale và các lý do khác. → Framework 033 T002.
+- Luồng 1: lớp phủ CAD trên bản đồ có `pointerEvents="none"`, không identify được; Framework không gọi route links (`cad_bridge.rs:60`). → Framework 033 T003.
+- FR-006: GIS trong CAD đọc `m.mapLayers` (chỉ đối tượng đang tải, tối đa 1500), không chọn lớp, không ghim phiên bản, không có trạng thái cũ hay làm mới từng lớp. → Framework 033 T004.
+- FR-007: không có nền raster dưới bản vẽ; `api.ts` của Framework đã có `rasters` và `rasterTile`. → Framework 033 T005.
+- SC-004: không test node nào của Framework nhắc `cadFrame` hay `parseFrame`. → test node trong Framework 033 T001–T005.
+- SC-005: `apps/frontend/cad-reference-smoke.mjs` đã xóa; COLLAB-02 chỉ phủ phiên bản, sha lệch, chọn handle trong panel và thu hồi quyền. → Framework 033 T006.
 - CI: bộ lọc paths của `rauthy-migration-trial.yml` không có tệp route và worker CAD, nên PR sửa route không chạy lại SC-003. → T001.
 
 Bỏ hoặc sửa lại:
 - FR-010: host Desktop đã gỡ ở #248; Tauri của Framework chỉ có `ovf_desktop_info` và chạy cùng bundle Web với cùng API, nên không còn đường CAD native để từ chối. Mở lại khi có host native (SPEC 085 B§03, B§04; SPEC 101 T002).
-- Đường dẫn trong FR-001 và SC-005 trỏ tới gói đã xóa; nơi thực hiện mới là OpenViet-Framework SPEC 032. Sửa chữ trong spec ở T002 khi có bằng chứng.
+- Đường dẫn trong FR-001 và SC-005 trỏ tới gói đã xóa; nơi thực hiện mới là OpenViet-Framework SPEC 033. Sửa chữ trong spec ở T002 khi có bằng chứng.
 - Rủi ro "PR #215" hết hiệu lực vì shell cũ đã gỡ.
 - Dòng trạng thái của spec và dòng 102 trong `specs/README.md`: đã sửa trong cùng commit với tệp này.
 
@@ -39,14 +39,14 @@ Bỏ hoặc sửa lại:
 
 ## Phase 2: Giao diện ở OpenViet-Framework
 
-Làm theo `OpenViet-Framework:specs/032-cad-gis-reference/tasks.md` (spec, plan và spec gate ở đó):
+Làm theo `OpenViet-Framework:specs/033-cad-gis-reference/tasks.md` (spec, plan và spec gate ở đó):
 - T001 hợp đồng tham chiếu (FR-001, FR-003, FR-004, SC-001, SC-004); T002 lý do từ chối có kiểu (FR-002); T003 identify và liên kết trên bản đồ (Luồng 1); T004 GIS trong CAD theo lớp (FR-006); T005 nền raster (FR-007); T006 bằng chứng trình duyệt (FR-008, FR-009, SC-005).
 
 ## Phase 3: Đóng spec
 
-- [ ] T002 FR-001 SC-005 Sau khi T001 và Framework 032 T001–T006 xanh trên cùng SHA: sửa đường dẫn trong FR-001 và SC-005 sang `OpenViet-Framework:packages/workbench/src/gis/cadFrame.ts` và `OpenViet-Framework:e2e/parity/COLLAB-02.mjs`, ghi SHA và lần chạy vào dòng trạng thái và dòng 102 của chỉ mục `specs/102-cad-gis-cross-reference/spec.md` `specs/README.md` | check: dòng trạng thái có SHA Framework, run node scripts/verify-gis.mjs và run rauthy-migration-trial.yml
+- [ ] T002 FR-001 SC-005 Sau khi T001 và Framework 033 T001–T006 xanh trên cùng SHA: sửa đường dẫn trong FR-001 và SC-005 sang `OpenViet-Framework:packages/workbench/src/gis/cadFrame.ts` và `OpenViet-Framework:e2e/parity/COLLAB-02.mjs`, ghi SHA và lần chạy vào dòng trạng thái và dòng 102 của chỉ mục `specs/102-cad-gis-cross-reference/spec.md` `specs/README.md` | check: dòng trạng thái có SHA Framework, run node scripts/verify-gis.mjs và run rauthy-migration-trial.yml
 
 ## Phụ thuộc
 
-- T001 làm ngay. Framework 032 T001 trước T002–T005; T006 sau T003–T005.
-- T002 sau khi mọi task trên xanh. Framework SPEC 029 T066 (COLLAB-02) và T136 dùng chung `CadReference.tsx`, `cadFrame.ts` và ca COLLAB-02; người làm 029 cần rebase theo 032.
+- T001 làm ngay. Framework 033 T001 trước T002–T005; T006 sau T003–T005.
+- T002 sau khi mọi task trên xanh. Framework SPEC 029 T066 (COLLAB-02) và T136 dùng chung `CadReference.tsx`, `cadFrame.ts` và ca COLLAB-02; người làm 029 cần rebase theo 033.
