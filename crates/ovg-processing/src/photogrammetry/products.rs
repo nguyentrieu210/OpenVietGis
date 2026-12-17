@@ -54,6 +54,9 @@ pub struct Options {
     pub contour_interval_m: Option<f64>,
     pub las: bool,
     pub ply: bool,
+    /// LASzip copy of `DenseCloud.las`; needs `las`. Absent in older requests.
+    #[serde(default)]
+    pub laz: bool,
 }
 /// Where the dense cloud's coordinates come from.
 #[derive(Clone, Copy)]
@@ -233,6 +236,7 @@ pub fn build(
         || o.contour_interval_m
             .is_some_and(|v| !v.is_finite() || v <= 0. || v > 1000.)
         || r.memory_bytes < 256 << 20
+        || (o.laz && !o.las)
     {
         return Err(Error::Invalid);
     }
@@ -692,6 +696,30 @@ property uchar red\nproperty uchar green\nproperty uchar blue\nproperty uchar cl
                 points: Some(q.points),
                 features: Some(q.ground),
             });
+            if o.laz {
+                let laz = r.out.join("DenseCloud.laz");
+                las14::compress(&r.out.join("DenseCloud.las"), &laz, &stop).map_err(
+                    |e| match e {
+                        las14::Error::Cancelled => Error::Cancelled,
+                        las14::Error::Io(e) => Error::Io(e),
+                        _ => Error::Stage("LAZ_VERIFY"),
+                    },
+                )?;
+                let (bytes, sha256) = file_sha(&laz)?;
+                products.push(Product {
+                    kind: "laz".into(),
+                    file: "DenseCloud.laz".into(),
+                    bytes,
+                    sha256,
+                    gsd: None,
+                    width: None,
+                    height: None,
+                    extent: [q.min[0], q.min[1], q.max[0], q.max[1]],
+                    coverage: None,
+                    points: Some(q.points),
+                    features: Some(q.ground),
+                });
+            }
         }
         if let Some(f) = ply {
             let file = f.into_inner().map_err(|e| Error::Io(e.into_error()))?;

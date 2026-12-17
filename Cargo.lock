@@ -1579,6 +1579,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "laz"
+version = "0.9.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "786baa800bbc74d9e22be06d2895e7bdc0777e3acb5bdb708b0170a0a8e94b2c"
+dependencies = [
+ "byteorder",
+ "num-traits",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2043,6 +2053,7 @@ version = "0.2.0"
 dependencies = [
  "jpeg-decoder",
  "jpeg-encoder",
+ "laz",
  "miniz_oxide 0.9.1",
  "ovg-core",
  "ovg-spatial",
