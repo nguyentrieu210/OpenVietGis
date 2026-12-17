@@ -56,7 +56,8 @@ Before starting a Framework task, add its requirement code (if the matrix lacks 
 
 ## Phase 5: ArcGIS Pro style import (Workflow 5)
 
-- [ ] T005 FR-014 SC-001 Import `.lyrx` simple, unique-values and class-breaks renderers: colour, width, size, marker shape mapped to the T001 catalogue, and dash. A byte limit and a nesting limit apply. Anything else is refused with a clear Vietnamese message before applying, and the file never loads external URLs (Framework anchor 029 STYLE-06) `OpenViet-Framework:packages/workbench/src/gis/styleExchange.ts` `OpenViet-Framework:packages/workbench/src/gis/StyleExchange.tsx` `OpenViet-Framework:packages/workbench/tests/gis-style-exchange.test.mjs` `OpenViet-Framework:packages/workbench/tests/fixtures/lyrx/` | check: `node --test packages/workbench/tests/gis-style-exchange.test.mjs`
+- [x] T005 FR-014 SC-001 Import `.lyrx` simple, unique-values and class-breaks renderers: colour, width, size, marker shape mapped to the T001 catalogue, and dash. A byte limit and a nesting limit apply. Anything else is refused with a clear Vietnamese message before applying, and the file never loads external URLs (Framework anchor 029 STYLE-06) `OpenViet-Framework:packages/workbench/src/gis/styleExchange.ts` `OpenViet-Framework:packages/workbench/src/gis/StyleExchange.tsx` `OpenViet-Framework:packages/workbench/tests/gis-style-exchange.test.mjs` `OpenViet-Framework:packages/workbench/tests/fixtures/lyrx/` | check: `node --test packages/workbench/tests/gis-style-exchange.test.mjs`
+  Done 2026-12-17: OpenViet-Framework ef77e7e (029 T192), `gis-style-exchange.test.mjs` 4/4 with fixtures in `tests/fixtures/lyrx/`, verify-gis exit 0 on the i7. Marker shapes map to the current Framework markers (circle, square, diamond, triangle, star, cross, x) because T001 is not done.
 
 ## Dependencies
 
