@@ -1,6 +1,6 @@
 # SPEC 099 — Photogrammetry processing report (Desktop)
 **Parent roadmap:** R008 Processing & Jobs, R009 Cartography & Output. Inherits SPEC 076 photogrammetry obligations.
-**Status:** In progress on `feat/099-photo-report`. Inventory: [inventory.md](inventory.md).
+**Status:** the ReportModel and the PDF renderer were merged in #201, with tests for SC-001 to SC-004. #248 (`f4b07bde`) removed `desktop_photo_report` and the preview panel, so nothing produces the report. Open work: [tasks.md](tasks.md). Inventory: [inventory.md](inventory.md).
 
 ## Goal
 A Metashape-style processing report that a survey client or a Vietnamese authority can accept as evidence of accuracy: an A4 PDF in Vietnamese with selectable text, plus the same data as JSON for machines. Every number comes from a pipeline result. A stage that has not run reads "Chưa chạy"; a value the pipeline does not record reads "Chưa ghi nhận". Neither is ever a placeholder number.
