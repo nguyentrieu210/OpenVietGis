@@ -9,6 +9,7 @@
 //! - other: a second, distinct invited project editor with no GIS rule (unrestricted);
 //! - scoped: the seed's invited plain member with a project editor grant and no GIS rule yet;
 //!   the tests restrict it by creating rules, and each revokes its own rules before it ends.
+//!
 //! CI runs it with `--test-threads=1` (the 500-feature lease case is the heaviest).
 //!
 //! Python references and their Rust counterparts:
