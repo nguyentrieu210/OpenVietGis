@@ -327,8 +327,8 @@ mod tests {
             model_id: None,
             optimized_id: None,
         };
-        let (m, pdf) = pdf(&project, &q, &cancel).unwrap();
-        assert!(pdf.starts_with(b"%PDF"));
+        let (m, doc) = pdf(&project, &q, &cancel).unwrap();
+        assert!(doc.starts_with(b"%PDF"));
         assert_eq!((m.summary.images_total, m.summary.images_aligned), (2, 2));
         let v = serde_json::to_value(&m).unwrap();
         for k in ["control", "crs", "products", "mesh", "camera_locations"] {
@@ -377,8 +377,8 @@ mod tests {
             &q,
             Some((pid.to_string().as_str(), "s"))
         ));
-        let (m, pdf) = pdf(&project, &q, &cancel).unwrap();
-        assert!(pdf.starts_with(b"%PDF"));
+        let (m, doc) = pdf(&project, &q, &cancel).unwrap();
+        assert!(doc.starts_with(b"%PDF"));
         let c = m.control.as_ref().unwrap();
         assert_eq!((c.marks.len(), c.check_count), (7, 3));
         assert_eq!(m.crs.as_ref().unwrap().epsg, 32648);
@@ -447,8 +447,8 @@ mod tests {
             model_id: None,
             optimized_id: Some(id),
         };
-        let (m, pdf) = pdf(&project, &q, &cancel).unwrap();
-        assert!(pdf.starts_with(b"%PDF"));
+        let (m, doc) = pdf(&project, &q, &cancel).unwrap();
+        assert!(doc.starts_with(b"%PDF"));
         assert_eq!(m.optimized_id, Some(id.to_string()));
         assert_eq!(m.control.as_ref().unwrap().alignment_id, id.to_string());
         assert!(m.crs.is_some() && m.products.is_none());
