@@ -8,6 +8,7 @@
 )]
 pub mod admission;
 pub mod alignment3d;
+pub mod alignment_job;
 pub mod autotune;
 pub mod bundle;
 pub mod camera_opt;

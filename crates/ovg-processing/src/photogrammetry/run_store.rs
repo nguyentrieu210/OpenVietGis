@@ -44,6 +44,14 @@ pub fn write_new(path: &Path, bytes: &[u8]) -> Result<(), &'static str> {
         .and_then(|()| f.sync_all())
         .map_err(|_| "STORAGE_UNAVAILABLE")
 }
+/// The sparse root a job reads, as its trusted receipt records it.
+#[derive(Debug, Clone, Copy)]
+pub struct Sparse<'a> {
+    pub root: &'a Path,
+    pub id: Uuid,
+    pub model_sha256: &'a str,
+    pub registered: usize,
+}
 /// A run folder name is exactly the hyphenated id.
 fn run_id(name: &OsStr) -> Option<Uuid> {
     let s = name.to_str()?;

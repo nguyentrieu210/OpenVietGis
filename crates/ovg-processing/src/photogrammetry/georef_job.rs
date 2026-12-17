@@ -8,7 +8,7 @@ use super::{
     geodesy::Height,
     georef::{self, CameraPrior, Gcp, Manifest, Settings},
     georef_io::{self, Geoid, GeoidInfo},
-    run_store,
+    run_store::{self, Sparse},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -45,14 +45,6 @@ pub struct Request {
     /// Overrides the metadata height kind (DJI RTK ellipsoidal, else orthometric).
     pub metadata_height: Option<Height>,
     pub geoid_sha256: Option<String>,
-}
-/// The sparse root a run adjusts, as its trusted receipt records it.
-#[derive(Debug, Clone, Copy)]
-pub struct Sparse<'a> {
-    pub root: &'a Path,
-    pub id: Uuid,
-    pub model_sha256: &'a str,
-    pub registered: usize,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Receipt {
