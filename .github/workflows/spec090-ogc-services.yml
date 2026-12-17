@@ -1,0 +1,49 @@
+name: SPEC 090 OGC services
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "apps/api-rust/src/ogc/**"
+      - "crates/ovg-storage/src/ogc.rs"
+      - "crates/ovg-storage/tests/spec090_*.rs"
+      - "apps/api/migrations/sql/**"
+      - ".github/workflows/spec090-ogc-services.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  postgis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # Job-local, synthetic credentials; no production database or identity provider.
+      COMPOSE_PROJECT_NAME: openvietgis-spec090
+      OPENVIETGIS_ENVIRONMENT: test
+      OPENVIETGIS_TEST_DATABASE_URL: postgresql+psycopg://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.89.0
+      - uses: Swatinem/rust-cache@v2
+      - name: OGC contract tests
+        run: |
+          cargo test --locked -p openvietgis-api-rust --lib ogc::
+          cargo test --locked -p ovg-ops --test spec090_access_log
+      - run: cargo build --locked -p ovg-storage --bin ovg-migrate
+      - run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
+      - name: Migrate to head and run the publication suite on real PostGIS
+        env:
+          OVG085_TEST_ISOLATED: "1"
+          OVG085_TEST_RUNTIME_URL: postgres://openvietgis_runtime:openvietgis-runtime-dev@127.0.0.1:54330/openvietgis_test
+        run: >-
+          cargo run --locked -q -p ovg-ops -- run-with-test-database
+          cargo test --locked -p ovg-storage --test spec090_ogc_publications -- --ignored
