@@ -35,7 +35,7 @@ Bỏ hoặc sửa lại:
 
 ## Phase 1: Máy chủ
 
-- [ ] T001 [P] SC-003 Thêm apps/api-rust/src/cad_bridge.rs, apps/api-rust/src/cad_import/** và apps/api-rust/tests/spec102_cad_reference_http.rs vào paths của rauthy-migration-trial.yml để PR đổi route hoặc worker chạy lại ca HTTP `.github/workflows/rauthy-migration-trial.yml` | check: rauthy-migration-trial.yml chạy trên PR của task, log có spec102_cad_reference_http 5 passed
+- [x] T001 [P] SC-003 Thêm apps/api-rust/src/cad_bridge.rs, apps/api-rust/src/cad_import/** và apps/api-rust/tests/spec102_cad_reference_http.rs vào paths của rauthy-migration-trial.yml để PR đổi route hoặc worker chạy lại ca HTTP `.github/workflows/rauthy-migration-trial.yml` | check: rauthy-migration-trial.yml chạy trên PR của task, log có spec102_cad_reference_http passed (đã xanh: PR #255, run 50011680092, tệp có một ca reference_route_is_read_only_scoped_and_fails_closed, 1 passed; con số 5 trong bản lập trước là nhầm)
 
 ## Phase 2: Giao diện ở OpenViet-Framework
 
