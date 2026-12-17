@@ -1,9 +1,12 @@
 //! SPEC 099 processing report job: the ReportModel of one sparse root with the
 //! optional stored GCP alignment (097 T001), products run (097 T002) and
 //! textured model (`photogrammetry-models/<id>/`, SPEC 098), and its A4 PDF.
+//! SPEC 100: a "Tối ưu camera" run (`georef_job`) can be the georeference instead.
 use super::{
     alignment_job, cog,
     georef::Role,
+    georef_io::Geoid,
+    georef_job::{self, PriorSource},
     model3d,
     products::Manifest,
     products_job,
@@ -28,14 +31,26 @@ pub struct Request<'a> {
     pub alignment_id: Option<Uuid>,
     pub products_id: Option<Uuid>,
     pub model_id: Option<Uuid>,
+    /// SPEC 100: a "Tối ưu camera" run, never with `alignment_id`.
+    pub optimized_id: Option<Uuid>,
 }
 type Products = Option<(PathBuf, products_job::Receipt)>;
 
-/// FR-009: a products run joins only the report of its own alignment and model.
-fn same_source(p: &products_job::Receipt, q: &Request<'_>) -> bool {
-    Some(p.alignment_id) == q.alignment_id
-        && p.sparse_id == q.sparse.id
+/// FR-009: a products run joins only the report of its own georeference: the
+/// same GCP alignment, or (SPEC 100) the same run with the same `georef.json`.
+fn same_source(p: &products_job::Receipt, q: &Request<'_>, run: Option<(&str, &str)>) -> bool {
+    let from = p.manifest.optimized.as_ref();
+    p.sparse_id == q.sparse.id
         && p.model_sha256 == q.sparse.model_sha256
+        && from.map(|o| (o.id.as_str(), o.georef_sha256.as_str())) == run
+        && (run.is_some() || Some(p.alignment_id) == q.alignment_id)
+}
+fn label(p: PriorSource) -> &'static str {
+    match p {
+        PriorSource::None => "Không dùng",
+        PriorSource::Metadata => "Vị trí trong ảnh (EXIF/XMP)",
+        PriorSource::Ppk => "PPK",
+    }
 }
 fn rows(id: Uuid, m: &Manifest) -> Vec<rm::Product> {
     m.products
@@ -124,9 +139,33 @@ fn assemble(
 ) -> Result<(ReportModel, Products), &'static str> {
     let stopped = || cancel.load(Ordering::Acquire);
     let check = || if stopped() { Err("CANCELLED") } else { Ok(()) };
-    if (q.products_id.is_some() || q.model_id.is_some()) && q.alignment_id.is_none() {
+    // SPEC 100: one report states one georeference.
+    if q.optimized_id.is_some() && q.alignment_id.is_some() {
+        return Err("PHOTO_REPORT_SOURCE_CONFLICT");
+    }
+    if (q.products_id.is_some() || q.model_id.is_some())
+        && q.alignment_id.is_none()
+        && q.optimized_id.is_none()
+    {
         return Err("PHOTO_ALIGNMENT_REQUIRED");
     }
+    let optimized = match q.optimized_id {
+        Some(id) => {
+            let (r, request) = georef_job::completed(project, id)?;
+            if r.sparse_id != q.sparse.id || r.model_sha256 != q.sparse.model_sha256 {
+                return Err("PHOTO_MODEL_MISMATCH");
+            }
+            // The run's geoid converts GCP heights only when the height kinds differ.
+            let geoid = match r.report.geoid_sha256.as_deref() {
+                Some(sha) if request.settings.gcp_crs != r.report.output_crs => {
+                    Some(georef_job::load_geoid(project, sha)?)
+                }
+                _ => None,
+            };
+            Some((id, r, request, geoid))
+        }
+        None => None,
+    };
     let alignment = match q.alignment_id {
         Some(id) => {
             let (r, aligned) = alignment_job::reopen(project, id, q.sparse.root, cancel)?;
@@ -198,11 +237,26 @@ fn assemble(
         });
         m.parameters = rm::alignment_parameters(&alignment_job::policy(&request));
     }
+    if let Some((id, r, request, geoid)) = &optimized {
+        let grid = geoid.as_ref().map(Geoid::grid);
+        m.apply_georef(
+            &id.to_string(),
+            &r.report,
+            &request.gcps,
+            &request.settings,
+            label(r.prior_source),
+            grid.as_ref(),
+        )
+        .map_err(|_| "INVALID_PHOTO_RECEIPT")?;
+    }
     check()?;
     let products = match q.products_id {
         Some(id) => {
             let (dir, p) = products_job::open(project, id)?;
-            if !same_source(&p, q) {
+            let run = optimized
+                .as_ref()
+                .map(|(id, r, ..)| (id.to_string(), r.georef_sha256.as_str()));
+            if !same_source(&p, q, run.as_ref().map(|(i, s)| (i.as_str(), *s))) {
                 return Err("PHOTO_MODEL_MISMATCH");
             }
             m.products = Some(rows(id, &p.manifest));
@@ -271,6 +325,7 @@ mod tests {
             alignment_id: None,
             products_id: None,
             model_id: None,
+            optimized_id: None,
         };
         let (m, pdf) = pdf(&project, &q, &cancel).unwrap();
         assert!(pdf.starts_with(b"%PDF"));
@@ -314,8 +369,14 @@ mod tests {
             alignment_id: Some(aid),
             products_id: Some(pid),
             model_id: None,
+            optimized_id: None,
         };
-        assert!(same_source(&products, &q));
+        assert!(same_source(&products, &q, None));
+        assert!(!same_source(
+            &products,
+            &q,
+            Some((pid.to_string().as_str(), "s"))
+        ));
         let (m, pdf) = pdf(&project, &q, &cancel).unwrap();
         assert!(pdf.starts_with(b"%PDF"));
         let c = m.control.as_ref().unwrap();
@@ -335,7 +396,7 @@ mod tests {
         thumbnail(&dir, &products, "Orthomosaic.tif", &cancel).unwrap();
         // Another alignment, or none, refuses the run before any section is read.
         q.alignment_id = Some(other);
-        assert!(!same_source(&products, &q));
+        assert!(!same_source(&products, &q, None));
         assert_eq!(
             build(&project, &q, &cancel).err(),
             Some("PHOTO_MODEL_MISMATCH")
@@ -353,7 +414,80 @@ mod tests {
             alignment_id: Some(aid),
             ..q
         };
-        assert!(!same_source(&products, &elsewhere));
+        assert!(!same_source(&products, &elsewhere, None));
+        fs::remove_dir_all(&project).unwrap();
+    }
+    #[test]
+    fn an_optimized_run_is_the_only_georeference_and_refusals_write_nothing() {
+        let project = temp("optimized");
+        let root = project.join("sparse");
+        fs::create_dir_all(&root).unwrap();
+        let (sha, registered, gcps) = georef_job::tests::sparse_root(&root);
+        fs::write(
+            root.join("sparse/0/cameras.bin"),
+            camera_bin(&[(1, 1, &[3000., 3000., 2000., 1500.])]),
+        )
+        .unwrap();
+        let sparse = Sparse {
+            root: &root,
+            id: Uuid::new_v4(),
+            model_sha256: &sha,
+            registered,
+        };
+        let (id, cancel) = (Uuid::new_v4(), AtomicBool::new(false));
+        let request = georef_job::tests::request(gcps);
+        let none = std::collections::HashMap::new();
+        georef_job::optimize(&project, id, sparse, &request, &[], &none, &cancel).unwrap();
+        let q = Request {
+            sparse,
+            total: registered as u32,
+            input_sha256: &sha,
+            alignment_id: None,
+            products_id: None,
+            model_id: None,
+            optimized_id: Some(id),
+        };
+        let (m, pdf) = pdf(&project, &q, &cancel).unwrap();
+        assert!(pdf.starts_with(b"%PDF"));
+        assert_eq!(m.optimized_id, Some(id.to_string()));
+        assert_eq!(m.control.as_ref().unwrap().alignment_id, id.to_string());
+        assert!(m.crs.is_some() && m.products.is_none());
+        let refused = [
+            (
+                Request {
+                    alignment_id: Some(Uuid::new_v4()),
+                    ..q
+                },
+                "PHOTO_REPORT_SOURCE_CONFLICT",
+            ),
+            (
+                Request {
+                    sparse: Sparse {
+                        id: Uuid::new_v4(),
+                        ..sparse
+                    },
+                    ..q
+                },
+                "PHOTO_MODEL_MISMATCH",
+            ),
+            (
+                Request {
+                    optimized_id: Some(Uuid::new_v4()),
+                    ..q
+                },
+                "INVALID_PHOTO_RECEIPT",
+            ),
+            (
+                Request {
+                    products_id: Some(Uuid::new_v4()),
+                    ..q
+                },
+                "INVALID_PHOTO_RECEIPT",
+            ),
+        ];
+        for (r, code) in refused {
+            assert_eq!(pdf(&project, &r, &cancel).err(), Some(code));
+        }
         fs::remove_dir_all(&project).unwrap();
     }
 }

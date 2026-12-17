@@ -200,7 +200,7 @@ pub fn completed(project: &Path, id: Uuid) -> Result<(Receipt, Request), &'stati
     Ok((q, r))
 }
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::georef::tests::{colmap_case, settings};
     use super::*;
     use std::{cell::Cell, path::PathBuf};
@@ -236,7 +236,7 @@ mod tests {
     }
     /// The synthetic EPSG:5897 block as a sparse root in the `flight::reopen_model`
     /// layout. Its model text is the block solved once, standing in for "Căn ảnh".
-    fn sparse_root(root: &Path) -> (String, usize, Vec<Gcp>) {
+    pub(crate) fn sparse_root(root: &Path) -> (String, usize, Vec<Gcp>) {
         let (views, tracks, gcps, _, _) = colmap_case(5);
         let s = settings();
         let out = georef::run(
@@ -273,7 +273,7 @@ mod tests {
         let sha = flight::model_digest(root, &views, &AtomicBool::new(false)).unwrap();
         (sha, views.len(), gcps)
     }
-    fn request(gcps: Vec<Gcp>) -> Request {
+    pub(crate) fn request(gcps: Vec<Gcp>) -> Request {
         Request {
             settings: settings(),
             gcps,
