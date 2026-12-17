@@ -51,7 +51,8 @@ Before starting a Framework task, add its requirement code (if the matrix lacks 
 
 ## Phase 4: Classification
 
-- [ ] T004 [P] FR-007 SC-001 Add natural breaks (Jenks on a bounded, deterministic sample), standard deviation and pretty breaks to graduated classification. Edges are stable for equal values and nulls. The unit tests use hand-computed breaks and may compare with QGIS 3.44 on the i7 (`$GISBIN/qgis_process`) (Framework anchor 029 STYLE-02) `OpenViet-Framework:packages/workbench/src/gis/classification.ts` `OpenViet-Framework:packages/workbench/src/gis/ClassificationEditor.tsx` `OpenViet-Framework:packages/workbench/tests/gis-classification.test.mjs` | check: `node --test packages/workbench/tests/gis-classification.test.mjs`
+- [x] T004 [P] FR-007 SC-001 Add natural breaks (Jenks on a bounded, deterministic sample), standard deviation and pretty breaks to graduated classification. Edges are stable for equal values and nulls. The unit tests use hand-computed breaks and may compare with QGIS 3.44 on the i7 (`$GISBIN/qgis_process`) (Framework anchor 029 STYLE-02) `OpenViet-Framework:packages/workbench/src/gis/classification.ts` `OpenViet-Framework:packages/workbench/src/gis/ClassificationEditor.tsx` `OpenViet-Framework:packages/workbench/tests/gis-classification.test.mjs` | check: `node --test packages/workbench/tests/gis-classification.test.mjs`
+  Done before this task list was used: OpenViet-Framework 0e4cadc (029 T111) on main. `gis-classification.test.mjs` 4/4 on b4d4e88 on the i7, with Jenks pinned to QgsClassificationJenks 3.44.3.
 
 ## Phase 5: ArcGIS Pro style import (Workflow 5)
 

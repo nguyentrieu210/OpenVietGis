@@ -28,11 +28,13 @@ Dropped after checking:
 
 ## Phase 1: Evidence
 
-- [ ] T001 SC-003 SC-001 Run the SPEC 089 parity workflow on `main`: add a `push` trigger for `main` with the same path filter, plus the workflow file itself, then dispatch it once on `main` `.github/workflows/spec089-vector-analysis.yml` | check: `gh run list -R nguyentrieu210/OpenVietGis --workflow spec089-vector-analysis.yml --branch main` shows `desktop-mobile` and `web-postgis` green
+- [x] T001 SC-003 SC-001 Run the SPEC 089 parity workflow on `main`: add a `push` trigger for `main` with the same path filter, plus the workflow file itself, then dispatch it once on `main` `.github/workflows/spec089-vector-analysis.yml` | check: `gh run list -R nguyentrieu210/OpenVietGis --workflow spec089-vector-analysis.yml --branch main` shows `desktop-mobile` and `web-postgis` green
+  Done 2026-12-17: push trigger added; dispatched run 50007666487 on main a1466a6b: desktop-mobile and web-postgis green.
 
 ## Phase 2: Bounds
 
-- [ ] T002 [P] FR-010 SC-001 Test that kriging accepts 256 numeric samples at distinct positions and refuses 257 with the message naming 6 to 256 samples, through `sample_analysis::run` `crates/ovg-processing/src/sample_analysis.rs` | check: `cargo test -p ovg-processing kriging`
+- [x] T002 [P] FR-010 SC-001 Test that kriging accepts 256 numeric samples at distinct positions and refuses 257 with the message naming 6 to 256 samples, through `sample_analysis::run` `crates/ovg-processing/src/sample_analysis.rs` | check: `cargo test -p ovg-processing kriging`
+  Done 2026-12-17: `kriging_takes_256_samples_and_refuses_257` passed in CI (SPEC 089 web-postgis, run 50007842011). Not run on the i7: no Rust build under the disk limit.
 
 ## Dependencies
 

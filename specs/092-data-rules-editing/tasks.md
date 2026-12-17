@@ -31,11 +31,13 @@ Before starting a Framework task, add its requirement code (if the matrix lacks 
 
 ## Phase 1: Fix the broken apply
 
-- [ ] T001 FR-012 Send `acknowledge_native_crs` only for extended VN-2000 stored CRS (3405, 3406, 5896–5898, 9205–9218), reusing the predicate already in `processing.ts`; the test expects no acknowledgement for 3857, 4756 and 5899 and 9210 for 9210 (Framework anchor 029 TABLE-06) `OpenViet-Framework:packages/workbench/src/gis/api.ts` `OpenViet-Framework:packages/workbench/src/gis/processing.ts` `OpenViet-Framework:packages/workbench/tests/gis-field-calculator.test.mjs` | check: `node --test packages/workbench/tests/gis-field-calculator.test.mjs`
+- [x] T001 FR-012 Send `acknowledge_native_crs` only for extended VN-2000 stored CRS (3405, 3406, 5896–5898, 9205–9218), reusing the predicate already in `processing.ts`; the test expects no acknowledgement for 3857, 4756 and 5899 and 9210 for 9210 (Framework anchor 029 TABLE-06) `OpenViet-Framework:packages/workbench/src/gis/api.ts` `OpenViet-Framework:packages/workbench/src/gis/processing.ts` `OpenViet-Framework:packages/workbench/tests/gis-field-calculator.test.mjs` | check: `node --test packages/workbench/tests/gis-field-calculator.test.mjs`
+  Done 2026-12-17: OpenViet-Framework ed61453 (029 T190), `gis-field-calculator.test.mjs` passes and verify-gis exit 0 on the i7.
 
 ## Phase 2: Client access to the rules
 
 - [ ] T002 FR-003 FR-010 Add scope- and revision-checked client calls `dataRules` (GET), `saveDataRules` (PUT with CSRF and revision pin; keeps the 422 violation list and the 409 stale or `DATA_RULES_STALE` answer) and `ruleViolations` (at most 50 000 scanned, 500 listed, `truncated` respected). Add a gateway patch that passes exactly GET/PUT `editing/data-rules` and GET `sources/{id}/rule-violations` for the same project (Framework anchor 029 STYLE-07) `OpenViet-Framework:packages/workbench/src/gis/api.ts` `OpenViet-Framework:packages/workbench/tests/gis-data-rules.test.mjs` `OpenViet-Framework:scripts/gis-session-data-rules.patch` | check: `node --test packages/workbench/tests/gis-data-rules.test.mjs`; the patch's `cargo test` on gateway source 153553e5 (record blocked if that source is not available)
+  Partly done 2026-12-17: client calls in OpenViet-Framework ed61453 (029 T191), `gis-data-rules.test.mjs` 3/3. Gateway patch blocked: the session7 source 153553e5 is not on the i7.
 
 ## Phase 3: Manager rules editor (Workflows 1, 4, 5, 7)
 
