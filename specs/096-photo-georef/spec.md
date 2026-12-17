@@ -1,6 +1,6 @@
 # SPEC 096 — Survey-grade drone georeferencing on Desktop
 
-**Status:** requirement. Inventory before work: `inventory.md` (same folder).
+**Status:** the library is on `main` (#198), with tests for SC-001 to SC-006. #248 (`f4b07bde`) removed the Desktop job and UI, so no user can reach any workflow. Open work, re-homed to the OpenViet-Framework Flycam desktop: [tasks.md](tasks.md). The inventory before work is in `inventory.md` (same folder). Its "After" grades describe the removed Desktop.
 **Goal:** a Desktop user can georeference a drone block to Metashape-comparable accuracy: drone metadata,
 RTK/PPK camera positions, GCPs, joint camera optimization and products in VN-2000 or UTM with known heights.
 **Engine boundary:** work on the sparse model (`model-text`) produced by COLMAP or the Windows engine; never re-run reconstruction.
