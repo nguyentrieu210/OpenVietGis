@@ -1,0 +1,28 @@
+name: SPEC 094 point cloud core
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'crates/ovg-native-providers/**'
+      - '.github/workflows/spec094-pointcloud.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  CARGO_INCREMENTAL: '0'
+  RUSTFLAGS: '-C debuginfo=0'
+jobs:
+  remote-copc:
+    # FR-001: the crate is excluded from the root workspace and has no committed lockfile, so no --locked.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --manifest-path crates/ovg-native-providers/Cargo.toml --features remote-copc remote_copc
